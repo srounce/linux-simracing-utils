@@ -2,7 +2,7 @@
 
 An all-in-one installer that gets [SimHub](https://www.simhubdash.com/) and [CrewChief](https://thecrewchief.org/) running on Linux, including telemetry bridging via [Winecarte](https://github.com/srounce/winecarte) so they can read data from Linux-native and Proton-based sim titles.
 
-Supported games include: Assetto Corsa, Assetto Corsa Competizione, Assetto Corsa Evo, Assetto Corsa Rally, rFactor 2, Automobilista 2, Project Cars 2, Le Mans Ultimate, and American/Euro Truck Simulator 2.
+Supported games include: Assetto Corsa, Assetto Corsa Competizione, Assetto Corsa Evo, Assetto Corsa Rally, rFactor 2, Automobilista 2, Project Cars 2, Le Mans Ultimate, and American/Euro Truck Simulator 2, TML Bus Simulator.
 
 ---
 
