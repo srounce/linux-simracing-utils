@@ -37,6 +37,15 @@ fn command(layout: &Layout, program: &Path) -> Command {
     cmd
 }
 
+/// `lsu wine`: replaces this process with the bundled Wine in the prefix, and
+/// starts nothing else.
+pub fn wine(target_dir: Option<&Path>, args: &[OsString]) -> Result<()> {
+    let layout = session::installed(target_dir)?;
+    let wine = layout.bin.join("wine");
+    let err = command(&layout, &wine).args(args).exec();
+    bail!("unable to start {}: {err}", wine.display());
+}
+
 /// Runs Wine with `args` and returns its exit status. The first program in
 /// the prefix also starts the winehub manager, which outlives it.
 pub fn run(target_dir: Option<&Path>, args: &[OsString]) -> Result<i32> {

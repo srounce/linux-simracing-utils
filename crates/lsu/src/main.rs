@@ -70,10 +70,17 @@ enum Command {
         args: Vec<String>,
     },
 
-    /// Start a program in the Wine prefix, with winehub running alongside.
+    /// Start a program in the Wine prefix with winehub running alongside it.
     /// This is what desktop launchers call
     Run {
         /// A Windows program or shortcut and its arguments, as for wine
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
+
+    /// Run the bundled Wine in the prefix, without winehub, e.g. lsu wine winecfg
+    Wine {
+        /// Arguments for wine
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
@@ -205,6 +212,7 @@ fn main() -> ExitCode {
                 .and_then(|session| hidraw::run(&session.ctx, action, &vid, &pid))
                 .map(|()| true)
         }
+        Command::Wine { args } => run::wine(target_dir.as_deref(), &args).map(|()| true),
         Command::WinehubManager => run::winehub_manager(target_dir.as_deref()).map(|()| true),
         Command::Launchers {
             command: Launchers::Update { new },
