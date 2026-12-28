@@ -106,30 +106,6 @@ The application menu and desktop entries always start this project's Wine by its
 
 ---
 
-## MOZA Pit House
-
-Pick **MOZA Pit House** in the installer's menu, or run:
-
-```bash
-bash install.sh --modules pithouse
-```
-
-It downloads MOZA's online installer and installs the current release without any installer windows. This takes a few minutes. Pit House then appears in your application menu, and it updates itself when it starts.
-
-Pit House needs Wine `sangria-11.18-pre3` or newer. The default prerelease channel has that. If you are on the release channel and it is older, the installer offers to switch channel for you.
-
-Picking Pit House again on an existing install offers a repair. A repair removes the Pit House program folder and installs it again. Your settings and presets in Documents are not touched.
-
-To install from a MOZA channel other than `release`:
-
-```bash
-LSU_PITHOUSE_CHANNEL=1.4.1-beta bash install.sh --modules pithouse
-```
-
-Logs go to `log/pithouse_install.log`.
-
----
-
 ## Updating
 
 Re-run the installer at any time to update to the latest versions:

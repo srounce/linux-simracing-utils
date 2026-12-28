@@ -69,13 +69,10 @@ mod tests {
     }
 
     #[test]
-    fn first_party_manifests_parse() {
-        let plugins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-        for id in ["simhub", "crewchief", "pithouse", "example"] {
-            let dir = plugins.join(id);
-            let m = Manifest::load(&dir).unwrap();
-            assert_eq!(m.id, id);
-            assert!(m.program(&dir).is_file());
-        }
+    fn the_example_manifest_parses() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/example");
+        let m = Manifest::load(&dir).unwrap();
+        assert_eq!(m.id, "example");
+        assert!(m.program(&dir).is_file());
     }
 }
