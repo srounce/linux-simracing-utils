@@ -97,11 +97,18 @@ impl Frontend for Cli {
         }
     }
 
-    fn input(&self, prompt: &str, default: &str) -> String {
-        match self.ask(&format!("{prompt} [{default}]: ")) {
-            Some(reply) if !reply.is_empty() => reply,
-            _ => default.to_owned(),
-        }
+    fn input(&self, prompt: &str, default: &str) -> Option<String> {
+        let hint = if default.is_empty() {
+            String::new()
+        } else {
+            format!(" [{default}]")
+        };
+        let reply = self.ask(&format!("{prompt}{hint}: "))?;
+        Some(if reply.is_empty() {
+            default.to_owned()
+        } else {
+            reply
+        })
     }
 
     fn select(&self, title: &str, items: &[SelectItem], mut selected: Vec<bool>) -> Vec<bool> {

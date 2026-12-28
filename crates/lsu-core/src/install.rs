@@ -67,7 +67,9 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
             &format!("Install directory: {}", target.display()),
         );
     } else {
-        target = PathBuf::from(ui.input("Install directory", &target.display().to_string()));
+        if let Some(reply) = ui.input("Install directory", &target.display().to_string()) {
+            target = PathBuf::from(reply);
+        }
     }
     let layout = Layout::new(normalise_target(&target)?);
 

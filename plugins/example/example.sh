@@ -63,7 +63,8 @@
 #   lsu_info / lsu_success / lsu_warn / lsu_error TEXT
 #   lsu_progress TEXT [CURRENT TOTAL]
 #   confirm "question" Y|N                       ask yes/no
-#   lsu_input "question" [DEFAULT]               ask for a line of text
+#   lsu_input "question" [DEFAULT]               ask for a line of text, fails
+#                                                when nobody can answer
 #   lsu_choose "question" DEFAULT_INDEX OPTION...   ask for one of several
 #   lsu_skip / lsu_fail / lsu_unmet "why"        end the verb, see exit status
 #   lsu_should_install NAME INSTALLED AVAILABLE  go ahead with an install?

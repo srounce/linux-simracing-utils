@@ -196,12 +196,9 @@ fn answer(
             })
         }
         PromptKind::Input => {
-            let default = default.as_str().unwrap_or_default();
-            Value::String(if ask {
-                ctx.ui.input(text, default)
-            } else {
-                default.to_owned()
-            })
+            // null tells the plugin nobody answered, so it can stop asking.
+            let reply = ask.then(|| ctx.ui.input(text, default.as_str().unwrap_or_default()));
+            reply.flatten().map_or(Value::Null, Value::String)
         }
         PromptKind::Choice => {
             let default = default.as_u64().unwrap_or(0) as usize;

@@ -122,7 +122,8 @@ lsu_input() {
   local message="$1" default="${2:-}" reply
 
   if lsu_has_protocol; then
-    if _lsu_prompt input "\"text\":$(lsu_json_string "$message"),\"default\":$(lsu_json_string "$default")"; then
+    if _lsu_prompt input "\"text\":$(lsu_json_string "$message"),\"default\":$(lsu_json_string "$default")" \
+      && [[ "$LSU_REPLY" != null ]]; then
       _lsu_json_unstring "$LSU_REPLY"
       return 0
     fi

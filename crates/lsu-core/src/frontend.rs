@@ -36,7 +36,8 @@ pub trait Frontend {
     /// Returns the index of the option picked.
     fn choose(&self, title: &str, options: &[String], default: usize) -> usize;
 
-    fn input(&self, prompt: &str, default: &str) -> String;
+    /// `None` when there is nobody to answer, as on a closed stdin.
+    fn input(&self, prompt: &str, default: &str) -> Option<String>;
 
     /// `selected` holds one flag per item and is returned as the user left it.
     fn select(&self, title: &str, items: &[SelectItem], selected: Vec<bool>) -> Vec<bool>;
