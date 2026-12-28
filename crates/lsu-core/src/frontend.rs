@@ -42,4 +42,10 @@ pub trait Frontend {
     fn select(&self, title: &str, items: &[SelectItem], selected: Vec<bool>) -> Vec<bool>;
 
     fn summary(&self, rows: &[SummaryRow]);
+
+    /// A line a plugin wrote to its stdout or stderr.
+    fn output(&self, line: &str);
+
+    /// What a plugin is doing now, optionally as step `current` of `total`.
+    fn progress(&self, text: &str, current: Option<u64>, total: Option<u64>);
 }

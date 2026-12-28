@@ -3,7 +3,7 @@
 //! Wine's launcher writer, winemenubuilder, puts a bare `wine` in every
 //! launcher, which is whatever is first on PATH. It is switched off for the
 //! prefix, and launchers are written and patched by `lsu_update_launchers` in
-//! lib/lsu-common.sh, which modules and bin/lsu-update-launchers share.
+//! lib/lsu-common.sh, which plugins and bin/lsu-update-launchers share.
 
 use std::fs::File;
 

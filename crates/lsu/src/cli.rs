@@ -142,6 +142,19 @@ impl Frontend for Cli {
         }
     }
 
+    fn output(&self, line: &str) {
+        println!("{line}");
+    }
+
+    fn progress(&self, text: &str, current: Option<u64>, total: Option<u64>) {
+        let step = match (current, total) {
+            (Some(current), Some(total)) => format!("[{current}/{total}] "),
+            (Some(current), None) => format!("[{current}] "),
+            _ => String::new(),
+        };
+        self.message(Level::Info, &format!("{step}{text}"));
+    }
+
     fn summary(&self, rows: &[SummaryRow]) {
         println!();
         self.message(Level::Info, "Summary:");

@@ -1,5 +1,5 @@
 //! The bash helpers written into the install: the launch wrapper and its
-//! companions in bin/, and the library the modules source.
+//! companions in bin/, and the library the plugins source.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

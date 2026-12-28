@@ -1,13 +1,19 @@
-//! Host for API 1 modules: one bash script per program, run as
-//! `<id>.sh <verb>`, reporting through its exit status and `key=value` lines
-//! in a results file. modules/example.sh documents the contract.
+//! Plugins: one per program lsu can install. An API 2 plugin is a directory
+//! holding plugin.toml and the program it names, which talks to lsu over the
+//! protocol in [`protocol`]. API 1 modules, single bash scripts that report
+//! through a results file, still run. plugins/example/ documents the contract.
 
-use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
+pub mod manifest;
+pub mod protocol;
+pub mod runner;
+
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
 
+use self::manifest::Manifest;
+use self::runner::{Outcome, Program, EXIT_SKIP, EXIT_UNMET, EXIT_UNSUPPORTED};
 use crate::context::Ctx;
 use crate::frontend::{Level, SelectItem, SummaryRow};
 use crate::layout::same_file;
@@ -15,17 +21,13 @@ use crate::settings::Channel;
 use crate::wine::Wine;
 use crate::{net, version};
 
-/// The newest module API this host speaks.
-const API: u32 = 1;
+/// The newest plugin API this host speaks.
+const API: u32 = 2;
 
-/// What an install from before modules existed could have put in the prefix.
-const LEGACY_MODULES: &[&str] = &["simhub", "crewchief", "pithouse"];
+/// What an install from before plugins existed could have put in the prefix.
+const LEGACY_PLUGINS: &[&str] = &["simhub", "crewchief", "pithouse"];
 
-const EXIT_SKIP: i32 = 2;
-const EXIT_UNSUPPORTED: i32 = 3;
-const EXIT_UNMET: i32 = 4;
-
-/// Where published modules come from.
+/// Where published plugins come from.
 pub enum Source {
     /// A clone of the repository, used as is.
     Clone(PathBuf),
@@ -41,11 +43,12 @@ enum Resolved {
 }
 
 #[derive(Debug)]
-struct Module {
+struct Plugin {
     id: String,
     name: String,
     description: String,
-    file: PathBuf,
+    /// `None` until the plugin has been downloaded.
+    program: Option<Program>,
     local: bool,
     installed: Option<String>,
     available: Option<String>,
@@ -58,21 +61,10 @@ struct Module {
     result: Option<String>,
 }
 
-struct Outcome {
-    code: i32,
-    results: HashMap<String, String>,
-}
-
-impl Outcome {
-    fn get(&self, key: &str) -> Option<String> {
-        self.results.get(key).filter(|v| !v.is_empty()).cloned()
-    }
-}
-
-pub struct Modules<'a> {
+pub struct Plugins<'a> {
     ctx: &'a Ctx<'a>,
     source: Source,
-    mods: Vec<Module>,
+    plugins: Vec<Plugin>,
     /// Install order, dependencies first.
     order: Vec<usize>,
     pub failed: bool,
@@ -81,14 +73,6 @@ pub struct Modules<'a> {
 fn valid_id(id: &str) -> bool {
     let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
     id.bytes().next().is_some_and(ok) && id.bytes().all(|b| ok(b) || b == b'-' || b == b'_')
-}
-
-/// The last value written for a key wins.
-fn parse_results(text: &str) -> HashMap<String, String> {
-    text.lines()
-        .filter_map(|line| line.split_once('='))
-        .map(|(k, v)| (k.to_owned(), v.to_owned()))
-        .collect()
 }
 
 fn split_list(list: &str) -> Vec<String> {
@@ -107,119 +91,161 @@ fn status_text(installed: Option<&str>, available: Option<&str>) -> String {
     }
 }
 
-impl<'a> Modules<'a> {
+fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .collect();
+    entries.sort();
+    entries
+}
+
+fn copy_dir(src: &Path, dest: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dest)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let target = dest.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+impl<'a> Plugins<'a> {
     pub fn new(ctx: &'a Ctx<'a>, source: Source) -> Self {
         Self {
             ctx,
             source,
-            mods: Vec::new(),
+            plugins: Vec::new(),
             order: Vec::new(),
             failed: false,
         }
     }
 
     fn index_of(&self, id: &str) -> Option<usize> {
-        self.mods.iter().position(|m| m.id == id)
+        self.plugins.iter().position(|p| p.id == id)
     }
 
     fn install_log(&self) -> String {
         self.ctx.layout.install_log().display().to_string()
     }
 
-    /// Brings a file under modules/ into the install directory. A failed
-    /// download leaves any existing copy in place.
-    fn stage(&self, rel: &str) -> bool {
-        let dest = self.ctx.layout.target.join(rel);
-        if let Some(dir) = dest.parent() {
-            if fs::create_dir_all(dir).is_err() {
-                return false;
-            }
-        }
+    fn plugin_dir(&self, id: &str) -> PathBuf {
+        self.ctx.layout.plugins.join(id)
+    }
 
+    /// The module file an install from before API 2 downloaded for `id`.
+    fn legacy_file(&self, id: &str) -> PathBuf {
+        self.ctx.layout.modules.join(format!("{id}.sh"))
+    }
+
+    fn downloaded(&self, id: &str) -> Option<Program> {
+        let dir = self.plugin_dir(id);
+        let manifest = Manifest::load(&dir).ok()?;
+        Some(Program::Api2 { dir, manifest })
+    }
+
+    fn fetch(&self, base: &str, rel: &str, dest: &Path) -> bool {
+        net::download(&format!("{base}/{rel}"), dest).is_ok()
+    }
+
+    /// Brings the plugin list into the install directory. A failed download
+    /// leaves any existing copy in place.
+    fn stage_index(&self) -> bool {
+        let dest = self.ctx.layout.plugins.join("index");
+        if fs::create_dir_all(&self.ctx.layout.plugins).is_err() {
+            return false;
+        }
         match &self.source {
             Source::Clone(dir) => {
-                let src = dir.join(rel);
+                let src = dir.join("plugins/index");
                 src.is_file() && (same_file(&src, &dest) || fs::copy(&src, &dest).is_ok())
             }
             Source::Remote(base) => {
-                let part = dest.with_extension("part");
-                let fetched = net::download(&format!("{base}/{rel}"), &part).is_ok()
-                    && fs::rename(&part, &dest).is_ok();
-                if !fetched {
-                    let _ = fs::remove_file(&part);
-                }
-                fetched
+                let part = self.ctx.tmp.join("index.part");
+                self.fetch(base, "plugins/index", &part) && fs::copy(&part, &dest).is_ok()
             }
         }
     }
 
-    /// Runs one verb of a module with the environment the contract promises.
-    /// Bash itself exits 2 on a syntax error, so 2, 3 and 4 only count when
-    /// the helper that exits with them also recorded its status.
-    fn run_verb(&self, file: &Path, id: &str, verb: &str, quiet: bool) -> Outcome {
-        let ctx = self.ctx;
-        let results = ctx.tmp.join(format!("module-{id}-{verb}.results"));
-        let _ = fs::write(&results, "");
+    /// Brings a published plugin into the install directory, or refreshes it.
+    fn stage(&self, id: &str) -> bool {
+        let dest = self.plugin_dir(id);
 
-        let mut cmd = ctx.cmd("bash");
-        cmd.arg(file)
-            .arg(verb)
-            .env("LSU_LIB", ctx.layout.common_lib())
-            .env("LSU_TARGET_DIR", &ctx.layout.target)
-            .env("LSU_BINDIR", &ctx.layout.bin)
-            .env("LSU_VARDIR", &ctx.layout.var)
-            .env("LSU_LOGDIR", &ctx.layout.log)
-            .env("LSU_RESULT_FILE", &results)
-            .env("UNATTENDED", if ctx.unattended { "1" } else { "0" })
-            .env("DEBUG", if ctx.debug { "1" } else { "0" });
-
-        // meta and status are meant to be quiet, so what they print is logged.
-        if quiet {
-            if let Ok(log) = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(ctx.layout.install_log())
-            {
-                if let Ok(clone) = log.try_clone() {
-                    cmd.stdout(clone).stderr(log);
+        match &self.source {
+            Source::Clone(dir) => {
+                let src = dir.join("plugins").join(id);
+                src.join(manifest::FILE_NAME).is_file()
+                    && (same_file(&src, &dest) || copy_dir(&src, &dest).is_ok())
+            }
+            // Raw files cannot be listed, so only the manifest and the
+            // program it names are fetched.
+            Source::Remote(base) => {
+                let staging = self.ctx.tmp.join(format!("stage-{id}"));
+                if fs::create_dir_all(&staging).is_err() {
+                    return false;
                 }
+                let manifest_part = staging.join(manifest::FILE_NAME);
+                if !self.fetch(
+                    base,
+                    &format!("plugins/{id}/{}", manifest::FILE_NAME),
+                    &manifest_part,
+                ) {
+                    return false;
+                }
+                let Ok(manifest) = Manifest::load(&staging) else {
+                    return false;
+                };
+                let program_part = manifest.program(&staging);
+                if let Some(parent) = program_part.parent() {
+                    if fs::create_dir_all(parent).is_err() {
+                        return false;
+                    }
+                }
+                self.fetch(
+                    base,
+                    &format!("plugins/{id}/{}", manifest.exec),
+                    &program_part,
+                ) && copy_dir(&staging, &dest).is_ok()
             }
         }
+    }
 
-        let mut code = cmd.status().ok().and_then(|s| s.code()).unwrap_or(1);
-        let results = parse_results(&fs::read_to_string(&results).unwrap_or_default());
-
-        let expected = match code {
-            EXIT_SKIP => Some("skipped"),
-            EXIT_UNSUPPORTED => Some("unsupported"),
-            EXIT_UNMET => Some("unmet"),
-            _ => None,
-        };
-        if expected.is_some() && results.get("status").map(String::as_str) != expected {
-            code = 1;
+    fn run_verb(&self, i: usize, verb: &str, quiet: bool) -> Outcome {
+        let p = &self.plugins[i];
+        match &p.program {
+            Some(program) => runner::run(self.ctx, program, &p.id, verb, quiet),
+            None => Outcome {
+                code: 1,
+                results: Default::default(),
+            },
         }
-
-        Outcome { code, results }
     }
 
-    fn query(&self, i: usize, verb: &str) -> Outcome {
-        let m = &self.mods[i];
-        self.run_verb(&m.file, &m.id, verb, true)
-    }
-
-    fn add(&mut self, id: &str, name: &str, description: &str, file: PathBuf, local: bool) {
+    fn add(
+        &mut self,
+        id: &str,
+        name: &str,
+        description: &str,
+        program: Option<Program>,
+        local: bool,
+    ) {
         if !valid_id(id) {
             self.ctx.warn(format!(
-                "Ignoring module '{id}': ids are lower case letters, digits, - and _."
+                "Ignoring plugin '{id}': ids are lower case letters, digits, - and _."
             ));
             return;
         }
 
-        let module = Module {
+        let plugin = Plugin {
             id: id.to_owned(),
             name: if name.is_empty() { id } else { name }.to_owned(),
             description: description.to_owned(),
-            file,
+            program,
             local,
             installed: None,
             available: None,
@@ -231,25 +257,24 @@ impl<'a> Modules<'a> {
             result: None,
         };
 
-        // A local module with the id of a published one takes its place.
+        // A local plugin with the id of a published one takes its place.
         match self.index_of(id) {
-            Some(i) => self.mods[i] = module,
-            None => self.mods.push(module),
+            Some(i) => self.plugins[i] = plugin,
+            None => self.plugins.push(plugin),
         }
     }
 
-    /// Published modules from modules/index, then the user's own from
-    /// modules/local/.
+    /// Published plugins from plugins/index, then the user's own from
+    /// plugins/local/ and, for API 1 modules, modules/local/.
     pub fn load_list(&mut self) {
         let ctx = self.ctx;
-        let modules_dir = &ctx.layout.modules;
-        let index = modules_dir.join("index");
+        let index = ctx.layout.plugins.join("index");
 
-        if !self.stage("modules/index") {
+        if !self.stage_index() {
             ctx.warn(if index.is_file() {
-                "Unable to fetch the module list, using the one from the last run."
+                "Unable to fetch the plugin list, using the one from the last run."
             } else {
-                "Unable to fetch the module list, only local modules are available."
+                "Unable to fetch the plugin list, only local plugins are available."
             });
         }
 
@@ -261,23 +286,56 @@ impl<'a> Modules<'a> {
             }
             let name = fields.next().unwrap_or_default();
             let description = fields.next().unwrap_or_default();
-            let file = modules_dir.join(format!("{id}.sh"));
-            self.add(id, name, description, file, false);
+            self.add(id, name, description, self.downloaded(id), false);
         }
 
-        let mut local: Vec<PathBuf> = fs::read_dir(modules_dir.join("local"))
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "sh"))
-            .collect();
-        local.sort();
+        let local_dirs = [
+            ctx.layout.plugins.join("local"),
+            ctx.layout.modules.join("local"),
+        ];
 
-        for file in local {
+        for dir in sorted_entries(&local_dirs[0]) {
+            if !dir.join(manifest::FILE_NAME).is_file() {
+                continue;
+            }
+            let manifest = match Manifest::load(&dir) {
+                Ok(manifest) => manifest,
+                Err(err) => {
+                    ctx.warn(format!("Ignoring local plugin {}: {err:#}", dir.display()));
+                    continue;
+                }
+            };
+            if dir.file_name().and_then(|n| n.to_str()) != Some(manifest.id.as_str()) {
+                ctx.warn(format!(
+                    "Ignoring local plugin {}: its id '{}' does not match the directory name.",
+                    dir.display(),
+                    manifest.id
+                ));
+                continue;
+            }
+            let (id, name, description) = (
+                manifest.id.clone(),
+                manifest.name.clone(),
+                manifest.description.clone(),
+            );
+            self.add(
+                &id,
+                &name,
+                &description,
+                Some(Program::Api2 { dir, manifest }),
+                true,
+            );
+        }
+
+        for file in local_dirs.iter().flat_map(|dir| sorted_entries(dir)) {
+            if !file.is_file() || file.extension().is_none_or(|e| e != "sh") {
+                continue;
+            }
             let Some(id) = file.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            let meta = self.run_verb(&file, id, "meta", true);
+            let program = Program::Api1 { file: file.clone() };
+            let meta = runner::run(ctx, &program, id, "meta", true);
             if meta.code != 0 {
                 ctx.warn(format!(
                     "Ignoring local module {}: its meta verb failed, see {}",
@@ -288,36 +346,40 @@ impl<'a> Modules<'a> {
             }
             let name = meta.get("name").unwrap_or_default();
             let description = meta.get("description").unwrap_or_default();
-            self.add(id, &name, &description, file.clone(), true);
+            self.add(id, &name, &description, Some(program), true);
         }
     }
 
-    /// Modules fetched on an earlier run are refreshed. The first run after
-    /// the switch to modules has none yet, so it fetches the ones the old
-    /// installer handled, keeps those that turn out to be installed, and
-    /// drops the rest.
+    /// Plugins fetched on an earlier run are refreshed, including ones an
+    /// older installer fetched as API 1 modules. An install from before
+    /// either has none, so the plugins it could contain are fetched, and
+    /// those that turn out not to be installed are dropped again.
     pub fn refresh(&mut self) {
         let ctx = self.ctx;
         let mut have_any = false;
         let mut probed = Vec::new();
 
-        for m in &self.mods {
-            if m.local || !m.file.is_file() {
+        for i in 0..self.plugins.len() {
+            let p = &self.plugins[i];
+            if p.local || (p.program.is_none() && !self.legacy_file(&p.id).is_file()) {
                 continue;
             }
             have_any = true;
-            if !self.stage(&format!("modules/{}.sh", m.id)) {
+            let id = p.id.clone();
+            if !self.stage(&id) {
                 ctx.warn(format!(
-                    "Unable to update the {} module, using the one from the last run.",
-                    m.name
+                    "Unable to update the {} plugin, using the one from the last run.",
+                    self.plugins[i].name
                 ));
             }
+            self.plugins[i].program = self.downloaded(&id);
         }
 
         if !have_any && ctx.layout.pfx.join("drive_c").is_dir() {
-            for id in LEGACY_MODULES {
+            for id in LEGACY_PLUGINS {
                 if let Some(i) = self.index_of(id) {
-                    if self.stage(&format!("modules/{id}.sh")) {
+                    if self.stage(id) {
+                        self.plugins[i].program = self.downloaded(id);
                         probed.push(i);
                     }
                 }
@@ -327,34 +389,35 @@ impl<'a> Modules<'a> {
         self.query_statuses();
 
         for i in probed {
-            let m = &self.mods[i];
-            let from_clone = matches!(&self.source, Source::Clone(dir)
-                if same_file(&dir.join(format!("modules/{}.sh", m.id)), &m.file));
-            if m.installed.is_none() && !from_clone {
-                let _ = fs::remove_file(&m.file);
+            let dir = self.plugin_dir(&self.plugins[i].id);
+            let from_clone = matches!(&self.source, Source::Clone(src)
+                if same_file(&src.join("plugins").join(&self.plugins[i].id), &dir));
+            if self.plugins[i].installed.is_none() && !from_clone {
+                let _ = fs::remove_dir_all(&dir);
+                self.plugins[i].program = None;
             }
         }
     }
 
     fn query_statuses(&mut self) {
-        self.ctx.info("Checking installed modules...");
+        self.ctx.info("Checking installed plugins...");
 
-        for i in 0..self.mods.len() {
-            if !self.mods[i].file.is_file() {
+        for i in 0..self.plugins.len() {
+            if self.plugins[i].program.is_none() {
                 continue;
             }
-            let status = self.query(i, "status");
+            let status = self.run_verb(i, "status", true);
             if status.code != 0 {
                 self.ctx.warn(format!(
                     "Unable to check {} (exit {}), see {}",
-                    self.mods[i].name,
+                    self.plugins[i].name,
                     status.code,
                     self.install_log()
                 ));
                 continue;
             }
-            self.mods[i].installed = status.get("installed");
-            self.mods[i].available = status.get("available");
+            self.plugins[i].installed = status.get("installed");
+            self.plugins[i].available = status.get("available");
         }
     }
 
@@ -367,9 +430,9 @@ impl<'a> Modules<'a> {
             }
             for id in split_list(requested) {
                 let Some(i) = self.index_of(&id) else {
-                    let known: Vec<&str> = self.mods.iter().map(|m| m.id.as_str()).collect();
+                    let known: Vec<&str> = self.plugins.iter().map(|p| p.id.as_str()).collect();
                     bail!(
-                        "Unknown module '{id}'. Available: {}",
+                        "Unknown plugin '{id}'. Available: {}",
                         if known.is_empty() {
                             "none".to_owned()
                         } else {
@@ -377,147 +440,165 @@ impl<'a> Modules<'a> {
                         }
                     );
                 };
-                self.mods[i].selected = true;
+                self.plugins[i].selected = true;
             }
             return Ok(());
         }
 
-        for m in &mut self.mods {
-            m.selected = m.installed.is_some();
+        for p in &mut self.plugins {
+            p.selected = p.installed.is_some();
         }
 
-        if !self.ctx.unattended && !self.mods.is_empty() {
+        if !self.ctx.unattended && !self.plugins.is_empty() {
             let items: Vec<SelectItem> = self
-                .mods
+                .plugins
                 .iter()
-                .map(|m| SelectItem {
-                    label: if m.local {
-                        format!("{} (local)", m.name)
+                .map(|p| SelectItem {
+                    label: if p.local {
+                        format!("{} (local)", p.name)
                     } else {
-                        m.name.clone()
+                        p.name.clone()
                     },
-                    status: status_text(m.installed.as_deref(), m.available.as_deref()),
-                    description: m.description.clone(),
+                    status: status_text(p.installed.as_deref(), p.available.as_deref()),
+                    description: p.description.clone(),
                 })
                 .collect();
-            let selected = self.mods.iter().map(|m| m.selected).collect();
+            let selected = self.plugins.iter().map(|p| p.selected).collect();
             let selected = self
                 .ctx
                 .ui
                 .select("Programs to install or update:", &items, selected);
-            for (m, picked) in self.mods.iter_mut().zip(selected) {
-                m.selected = picked;
+            for (p, picked) in self.plugins.iter_mut().zip(selected) {
+                p.selected = picked;
             }
         }
         Ok(())
     }
 
-    /// Fetches a picked module if this is its first run and reads its meta.
+    /// Fetches a picked plugin if this is its first run and reads what it
+    /// declares about itself.
     fn prepare(&mut self, i: usize) -> bool {
-        let id = self.mods[i].id.clone();
+        let id = self.plugins[i].id.clone();
 
-        if !self.mods[i].file.is_file() && !self.stage(&format!("modules/{id}.sh")) {
-            self.mods[i].result = Some(format!("failed: unable to download modules/{id}.sh"));
-            return false;
+        if self.plugins[i].program.is_none() {
+            if self.stage(&id) {
+                self.plugins[i].program = self.downloaded(&id);
+            }
+            if self.plugins[i].program.is_none() {
+                self.plugins[i].result = Some(format!("failed: unable to download plugins/{id}"));
+                return false;
+            }
         }
 
-        let meta = self.query(i, "meta");
-        let log = self.install_log();
-        let m = &mut self.mods[i];
+        let (declared, api, depends, min_wine) = match self.plugins[i].program.clone() {
+            Some(Program::Api2 { manifest, .. }) => (
+                manifest.id,
+                Some(manifest.api),
+                manifest.depends,
+                manifest.min_wine.filter(|v| !v.is_empty()),
+            ),
+            Some(Program::Api1 { .. }) => {
+                let meta = self.run_verb(i, "meta", true);
+                if meta.code != 0 {
+                    self.plugins[i].result = Some(format!(
+                        "failed: its meta verb failed, see {}",
+                        self.install_log()
+                    ));
+                    return false;
+                }
+                (
+                    meta.get("id").unwrap_or_default(),
+                    meta.get("api").and_then(|a| a.parse().ok()),
+                    split_list(&meta.get("depends").unwrap_or_default()),
+                    meta.get("min_wine"),
+                )
+            }
+            None => return false,
+        };
 
-        if meta.code != 0 {
-            m.result = Some(format!("failed: its meta verb failed, see {log}"));
-            return false;
-        }
-
-        let declared = meta.get("id").unwrap_or_default();
+        let p = &mut self.plugins[i];
         if declared != id {
-            m.result = Some(format!(
-                "failed: {} declares id '{declared}'",
-                m.file.display()
-            ));
+            p.result = Some(format!("failed: it declares id '{declared}'"));
             return false;
         }
-
-        let api = meta.get("api").and_then(|a| a.parse::<u32>().ok());
         if !api.is_some_and(|api| api <= API) {
-            m.result = Some("skipped: needs a newer installer".to_owned());
+            p.result = Some("skipped: needs a newer lsu".to_owned());
             return false;
         }
 
-        m.depends = split_list(&meta.get("depends").unwrap_or_default());
-        m.min_wine = meta.get("min_wine");
+        p.depends = depends;
+        p.min_wine = min_wine;
         true
     }
 
-    /// Depth first, so each module lands in the install order after what it
+    /// Depth first, so each plugin lands in the install order after what it
     /// depends on. False when it cannot be installed, which its dependents
     /// inherit.
     fn resolve_one(&mut self, i: usize) -> bool {
-        match self.mods[i].resolved {
+        match self.plugins[i].resolved {
             Some(Resolved::Ok) => return true,
             Some(Resolved::Failed) => return false,
             Some(Resolved::Visiting) => {
                 self.ctx.ui.message(
                     Level::Error,
-                    &format!("Module dependency loop through {}.", self.mods[i].name),
+                    &format!("Plugin dependency loop through {}.", self.plugins[i].name),
                 );
                 return false;
             }
             None => {}
         }
 
-        self.mods[i].resolved = Some(Resolved::Visiting);
+        self.plugins[i].resolved = Some(Resolved::Visiting);
 
         if !self.prepare(i) {
-            self.mods[i].resolved = Some(Resolved::Failed);
+            self.plugins[i].resolved = Some(Resolved::Failed);
             return false;
         }
 
-        for dep in self.mods[i].depends.clone() {
+        for dep in self.plugins[i].depends.clone() {
             let dep_index = self.index_of(&dep);
             if dep_index.is_none() {
                 self.ctx.ui.message(
                     Level::Error,
                     &format!(
-                        "{} depends on '{dep}', which is not a known module.",
-                        self.mods[i].name
+                        "{} depends on '{dep}', which is not a known plugin.",
+                        self.plugins[i].name
                     ),
                 );
             }
             if !dep_index.is_some_and(|d| self.resolve_one(d)) {
-                let dep_name = dep_index.map_or(dep, |d| self.mods[d].name.clone());
-                let m = &mut self.mods[i];
-                m.result
+                let dep_name = dep_index.map_or(dep, |d| self.plugins[d].name.clone());
+                let p = &mut self.plugins[i];
+                p.result
                     .get_or_insert_with(|| format!("skipped: needs {dep_name}"));
-                m.resolved = Some(Resolved::Failed);
+                p.resolved = Some(Resolved::Failed);
                 return false;
             }
         }
 
-        let m = &mut self.mods[i];
-        m.resolved = Some(Resolved::Ok);
-        m.selected = true;
+        let p = &mut self.plugins[i];
+        p.resolved = Some(Resolved::Ok);
+        p.selected = true;
         self.order.push(i);
         true
     }
 
     pub fn resolve(&mut self) {
-        for i in 0..self.mods.len() {
-            if self.mods[i].selected && !self.resolve_one(i) {
-                self.mods[i].selected = false;
+        for i in 0..self.plugins.len() {
+            if self.plugins[i].selected && !self.resolve_one(i) {
+                self.plugins[i].selected = false;
             }
         }
     }
 
-    /// Checked against the Wine about to be installed, so a module that needs
+    /// Checked against the Wine about to be installed, so a plugin that needs
     /// a newer one can still have it this run: on the release channel the user
     /// is offered the prerelease channel when that would do.
     pub fn check_wine_requirements(&mut self, wine: &mut Wine) -> Result<()> {
         let ctx = self.ctx;
 
         for i in self.order.clone() {
-            let Some(min) = self.mods[i].min_wine.clone() else {
+            let Some(min) = self.plugins[i].min_wine.clone() else {
                 continue;
             };
             let Some(target) = wine.target_version().or_else(|| wine.installed_version()) else {
@@ -527,7 +608,7 @@ impl<'a> Modules<'a> {
                 continue;
             }
 
-            let name = self.mods[i].name.clone();
+            let name = self.plugins[i].name.clone();
             ctx.warn(format!(
                 "{name} needs Wine {min} or newer, and this run would install {target}."
             ));
@@ -549,45 +630,44 @@ impl<'a> Modules<'a> {
             }
 
             ctx.warn(format!("Skipping {name}."));
-            let m = &mut self.mods[i];
-            m.result = Some(format!("skipped: needs Wine {min} or newer"));
-            m.selected = false;
+            let p = &mut self.plugins[i];
+            p.result = Some(format!("skipped: needs Wine {min} or newer"));
+            p.selected = false;
         }
         Ok(())
     }
 
-    /// Installs the selected modules. One whose dependency did not end up
+    /// Installs the selected plugins. One whose dependency did not end up
     /// installed is skipped.
     pub fn run(&mut self) {
         for i in self.order.clone() {
-            if !self.mods[i].selected {
+            if !self.plugins[i].selected {
                 continue;
             }
 
-            let blocked = self.mods[i]
+            let blocked = self.plugins[i]
                 .depends
                 .iter()
                 .filter_map(|dep| self.index_of(dep))
-                .find(|&d| !self.mods[d].ok);
+                .find(|&d| !self.plugins[d].ok);
             if let Some(d) = blocked {
-                self.mods[i].result = Some(format!("skipped: needs {}", self.mods[d].name));
+                self.plugins[i].result = Some(format!("skipped: needs {}", self.plugins[d].name));
                 continue;
             }
 
-            let m = &self.mods[i];
             self.ctx
                 .ui
-                .message(Level::Heading, &format!("== {} ==", m.name));
-            let outcome = self.run_verb(&m.file, &m.id, "install", false);
+                .message(Level::Heading, &format!("== {} ==", self.plugins[i].name));
+            let outcome = self.run_verb(i, "install", false);
 
-            let previous = m.installed.clone();
             let version = outcome.get("version");
             let message = outcome.get("message");
-            let m = &mut self.mods[i];
+            let p = &mut self.plugins[i];
+            let previous = p.installed.clone();
 
-            m.result = Some(match outcome.code {
+            p.result = Some(match outcome.code {
                 0 => {
-                    m.ok = true;
+                    p.ok = true;
                     match (&previous, &version) {
                         (None, v) => format!("installed {}", v.as_deref().unwrap_or_default()),
                         (Some(p), Some(v)) if p != v => format!("updated {p} -> {v}"),
@@ -595,13 +675,13 @@ impl<'a> Modules<'a> {
                     }
                 }
                 EXIT_SKIP => match previous {
-                    Some(p) => {
-                        m.ok = true;
-                        format!("skipped, {p} installed")
+                    Some(previous) => {
+                        p.ok = true;
+                        format!("skipped, {previous} installed")
                     }
                     None => "skipped".to_owned(),
                 },
-                EXIT_UNSUPPORTED => "skipped: the module cannot install".to_owned(),
+                EXIT_UNSUPPORTED => "skipped: the plugin cannot install".to_owned(),
                 EXIT_UNMET => format!(
                     "skipped: {}",
                     message.as_deref().unwrap_or("a requirement is not met")
@@ -617,17 +697,17 @@ impl<'a> Modules<'a> {
         }
     }
 
-    /// Every downloaded module gets to repair what cannot wait for an update.
+    /// Every downloaded plugin gets to repair what cannot wait for an update.
     pub fn fixup(&self) {
-        for m in &self.mods {
-            if !m.file.is_file() {
+        for (i, p) in self.plugins.iter().enumerate() {
+            if p.program.is_none() {
                 continue;
             }
-            let outcome = self.run_verb(&m.file, &m.id, "fixup", false);
+            let outcome = self.run_verb(i, "fixup", false);
             if ![0, EXIT_SKIP, EXIT_UNSUPPORTED].contains(&outcome.code) {
                 self.ctx.warn(format!(
                     "{} could not repair its launchers (exit {}), see {}",
-                    m.name,
+                    p.name,
                     outcome.code,
                     self.install_log()
                 ));
@@ -636,10 +716,10 @@ impl<'a> Modules<'a> {
     }
 
     pub fn summary(&self) -> Vec<SummaryRow> {
-        self.mods
+        self.plugins
             .iter()
-            .filter_map(|m| {
-                let text = m.result.clone()?;
+            .filter_map(|p| {
+                let text = p.result.clone()?;
                 let level = if text.starts_with("failed") {
                     Level::Error
                 } else if text.starts_with("skipped") {
@@ -648,7 +728,7 @@ impl<'a> Modules<'a> {
                     Level::Success
                 };
                 Some(SummaryRow {
-                    name: m.name.clone(),
+                    name: p.name.clone(),
                     text,
                     level,
                 })
@@ -668,14 +748,6 @@ mod tests {
         assert!(!valid_id("-x"));
         assert!(!valid_id("SimHub"));
         assert!(!valid_id(""));
-    }
-
-    #[test]
-    fn results_last_value_wins() {
-        let r = parse_results("status=skipped\nmessage=a=b\nstatus=failed\njunk\n");
-        assert_eq!(r["status"], "failed");
-        assert_eq!(r["message"], "a=b");
-        assert_eq!(r.len(), 2);
     }
 
     #[test]

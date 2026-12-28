@@ -8,7 +8,7 @@ use anyhow::{Context as _, Result};
 use crate::context::Ctx;
 use crate::frontend::{Frontend, Level, SummaryRow};
 use crate::layout::{is_lsu_clone, normalise_target, Layout};
-use crate::modules::{Modules, Source};
+use crate::plugins::{Plugins, Source};
 use crate::wine::Wine;
 use crate::{launchers, prefix, scripts, settings, tools, winecarte};
 
@@ -16,8 +16,8 @@ use crate::{launchers, prefix, scripts, settings, tools, winecarte};
 pub struct Options {
     /// Asked for, or defaulted, when not given.
     pub target_dir: Option<PathBuf>,
-    /// Module ids to install instead of asking, or `none`.
-    pub modules: Option<String>,
+    /// Plugin ids to install instead of asking, or `none`.
+    pub plugins: Option<String>,
     pub unattended: bool,
     pub debug: bool,
 }
@@ -40,7 +40,7 @@ fn env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
 }
 
-/// A clone the run was started from is both where modules come from and the
+/// A clone the run was started from is both where plugins come from and the
 /// default place to install, as with install.sh run from its clone.
 fn source_clone() -> Option<PathBuf> {
     let cwd = std::env::current_dir().ok()?;
@@ -53,7 +53,7 @@ fn default_target(clone: Option<&PathBuf>) -> PathBuf {
     })
 }
 
-/// Runs the whole install. `Ok(false)` means it finished but a module failed.
+/// Runs the whole install. `Ok(false)` means it finished but a plugin failed.
 pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     let clone = source_clone();
 
@@ -112,12 +112,12 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
             env("LSU_BRANCH").unwrap_or_else(|| "master".to_owned()),
         )),
     };
-    let mut modules = Modules::new(&ctx, source);
-    modules.load_list();
-    modules.refresh();
-    modules.select(opts.modules.as_deref())?;
-    modules.resolve();
-    modules.check_wine_requirements(&mut wine)?;
+    let mut plugins = Plugins::new(&ctx, source);
+    plugins.load_list();
+    plugins.refresh();
+    plugins.select(opts.plugins.as_deref())?;
+    plugins.resolve();
+    plugins.check_wine_requirements(&mut wine)?;
 
     wine.install()?;
     tools::check(&ctx)?;
@@ -125,9 +125,9 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     winecarte::check(&ctx)?;
     scripts::install_bin_scripts(&ctx.layout)?;
 
-    modules.run();
+    plugins.run();
     launchers::update(&ctx)?;
-    modules.fixup();
+    plugins.fixup();
 
     ui.message(Level::Plain, POSTINSTALL_NOTE);
 
@@ -140,8 +140,8 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
         version_row("Wine (sangria)", wine.installed_version()),
         version_row("Winecarte", winecarte::installed_version(&ctx)),
     ];
-    rows.extend(modules.summary());
+    rows.extend(plugins.summary());
     ui.summary(&rows);
 
-    Ok(!modules.failed)
+    Ok(!plugins.failed)
 }

@@ -17,12 +17,12 @@ struct Args {
 #[derive(Subcommand)]
 enum Command {
     /// Install or update Wine, the Wine prefix and Winecarte, then the
-    /// programs (modules) picked from a menu
+    /// programs (plugins) picked from a menu
     Install {
-        /// Install or update these modules instead of asking, e.g.
+        /// Install or update these plugins instead of asking, e.g.
         /// simhub,crewchief. "none" does only the base install
-        #[arg(long, value_name = "IDS")]
-        modules: Option<String>,
+        #[arg(long, alias = "modules", value_name = "IDS")]
+        plugins: Option<String>,
 
         /// Where to install
         #[arg(long, env = "TARGET_DIR", value_name = "DIR")]
@@ -40,12 +40,12 @@ fn main() -> ExitCode {
 
     let result = match args.command {
         Command::Install {
-            modules,
+            plugins,
             target_dir,
         } => install::run(
             Options {
                 target_dir,
-                modules,
+                plugins,
                 unattended: flag("UNATTENDED"),
                 debug: flag("DEBUG"),
             },
