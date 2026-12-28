@@ -4,6 +4,7 @@
 pub mod action;
 pub mod context;
 pub mod frontend;
+pub mod hidraw;
 pub mod install;
 pub mod launchers;
 pub mod layout;
@@ -11,7 +12,9 @@ pub mod net;
 pub mod nix;
 pub mod plugins;
 pub mod prefix;
+pub mod run;
 pub mod scripts;
+pub mod session;
 pub mod settings;
 pub mod tools;
 pub mod version;

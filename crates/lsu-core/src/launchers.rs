@@ -13,10 +13,10 @@ use std::time::SystemTime;
 use anyhow::Result;
 
 use crate::context::Ctx;
-use crate::layout::which_in;
+use crate::layout::{self, which_in, Kind, Layout};
 
 const STAMP_NAME: &str = ".lsu-launchers";
-const WRAPPER: &str = "lsu-launch-wrapper";
+const LEGACY_WRAPPER: &str = "/bin/lsu-launch-wrapper";
 
 /// The stamp records when winemenubuilder was switched off: shortcuts saved
 /// after it are the ones that still need a launcher.
@@ -93,15 +93,112 @@ fn exec_value(text: &str) -> Option<&str> {
     text.lines().find_map(|line| line.strip_prefix("Exec="))
 }
 
-/// A launcher is ours if Wine generated it against our prefix, or if an
-/// earlier install already wrapped it, so a reinstall to another directory
-/// repoints it. X-LSU-Module marked launchers that once ran Wine directly.
-fn is_ours(text: &str, pfx: &str) -> bool {
+/// Quotes `text` for a desktop entry's Exec line. Inside the quotes the
+/// shell's special characters take a backslash, and the entry's own string
+/// escaping then doubles every backslash.
+fn exec_quote(text: &str) -> String {
+    let mut quoted = String::from('"');
+    for c in text.chars() {
+        match c {
+            '\\' => quoted.push_str(r"\\\\"),
+            '"' | '`' | '$' => {
+                quoted.push_str(r"\\");
+                quoted.push(c);
+            }
+            '%' => quoted.push_str("%%"),
+            _ => quoted.push(c),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// What a launcher's Exec line starts a program with: `lsu run` for the XDG
+/// install, and for a portable one `lsu --target-dir "<dir>" run`. An lsu that
+/// is not on PATH is named by its full path.
+pub fn launch_command(layout: &Layout) -> String {
+    let lsu = match std::env::current_exe() {
+        Ok(exe) if !layout::on_path() => exec_quote(&exe.display().to_string()),
+        _ => "lsu".to_owned(),
+    };
+    match layout.kind {
+        Kind::Xdg => format!("{lsu} run"),
+        Kind::Portable => format!(
+            "{lsu} --target-dir {} run",
+            exec_quote(&layout.target.display().to_string())
+        ),
+    }
+}
+
+/// The install a patched launcher starts its program in.
+#[derive(Debug, PartialEq, Eq)]
+enum Owner {
+    Portable(PathBuf),
+    Xdg,
+}
+
+impl Owner {
+    fn of(layout: &Layout) -> Self {
+        match layout.kind {
+            Kind::Xdg => Self::Xdg,
+            Kind::Portable => Self::Portable(layout.target.clone()),
+        }
+    }
+
+    fn is_install(&self) -> bool {
+        match self {
+            Self::Xdg => Layout::xdg().is_install(),
+            Self::Portable(dir) => Layout::portable(dir.clone()).is_install(),
+        }
+    }
+}
+
+/// Splits the first word off an Exec value. A word may be in double quotes.
+fn first_word(exec: &str) -> (&str, &str) {
+    let exec = exec.trim_start();
+    if let Some(quoted) = exec.strip_prefix('"') {
+        return quoted.split_once('"').unwrap_or((quoted, ""));
+    }
+    exec.split_once(char::is_whitespace).unwrap_or((exec, ""))
+}
+
+/// Reads the install out of an Exec value lsu or install.sh wrote.
+fn owner(exec: &str) -> Option<Owner> {
+    // install.sh wrote <dir>/bin/lsu-launch-wrapper "C:\...".
+    if let Some(at) = exec.find(LEGACY_WRAPPER) {
+        let dir = &exec[..at];
+        let start = dir.rfind('"').map_or(0, |quote| quote + 1);
+        return Some(Owner::Portable(PathBuf::from(dir[start..].trim_start())));
+    }
+
+    let (program, rest) = first_word(exec);
+    if Path::new(program).file_name()? != "lsu" {
+        return None;
+    }
+    let (word, rest) = first_word(rest);
+    match word {
+        "run" => Some(Owner::Xdg),
+        "--target-dir" => {
+            let (dir, rest) = first_word(rest);
+            (first_word(rest).0 == "run").then(|| Owner::Portable(PathBuf::from(dir)))
+        }
+        _ => None,
+    }
+}
+
+/// A launcher is ours if Wine generated it against our prefix, or if it was
+/// already pointed at this install. One pointed at an install that is no
+/// longer there is taken over, which repoints the launchers of a folder that
+/// was moved. X-LSU-Module marked launchers that once ran Wine directly.
+fn is_ours(text: &str, me: &Owner, pfx: &str) -> bool {
     text.lines().any(|line| {
-        line.starts_with("X-LSU-Module=")
-            || line
-                .strip_prefix("Exec=")
-                .is_some_and(|exec| exec.contains(pfx) || exec.contains(WRAPPER))
+        if line.starts_with("X-LSU-Module=") {
+            return true;
+        }
+        let Some(exec) = line.strip_prefix("Exec=") else {
+            return false;
+        };
+        exec.contains(pfx) || owner(exec).is_some_and(|o| o == *me || !o.is_install())
     })
 }
 
@@ -141,16 +238,16 @@ fn launcher_target(exec: &str) -> Option<String> {
 #[derive(Debug, PartialEq, Eq)]
 enum Note {
     None,
-    /// Pointed at the bundled Wine, but not through the launch wrapper.
+    /// Pointed at the bundled Wine, but not through `lsu run`.
     BareWine,
     Unreadable,
 }
 
 /// The launcher text with its Exec lines pointed at the bundled Wine through
-/// the launch wrapper, so the program runs under winehub. Wine writes
+/// `lsu run`, so the program runs under winehub. Wine writes
 ///   Exec=env "WINEPREFIX=<prefix>" wine "C:\\Program Files\\App\\App.exe"
 /// and the line is rebuilt around the Windows path.
-fn patched(text: &str, bin: &str) -> (String, Note) {
+fn patched(text: &str, bin: &str, launch: &str) -> (String, Note) {
     let kept: String = text
         .split_inclusive('\n')
         .filter(|line| !line.starts_with("X-LSU-Module="))
@@ -160,7 +257,7 @@ fn patched(text: &str, bin: &str) -> (String, Note) {
     };
 
     let (value, note) = if let Some(target) = launcher_target(exec) {
-        (format!("{bin}/{WRAPPER} \"{target}\""), Note::None)
+        (format!("{launch} \"{target}\""), Note::None)
     } else if format!(" {exec} ").contains(" wine ") {
         let padded = format!(" {exec} ").replace(" wine ", &format!(" \"{bin}/wine\" "));
         let value = padded.strip_prefix(' ').unwrap_or(&padded);
@@ -196,7 +293,7 @@ fn patch_launcher(ctx: &Ctx, path: &Path) -> bool {
         return false;
     };
     let bin = ctx.layout.bin.display().to_string();
-    let (new, note) = patched(&text, &bin);
+    let (new, note) = patched(&text, &bin, &launch_command(&ctx.layout));
     let changed = new != text && fs::write(path, &new).is_ok();
 
     match note {
@@ -215,13 +312,14 @@ fn patch_launcher(ctx: &Ctx, path: &Path) -> bool {
 
 fn patch_all(ctx: &Ctx) -> bool {
     let pfx = ctx.layout.pfx.display().to_string();
+    let me = Owner::of(&ctx.layout);
     let mut changed = false;
 
     for root in launcher_roots(ctx) {
         let mut launchers = Vec::new();
         files_with_extension(&root, "desktop", &mut launchers);
         for path in launchers {
-            let ours = fs::read_to_string(&path).is_ok_and(|text| is_ours(&text, &pfx));
+            let ours = fs::read_to_string(&path).is_ok_and(|text| is_ours(&text, &me, &pfx));
             if ours && patch_launcher(ctx, &path) {
                 changed = true;
             }
@@ -367,7 +465,7 @@ fn refresh_desktop_database(ctx: &Ctx) {
 }
 
 /// Writes launchers for new shortcuts and points every launcher for this
-/// prefix at the bundled Wine through the launch wrapper, or with `only_new`
+/// prefix at the bundled Wine through `lsu run`, or with `only_new`
 /// just the ones it wrote. Patching all of them also repoints the launchers
 /// of an install that was moved.
 pub fn update(ctx: &Ctx, only_new: bool) {
@@ -391,6 +489,7 @@ mod tests {
     use super::*;
 
     const BIN: &str = "/opt/lsu/bin";
+    const LAUNCH: &str = "lsu --target-dir \"/opt/lsu\" run";
 
     #[test]
     fn reads_the_windows_path_an_exec_value_ends_with() {
@@ -419,53 +518,80 @@ mod tests {
     #[test]
     fn rebuilds_the_exec_line_around_the_windows_path() {
         let text = "[Desktop Entry]\nName=App\nExec=env \"WINEPREFIX=/p\" wine \"C:\\\\App\\\\App.exe\"\nX-LSU-Module=rsf\nType=Application\n";
-        let (new, note) = patched(text, BIN);
+        let (new, note) = patched(text, BIN, LAUNCH);
         assert_eq!(
             new,
-            "[Desktop Entry]\nName=App\nExec=/opt/lsu/bin/lsu-launch-wrapper \"C:\\\\App\\\\App.exe\"\nType=Application\n"
+            "[Desktop Entry]\nName=App\nExec=lsu --target-dir \"/opt/lsu\" run \"C:\\\\App\\\\App.exe\"\nType=Application\n"
         );
         assert_eq!(note, Note::None);
 
-        let (again, note) = patched(&new, BIN);
+        let (again, note) = patched(&new, BIN, LAUNCH);
         assert_eq!(again, new);
         assert_eq!(note, Note::None);
     }
 
     #[test]
-    fn repoints_a_launcher_wrapped_by_another_install() {
+    fn repoints_a_launcher_install_sh_wrapped() {
         let text = "Exec=/old/bin/lsu-launch-wrapper \"C:\\\\a.lnk\"\n";
-        let (new, _) = patched(text, BIN);
-        assert_eq!(
-            new,
-            "Exec=/opt/lsu/bin/lsu-launch-wrapper \"C:\\\\a.lnk\"\n"
-        );
+        let (new, _) = patched(text, BIN, "lsu run");
+        assert_eq!(new, "Exec=lsu run \"C:\\\\a.lnk\"\n");
     }
 
     #[test]
     fn points_a_bare_wine_at_the_bundled_one() {
-        let (new, note) = patched("Exec=env FOO=1 wine notepad\n", BIN);
+        let (new, note) = patched("Exec=env FOO=1 wine notepad\n", BIN, LAUNCH);
         assert_eq!(new, "Exec=env FOO=1 \"/opt/lsu/bin/wine\" notepad\n");
         assert_eq!(note, Note::BareWine);
 
-        let (again, note) = patched(&new, BIN);
+        let (again, note) = patched(&new, BIN, LAUNCH);
         assert_eq!(again, new);
         assert_eq!(note, Note::None);
 
         assert_eq!(
-            patched("Exec=steam -applaunch 1\n", BIN).1,
+            patched("Exec=steam -applaunch 1\n", BIN, LAUNCH).1,
             Note::Unreadable
         );
     }
 
     #[test]
-    fn recognises_launchers_for_the_prefix() {
-        assert!(is_ours("Exec=env \"WINEPREFIX=/t/pfx\" wine x\n", "/t/pfx"));
-        assert!(is_ours("Exec=/else/bin/lsu-launch-wrapper x\n", "/t/pfx"));
-        assert!(is_ours("Name=x\nX-LSU-Module=rsf\n", "/t/pfx"));
-        assert!(!is_ours(
-            "Exec=env \"WINEPREFIX=/other\" wine x\n",
-            "/t/pfx"
+    fn reads_the_install_a_launcher_belongs_to() {
+        let portable = |dir: &str| Some(Owner::Portable(PathBuf::from(dir)));
+        assert_eq!(owner(r#"lsu run "C:\\a.lnk""#), Some(Owner::Xdg));
+        assert_eq!(
+            owner(r#"lsu --target-dir "/my sims" run "C:\\a.lnk""#),
+            portable("/my sims")
+        );
+        assert_eq!(
+            owner(r#""/opt/tools/lsu" --target-dir "/t" run "C:\\a.lnk""#),
+            portable("/t")
+        );
+        assert_eq!(
+            owner(r#"/t/bin/lsu-launch-wrapper "C:\\a.lnk""#),
+            portable("/t")
+        );
+        assert_eq!(owner(r#"env "WINEPREFIX=/t/pfx" wine "C:\\a.lnk""#), None);
+        assert_eq!(owner(r#"notlsu run "C:\\a.lnk""#), None);
+    }
+
+    #[test]
+    fn recognises_launchers_for_the_install() {
+        let me = Owner::Portable(PathBuf::from("/t"));
+        let ours = |text| is_ours(text, &me, "/t/pfx");
+        assert!(ours("Exec=env \"WINEPREFIX=/t/pfx\" wine x\n"));
+        assert!(ours("Exec=lsu --target-dir \"/t\" run \"C:\\\\a.lnk\"\n"));
+        assert!(ours("Name=x\nX-LSU-Module=rsf\n"));
+        // An install that is no longer there, as after moving the folder.
+        assert!(ours(
+            "Exec=/nowhere/bin/lsu-launch-wrapper \"C:\\\\a.lnk\"\n"
         ));
+        assert!(!ours("Exec=env \"WINEPREFIX=/other\" wine x\n"));
+    }
+
+    #[test]
+    fn quotes_paths_for_an_exec_line() {
+        assert_eq!(exec_quote("/my sims"), "\"/my sims\"");
+        assert_eq!(exec_quote("/a$b"), "\"/a\\\\$b\"");
+        assert_eq!(exec_quote("/50%"), "\"/50%%\"");
     }
 
     #[test]

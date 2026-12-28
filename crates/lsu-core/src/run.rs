@@ -1,0 +1,119 @@
+//! `lsu run`, what desktop launchers start: a program in the prefix, with
+//! winehub alongside it for as long as anything in the prefix is running.
+
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::Duration;
+
+use anyhow::{bail, Context as _, Result};
+
+use crate::frontend::{Frontend, Level, LogFrontend};
+use crate::layout::{Kind, Layout};
+use crate::{launchers, session};
+
+fn pidfile(layout: &Layout) -> PathBuf {
+    layout.pfx.join("winehub.pid")
+}
+
+/// Whether the manager a pidfile names is still running.
+fn manager_running(pidfile: &Path) -> bool {
+    let pid = fs::read_to_string(pidfile)
+        .ok()
+        .and_then(|text| text.trim().parse::<libc::pid_t>().ok());
+    // SAFETY: signal 0 only checks that the process exists.
+    pid.is_some_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0)
+}
+
+fn command(layout: &Layout, program: &Path) -> Command {
+    let path = std::env::var("PATH").unwrap_or_default();
+    let mut cmd = Command::new(program);
+    cmd.env("PATH", format!("{}:{path}", layout.bin.display()))
+        .env("WINEPREFIX", &layout.pfx)
+        .env("WINEDEBUG", crate::context::winedebug(false));
+    cmd
+}
+
+/// Runs Wine with `args` and returns its exit status. The first program in
+/// the prefix also starts the winehub manager, which outlives it.
+pub fn run(target_dir: Option<&Path>, args: &[OsString]) -> Result<i32> {
+    let layout = session::installed(target_dir)?;
+    let wine = layout.bin.join("wine");
+    let pidfile = pidfile(&layout);
+
+    if manager_running(&pidfile) {
+        let err = command(&layout, &wine).args(args).exec();
+        bail!("unable to start {}: {err}", wine.display());
+    }
+    let _ = fs::remove_file(&pidfile);
+
+    let mut program = command(&layout, &wine)
+        .args(args)
+        .spawn()
+        .with_context(|| format!("starting {}", wine.display()))?;
+
+    let mut manager = Command::new(std::env::current_exe()?);
+    if layout.kind == Kind::Portable {
+        manager.arg("--target-dir").arg(&layout.target);
+    }
+    // A manager that fails to start costs the session winehub, not the program.
+    let _ = manager
+        .arg("winehub-manager")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+
+    let status = program.wait()?;
+    Ok(status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)))
+}
+
+/// Runs winehub until the last program in the prefix has exited, then writes
+/// launchers for the shortcuts the session's programs saved.
+pub fn winehub_manager(target_dir: Option<&Path>) -> Result<()> {
+    let layout = session::installed(target_dir)?;
+    fs::create_dir_all(&layout.log)?;
+    let pidfile = pidfile(&layout);
+
+    let log = File::create(layout.log.join("winehub.log"))?;
+    let winehub = command(&layout, &layout.bin.join("winehub"))
+        .env(
+            "WINECARTE_WINE2LINUX_EXE",
+            layout.bin.join("wine2linux.exe"),
+        )
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn();
+    // The pidfile marks a manager as running, with or without winehub.
+    fs::write(&pidfile, format!("{}\n", std::process::id()))?;
+
+    // Wine needs a moment to start the wineserver the wait is for.
+    thread::sleep(Duration::from_secs(2));
+    let _ = command(&layout, &layout.bin.join("wineserver"))
+        .arg("-w")
+        .status();
+
+    if let Ok(mut winehub) = winehub {
+        // SAFETY: the pid is our own child, which has not been waited for.
+        unsafe { libc::kill(winehub.id() as libc::pid_t, libc::SIGTERM) };
+        let _ = winehub.wait();
+    }
+    let _ = fs::remove_file(&pidfile);
+
+    let ui = LogFrontend::append(&layout.log.join("launchers.log"))?;
+    update_launchers(layout, &ui, true)
+}
+
+/// `lsu launchers update`.
+pub fn update_launchers(layout: Layout, ui: &dyn Frontend, only_new: bool) -> Result<()> {
+    let session = session::open(layout, ui, true, false)?;
+    launchers::update(&session.ctx, only_new);
+    ui.message(Level::Info, "Desktop launchers are up to date.");
+    Ok(())
+}

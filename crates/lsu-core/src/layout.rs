@@ -2,6 +2,9 @@ use std::path::{Path, PathBuf};
 
 const APP: &str = "linux-simracing-utils";
 
+/// Set for the programs lsu starts, see `on_path`.
+pub const ON_PATH_ENV: &str = "LSU_ON_PATH";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     /// Everything in one folder the user chose.
@@ -111,6 +114,13 @@ pub fn default_portable() -> PathBuf {
 
 /// True when the `lsu` a shell or a desktop launcher would find is this one.
 pub fn on_path() -> bool {
+    // A plugin finds lsu through a PATH its host extended, so the host's own
+    // answer is passed down.
+    match std::env::var(ON_PATH_ENV).as_deref() {
+        Ok("1") => return true,
+        Ok("0") => return false,
+        _ => {}
+    }
     let path = std::env::var("PATH").unwrap_or_default();
     match (which_in("lsu", &path), std::env::current_exe()) {
         (Some(found), Ok(exe)) => same_file(&found, &exe),

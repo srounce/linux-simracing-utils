@@ -104,12 +104,13 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     tools::check(&ctx)?;
     prefix::check(&ctx)?;
     winecarte::check(&ctx)?;
-    scripts::install_bin_scripts(&ctx.layout)?;
 
     plugins.run();
     ctx.info("Patching desktop launchers...");
     launchers::update(&ctx, false);
     ctx.info("Desktop launchers successfully patched.");
+    // Only once no launcher names them any more.
+    scripts::remove_retired_scripts(&ctx.layout);
     plugins.fixup();
 
     ui.message(Level::Plain, POSTINSTALL_NOTE);

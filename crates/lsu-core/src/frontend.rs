@@ -50,3 +50,60 @@ pub trait Frontend {
     /// What a plugin is doing now, optionally as step `current` of `total`.
     fn progress(&self, text: &str, current: Option<u64>, total: Option<u64>);
 }
+
+/// Writes what a run says to a log file, for runs nobody is watching.
+/// Questions get their default answer.
+pub struct LogFrontend {
+    file: std::fs::File,
+}
+
+impl LogFrontend {
+    pub fn append(path: &std::path::Path) -> std::io::Result<Self> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        Ok(Self { file })
+    }
+
+    fn line(&self, text: &str) {
+        use std::io::Write;
+        let _ = writeln!(&self.file, "{text}");
+    }
+}
+
+impl Frontend for LogFrontend {
+    fn message(&self, _level: Level, text: &str) {
+        self.line(text);
+    }
+
+    fn confirm(&self, _question: &str, default: bool) -> bool {
+        default
+    }
+
+    fn choose(&self, _title: &str, _options: &[String], default: usize) -> usize {
+        default
+    }
+
+    fn input(&self, _prompt: &str, _default: &str) -> Option<String> {
+        None
+    }
+
+    fn select(&self, _title: &str, _items: &[SelectItem], selected: Vec<bool>) -> Vec<bool> {
+        selected
+    }
+
+    fn summary(&self, rows: &[SummaryRow]) {
+        for row in rows {
+            self.line(&format!("{}: {}", row.name, row.text));
+        }
+    }
+
+    fn output(&self, line: &str) {
+        self.line(line);
+    }
+
+    fn progress(&self, text: &str, _current: Option<u64>, _total: Option<u64>) {
+        self.line(text);
+    }
+}

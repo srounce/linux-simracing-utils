@@ -514,248 +514,23 @@ lsu_launcher_roots() {
   printf '%s\n' "$HOME/.local/share/applications/wine/Programs" "$(xdg_desktop_dir)"
 }
 
-# A launcher is ours if wine generated it against our prefix, or if an earlier
-# install already wrapped it. Matching wrapped entries as well means a reinstall
-# to a different TARGET_DIR repoints them. X-LSU-Module marked RSF launchers
-# that ran Wine directly, before it used the wrapper too.
+# A launcher is ours if wine generated it against our prefix, or if lsu has
+# pointed it at this install. LSU_LAUNCH is what lsu starts the Exec line of
+# such a launcher with, followed by the Windows path in double quotes.
 is_lsu_launcher() {
-  local launcher_path="$1"
+  local launcher_path="$1" exec
 
-  grep -qE "^Exec=.*(${WINEPREFIX}|lsu-launch-wrapper)" "$launcher_path" \
-    || grep -q '^X-LSU-Module=' "$launcher_path"
+  while IFS= read -r exec; do
+    [[ "$exec" == *"${WINEPREFIX}"* || "$exec" == "${LSU_LAUNCH} "* ]] && return 0
+  done < <(sed -n 's/^Exec=//p' "$launcher_path")
+  return 1
 }
 
-lsu_sed_escape() {
-  local s="$1"
-
-  s=${s//\\/\\\\}
-  s=${s//&/\\&}
-  s=${s//|/\\|}
-  printf '%s' "$s"
-}
-
-# The Windows path a launcher's Exec value ($1) starts, written as it goes
-# inside double quotes in an Exec line. Wine writes it in double quotes; KDE
-# rewrites an entry it has saved with single quotes, inside which a backslash
-# is only escaped once. A shortcut straight to a program is written with its
-# arguments after the path, which are dropped when there are none (""). Fails
-# for anything else.
-lsu_launcher_target() {
-  local dq='"([A-Za-z]:[^"]*)"([[:space:]]+"")?[[:space:]]*$'
-  local sq="'([A-Za-z]:[^']*)'([[:space:]]+'')?[[:space:]]*\$"
-  local target
-
-  if [[ "$1" =~ $dq ]]; then
-    printf '%s' "${BASH_REMATCH[1]}"
-  elif [[ "$1" =~ $sq ]]; then
-    target="${BASH_REMATCH[1]}"
-    printf '%s' "${target//\\/\\\\}"
-  else
-    return 1
-  fi
-}
-
-# Sets a launcher's Exec value to $2. Returns 1, touching nothing, when it is
-# already that, so a re-run leaves files and their timestamps alone.
-lsu_launcher_set_exec() {
-  local launcher_path="$1" value="$2"
-
-  [[ "$(sed -n 's/^Exec=//p' "$launcher_path" | head -n1)" == "$value" ]] && return 1
-
-  sed -i "s|^Exec=.*|Exec=$(lsu_sed_escape "$value")|" "$launcher_path"
-}
-
-# Wine's launcher writer, winemenubuilder, puts a bare "wine" in every launcher
-# it writes, which is whatever is first on PATH and often the system's Wine.
-# Wine runs it whenever a program saves a shortcut, updates and repairs
-# included, so a launcher pointed at the bundled Wine could be undone at any
-# time. lsu_disable_menubuilder switches it off for the prefix and the stamp
-# file below records when that happened; from then on launchers are only
-# written by lsu_generate_launchers, which patches them straight away.
-LSU_LAUNCHER_STAMP_NAME=".lsu-launchers"
-
-lsu_disable_menubuilder() {
-  run "${LSU_BINDIR}/wine" reg add 'HKCU\Software\Wine\DllOverrides' \
-    /v winemenubuilder.exe /t REG_SZ /d '' /f
-  [[ -e "${WINEPREFIX}/${LSU_LAUNCHER_STAMP_NAME}" ]] \
-    || touch "${WINEPREFIX}/${LSU_LAUNCHER_STAMP_NAME}"
-}
-
-# The launcher winemenubuilder writes for shortcut $1, a path in the prefix:
-# Start Menu entries under the applications menu, desktop shortcuts on the
-# desktop. Fails for a shortcut anywhere else, which it ignores too.
-lsu_shortcut_launcher() {
-  local lnk="$1" rel
-
-  case "$lnk" in
-    */"Start Menu"/*.lnk)
-      rel="${lnk#*/Start Menu/}"
-      printf '%s' "$HOME/.local/share/applications/wine/${rel%.lnk}.desktop"
-      ;;
-    */Desktop/*.lnk)
-      rel="${lnk##*/}"
-      printf '%s' "$(xdg_desktop_dir)/${rel%.lnk}.desktop"
-      ;;
-    *) return 1 ;;
-  esac
-}
-
-# Writes launchers for the shortcuts saved since the last run that do not have
-# one yet, as Wine would have. A launcher that already exists is left as it is,
-# patches and all, and one the user deleted only comes back if its program
-# saves the shortcut again. Nothing happens in a prefix that still runs
-# winemenubuilder itself. Returns 0 when it wrote any, listed in
-# LSU_NEW_LAUNCHERS.
-lsu_generate_launchers() {
-  local stamp="${WINEPREFIX}/${LSU_LAUNCHER_STAMP_NAME}"
-  local lnk launcher written=1 failed=0
-  local roots=()
-
-  LSU_NEW_LAUNCHERS=()
-  [[ -e "$stamp" ]] || return 1
-
-  # Taken now, so a shortcut saved while this runs is picked up next time.
-  touch "${stamp}.next"
-
-  shopt -s nullglob
-  roots=(
-    "${WINEPREFIX}/drive_c/ProgramData/Microsoft/Windows/Start Menu"
-    "${WINEPREFIX}"/drive_c/users/*/AppData/Roaming/Microsoft/Windows/"Start Menu"
-    "${WINEPREFIX}"/drive_c/users/*/Desktop
-  )
-  shopt -u nullglob
-
-  # -H as the user's Desktop is a link to the Linux one.
-  while IFS= read -r -d '' lnk; do
-    launcher="$(lsu_shortcut_launcher "$lnk")" || continue
-    [[ -e "$launcher" ]] && continue
-
-    lnk="${lnk#"${WINEPREFIX}/drive_c/"}"
-    # Not -w, as Wine runs it: with that, a shortcut it finds no icon for
-    # (a document) waits for its parent to exit, and its parent waits for it.
-    if run timeout 60 env WINEDLLOVERRIDES="winemenubuilder.exe=b" \
-      "${LSU_BINDIR}/wine" winemenubuilder.exe "C:\\${lnk//\//\\}"
-    then
-      written=0
-      [[ -e "$launcher" ]] && LSU_NEW_LAUNCHERS+=("$launcher")
-    else
-      lsu_warn "Unable to write a launcher for C:\\${lnk//\//\\}, see ${LSU_LOGDIR}/install.log"
-      failed=1
-    fi
-  done < <(find -H "${roots[@]}" -name '*.lnk' -newer "$stamp" -print0 2> /dev/null)
-
-  # Left as it was after a failure, so that shortcut is tried again next time.
-  if (( failed )); then
-    rm -f "${stamp}.next"
-  else
-    mv -f "${stamp}.next" "$stamp"
-  fi
-  return "$written"
-}
-
-# Points launcher $1 at the bundled Wine through the launch wrapper, so the app
-# runs under winehub. Wine writes Exec lines of the form:
-#   Exec=env "WINEPREFIX=<prefix>" wine "C:\\Program Files\\App\\App.exe"
-# and the line is rebuilt around the Windows path. A line with no path that
-# can be read still gets its bare wine pointed at the bundled one. Returns 0
-# when it changed anything.
-lsu_patch_launcher() {
-  local launcher_path="$1" exec target padded changed=1
-
-  if grep -q '^X-LSU-Module=' "$launcher_path"; then
-    sed -i '/^X-LSU-Module=/d' "$launcher_path"
-    changed=0
-  fi
-
-  exec="$(sed -n 's/^Exec=//p' "$launcher_path" | head -n1)"
-
-  if target="$(lsu_launcher_target "$exec")"; then
-    lsu_launcher_set_exec "$launcher_path" "${LSU_BINDIR}/lsu-launch-wrapper \"${target}\"" \
-      && changed=0
-    return "$changed"
-  fi
-
-  padded=" ${exec} "
-  if [[ "$padded" == *" wine "* ]]; then
-    padded="${padded// wine / \"${LSU_BINDIR}/wine\" }"
-    padded="${padded# }"
-    lsu_launcher_set_exec "$launcher_path" "${padded% }" || return "$changed"
-    lsu_warn "${launcher_path} does not start a Windows path this script can read, so it was pointed at the bundled Wine without winehub."
-    return 0
-  fi
-
-  if [[ "$exec" != *"${LSU_BINDIR}/"* ]]; then
-    lsu_warn "Unable to read what ${launcher_path} starts, leaving it as it is."
-  fi
-  return "$changed"
-}
-
-# Every launcher for this prefix through lsu_patch_launcher. Returns 0 when it
-# changed any.
-lsu_patch_launchers() {
-  local root launcher_path changed=1
-
-  shopt -s globstar nullglob
-
-  while read -r root; do
-    [[ -d "$root" ]] || continue
-
-    for launcher_path in "$root"/**/*.desktop; do
-      if is_lsu_launcher "$launcher_path"; then
-        lsu_patch_launcher "$launcher_path" && changed=0
-      fi
-    done
-  done < <(lsu_launcher_roots)
-
-  shopt -u globstar nullglob
-
-  return "$changed"
-}
-
-# Writes launchers for new shortcuts and points them all at the bundled Wine,
-# or with --new only the ones it wrote. Every install patches the launchers
-# of any other one it finds, as it would after being moved, which only
-# install.sh should do.
+# Writes launchers for the shortcuts programs saved and points them at lsu, as
+# lsu does itself once all the plugins have run. With --new, only the ones it
+# writes.
 lsu_update_launchers() {
-  local changed=0 launcher
-
-  lsu_generate_launchers && changed=1
-  if [[ "${1:-}" == "--new" ]]; then
-    for launcher in "${LSU_NEW_LAUNCHERS[@]}"; do
-      lsu_patch_launcher "$launcher" || true
-    done
-  elif lsu_patch_launchers; then
-    changed=1
-  fi
-  if (( changed )); then
-    lsu_refresh_desktop_database
-  fi
-  return 0
-}
-
-lsu_refresh_desktop_database() {
-  local has_run="0"
-
-  if run command -v update-desktop-database; then
-    run update-desktop-database ~/.local/share/applications 2>/dev/null
-    has_run="1"
-  fi
-  if run command -v kbuildsycoca6; then
-    run kbuildsycoca6 --noincremental 2>/dev/null
-    has_run="1"
-  fi
-  if run command -v kbuildsycoca5; then
-    run kbuildsycoca5 --noincremental 2>/dev/null
-    has_run="1"
-  fi
-  if run command -v xdg-desktop-menu; then
-    run xdg-desktop-menu forceupdate 2>/dev/null
-    has_run="1"
-  fi
-
-  if [[ $has_run == "0" ]]; then
-    lsu_warn "WARNING: Unsure how to refresh your desktop launcher entry cache, please do it manually."
-  fi
+  lsu launchers update "$@" >> "${LSU_LOGDIR}/launchers.log" 2>&1
 }
 
 # ---------------------------------------------------------------------------
@@ -836,12 +611,16 @@ lsu_module_init() {
   if [[ -z "${LSU_RESULT_FILE:-}" ]] && ! lsu_has_protocol; then
     LSU_STANDALONE=1
     LSU_RESULT_FILE=/dev/stdout
-    LSU_TARGET_DIR="${LSU_LIB:+$(dirname -- "$LSU_LIB")/..}"
-    LSU_TARGET_DIR="$(realpath -ms -- "${TARGET_DIR:-${LSU_TARGET_DIR:-$HOME/linux-simracing-utils}}")"
-    LSU_BINDIR="${LSU_TARGET_DIR}/bin"
-    LSU_VARDIR="${LSU_TARGET_DIR}/var"
-    LSU_LOGDIR="${LSU_TARGET_DIR}/log"
-    WINEPREFIX="${LSU_TARGET_DIR}/pfx"
+    if command -v lsu > /dev/null; then
+      eval "$(lsu helper env)"
+    else
+      LSU_TARGET_DIR="${LSU_LIB:+$(dirname -- "$LSU_LIB")/..}"
+      LSU_TARGET_DIR="$(realpath -ms -- "${TARGET_DIR:-${LSU_TARGET_DIR:-$HOME/linux-simracing-utils}}")"
+      LSU_BINDIR="${LSU_TARGET_DIR}/bin"
+      LSU_VARDIR="${LSU_TARGET_DIR}/var"
+      LSU_LOGDIR="${LSU_TARGET_DIR}/log"
+      WINEPREFIX="${LSU_TARGET_DIR}/pfx"
+    fi
   else
     LSU_STANDALONE=0
   fi
@@ -888,9 +667,7 @@ lsu_plugin_init() {
 }
 
 lsu_require_base() {
-  if [[ ! -x "${LSU_BINDIR}/wine" ]] || [[ ! -f "${WINEPREFIX}/system.reg" ]] \
-    || [[ ! -x "${LSU_BINDIR}/lsu-launch-wrapper" ]]
-  then
+  if [[ ! -x "${LSU_BINDIR}/wine" ]] || [[ ! -f "${WINEPREFIX}/system.reg" ]]; then
     lsu_unmet "No linux-simracing-utils install found in ${LSU_TARGET_DIR}. Run lsu install first, or set TARGET_DIR to its install directory."
   fi
 

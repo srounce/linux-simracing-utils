@@ -1,12 +1,34 @@
+// Output that cannot be written, as into a closed pipe, must not stop work
+// that is half done, which std's own macros would by panicking.
+macro_rules! println {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), $($arg)*);
+    }};
+}
+macro_rules! print {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = write!(std::io::stdout(), $($arg)*);
+    }};
+}
+macro_rules! eprintln {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    }};
+}
+
 mod cli;
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use lsu_core::action;
 use lsu_core::frontend::{Frontend, Level};
 use lsu_core::install::{self, Options};
+use lsu_core::{action, hidraw, launchers, layout, run, session};
 
 #[derive(Parser)]
 #[command(name = "lsu", version, about = "Sim racing utilities for Linux")]
@@ -48,6 +70,31 @@ enum Command {
         args: Vec<String>,
     },
 
+    /// Start a program in the Wine prefix, with winehub running alongside.
+    /// This is what desktop launchers call
+    Run {
+        /// A Windows program or shortcut and its arguments, as for wine
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
+
+    /// Desktop launchers for the programs in the prefix
+    Launchers {
+        #[command(subcommand)]
+        command: Launchers,
+    },
+
+    /// Make Wine expose a USB device through hidraw instead of SDL. The
+    /// change applies when the wineserver next starts. NO_RESTART=1 never
+    /// restarts a running one
+    Hidraw {
+        #[command(subcommand)]
+        command: Hidraw,
+    },
+
+    #[command(hide = true)]
+    WinehubManager,
+
     /// What plugins use while they run
     Helper {
         #[command(subcommand)]
@@ -56,9 +103,55 @@ enum Command {
 }
 
 #[derive(Subcommand)]
+enum Hidraw {
+    /// Add a device, e.g. lsu hidraw add 0x1209 0xffb0
+    Add {
+        /// Vendor ID, 4 hex digits with or without 0x (see lsusb)
+        vid: String,
+        /// Product ID
+        pid: String,
+    },
+    /// Remove a device
+    Remove { vid: String, pid: String },
+}
+
+#[derive(Subcommand)]
 enum Helper {
     /// Print the bash library for plugins, used as `source <(lsu helper common)`
     Common,
+    /// Print the install's paths as shell assignments, for a plugin run by hand
+    Env,
+}
+
+#[derive(Subcommand)]
+enum Launchers {
+    /// Write launchers for new shortcuts and point every launcher for this
+    /// install at its Wine
+    Update {
+        /// Only patch the launchers this run writes
+        #[arg(long)]
+        new: bool,
+    },
+}
+
+/// `text` as one shell word.
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+fn print_env(target_dir: Option<&Path>) -> anyhow::Result<bool> {
+    let (layout, _) = layout::resolve(target_dir)?;
+    let path = |p: &Path| shell_quote(&p.display().to_string());
+    println!("LSU_TARGET_DIR={}", path(&layout.target));
+    println!("LSU_BINDIR={}", path(&layout.bin));
+    println!("LSU_VARDIR={}", path(&layout.var));
+    println!("LSU_LOGDIR={}", path(&layout.log));
+    println!("WINEPREFIX={}", path(&layout.pfx));
+    println!(
+        "LSU_LAUNCH={}",
+        shell_quote(&launchers::launch_command(&layout))
+    );
+    Ok(true)
 }
 
 fn flag(name: &str) -> bool {
@@ -98,6 +191,29 @@ fn main() -> ExitCode {
             },
             &ui,
         ),
+        Command::Run { args } => match run::run(target_dir.as_deref(), &args) {
+            Ok(code) => return ExitCode::from(code.clamp(0, 255) as u8),
+            Err(err) => Err(err),
+        },
+        Command::Hidraw { command } => {
+            let (action, vid, pid) = match command {
+                Hidraw::Add { vid, pid } => (hidraw::Action::Add, vid, pid),
+                Hidraw::Remove { vid, pid } => (hidraw::Action::Remove, vid, pid),
+            };
+            session::installed(target_dir.as_deref())
+                .and_then(|layout| session::open(layout, &ui, flag("UNATTENDED"), false))
+                .and_then(|session| hidraw::run(&session.ctx, action, &vid, &pid))
+                .map(|()| true)
+        }
+        Command::WinehubManager => run::winehub_manager(target_dir.as_deref()).map(|()| true),
+        Command::Launchers {
+            command: Launchers::Update { new },
+        } => session::installed(target_dir.as_deref())
+            .and_then(|layout| run::update_launchers(layout, &ui, new))
+            .map(|()| true),
+        Command::Helper {
+            helper: Helper::Env,
+        } => print_env(target_dir.as_deref()),
         Command::Helper {
             helper: Helper::Common,
         } => {

@@ -18,6 +18,8 @@ use super::manifest::Manifest;
 use super::protocol::{self, Event, PromptKind};
 use crate::context::Ctx;
 use crate::frontend::Level;
+use crate::launchers;
+use crate::layout::{on_path, Kind, ON_PATH_ENV};
 
 pub const EXIT_SKIP: i32 = 2;
 pub const EXIT_UNSUPPORTED: i32 = 3;
@@ -74,6 +76,14 @@ fn base_command(ctx: &Ctx, program: impl AsRef<std::ffi::OsStr>) -> Command {
     {
         cmd.env("PATH", format!("{}:{}", ctx.path_env(), dir.display()));
     }
+    // So an lsu the plugin calls works on this install and writes launchers
+    // the same way.
+    match ctx.layout.kind {
+        Kind::Portable => cmd.env("TARGET_DIR", &ctx.layout.target),
+        Kind::Xdg => cmd.env_remove("TARGET_DIR"),
+    };
+    cmd.env(ON_PATH_ENV, if on_path() { "1" } else { "0" })
+        .env("LSU_LAUNCH", launchers::launch_command(&ctx.layout));
     cmd.env("LSU_LIB", ctx.layout.common_lib())
         .env("LSU_TARGET_DIR", &ctx.layout.target)
         .env("LSU_BINDIR", &ctx.layout.bin)

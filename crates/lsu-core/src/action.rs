@@ -2,12 +2,11 @@
 
 use std::path::PathBuf;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 
-use crate::context::{winedebug, Ctx};
 use crate::frontend::Frontend;
-use crate::layout;
 use crate::plugins::{Plugins, Source};
+use crate::session;
 
 #[derive(Debug, Default)]
 pub struct Options {
@@ -22,25 +21,11 @@ pub struct Options {
 
 /// `Ok(false)` means the action ran and failed.
 pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
-    let (layout, _) = layout::resolve(opts.target_dir.as_deref())?;
-    if !layout.plugins.is_dir() || !layout.log.is_dir() {
-        bail!(
-            "No install found at {}. Run `lsu install` first, or pass --target-dir.",
-            layout.target.display()
-        );
-    }
+    let layout = session::installed(opts.target_dir.as_deref())?;
+    let session = session::open(layout, ui, opts.unattended, opts.debug)?;
+    let ctx = &session.ctx;
 
-    let tmp = tempfile::tempdir()?;
-    let ctx = Ctx {
-        ui,
-        unattended: opts.unattended,
-        debug: opts.debug,
-        winedebug: winedebug(opts.debug),
-        tmp: tmp.path().to_owned(),
-        layout,
-    };
-
-    let mut plugins = Plugins::new(&ctx, Source::File(ctx.layout.plugins.join("index")));
+    let mut plugins = Plugins::new(ctx, Source::File(ctx.layout.plugins.join("index")));
     plugins.read_list();
     plugins.act(&opts.plugin, opts.action.as_deref(), &opts.args)
 }
