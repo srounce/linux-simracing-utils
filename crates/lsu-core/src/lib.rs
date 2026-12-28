@@ -1,0 +1,19 @@
+//! Core of linux-simracing-utils. Frontends drive it through [`install::run`]
+//! and receive every message and question through [`frontend::Frontend`].
+
+pub mod context;
+pub mod frontend;
+pub mod install;
+pub mod launchers;
+pub mod layout;
+pub mod modules;
+pub mod net;
+pub mod nix;
+pub mod prefix;
+pub mod scripts;
+pub mod settings;
+pub mod tools;
+pub mod version;
+pub mod wine;
+pub mod winecarte;
+pub mod winetricks;

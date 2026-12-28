@@ -1,0 +1,287 @@
+//! The bundled Wine build (sangria): which release to follow and installing it.
+
+use std::cmp::Ordering;
+use std::fs;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::Path;
+
+use anyhow::{bail, Context as _, Result};
+
+use crate::context::Ctx;
+use crate::net::{self, Compression};
+use crate::settings::{self, Channel, Settings};
+use crate::{nix, version};
+
+const UNKNOWN_VERSION: &str = "(unknown version)";
+
+/// Entries created in bin/ for the bundled Wine.
+const BIN_TOOLS: &[&str] = &[
+    "wine",
+    "wineserver",
+    "wineboot",
+    "winecfg",
+    "msiexec",
+    "regedit",
+    "regsvr32",
+    "winepath",
+    "winedbg",
+];
+
+/// The newest tag on each channel. The prerelease channel takes the newest
+/// tag of any kind, so it moves onto a full release when that is the newest.
+#[derive(Debug, Clone, Default)]
+struct Tags {
+    release: Option<String>,
+    prerelease: Option<String>,
+}
+
+pub struct Wine<'a> {
+    ctx: &'a Ctx<'a>,
+    pub settings: Settings,
+    tags: Option<Tags>,
+}
+
+/// The tag recorded next to an unpacked release, which carries no version of
+/// its own. `None` when `binary` is not there at all.
+pub fn marked_version(binary: &Path, marker: &Path) -> Option<String> {
+    if !binary.is_file() {
+        return None;
+    }
+    Some(
+        fs::read_to_string(marker)
+            .map(|v| v.trim().to_owned())
+            .unwrap_or_else(|_| UNKNOWN_VERSION.to_owned()),
+    )
+}
+
+impl<'a> Wine<'a> {
+    pub fn new(ctx: &'a Ctx<'a>, settings: Settings) -> Self {
+        Self {
+            ctx,
+            settings,
+            tags: None,
+        }
+    }
+
+    pub fn installed_version(&self) -> Option<String> {
+        let dir = self.ctx.layout.wine_dir();
+        marked_version(&dir.join("bin/wine"), &dir.join(".wine-version"))
+    }
+
+    fn tags(&mut self) -> &Tags {
+        let repo = &self.settings.wine_repo;
+        self.tags.get_or_insert_with(|| Tags {
+            release: net::github_latest_tag(repo),
+            prerelease: net::github_newest_tag(repo),
+        })
+    }
+
+    pub fn prerelease_tag(&mut self) -> Option<String> {
+        self.tags().prerelease.clone()
+    }
+
+    /// The release this run installs: the pin, or the newest on the channel.
+    pub fn target_version(&mut self) -> Option<String> {
+        if self.settings.pinned() {
+            return Some(self.settings.wine_version.clone());
+        }
+        match self.settings.wine_channel {
+            Channel::Release => self.tags().release.clone(),
+            Channel::Prerelease => self.tags().prerelease.clone(),
+        }
+    }
+
+    pub fn set_channel(&mut self, channel: Channel) -> Result<()> {
+        self.settings.wine_channel = channel;
+        settings::conf_set(
+            &self.ctx.layout.conf(),
+            "LSU_WINE_CHANNEL",
+            channel.as_str(),
+        )
+    }
+
+    fn release_url(&self, tag: &str) -> String {
+        format!(
+            "https://github.com/{}/releases/download/{tag}",
+            self.settings.wine_repo
+        )
+    }
+
+    /// Stops a pin naming no release from being saved. Offline runs still pass.
+    pub fn check_pin(&self) -> Result<()> {
+        if !self.settings.pinned() {
+            return Ok(());
+        }
+        let tag = &self.settings.wine_version;
+        let url = format!("{}/wine-{tag}-amd64.tar.xz", self.release_url(tag));
+        if net::head_status(&url) == Some(404) {
+            bail!(
+                "Wine release {tag} was not found in {}. Check LSU_WINE_VERSION, or set it to \"latest\" to follow the newest release.",
+                self.settings.wine_repo
+            );
+        }
+        Ok(())
+    }
+
+    /// Asked on every interactive run with the saved channel as the default.
+    /// A pin, or a channel given for this run, already answers it.
+    pub fn choose_channel(&mut self) -> Result<()> {
+        if self.ctx.unattended || self.settings.channel_explicit || self.settings.pinned() {
+            return Ok(());
+        }
+
+        let tags = self.tags().clone();
+        let unavailable = || "(unavailable)".to_owned();
+        let options = [
+            format!("release      {}", tags.release.unwrap_or_else(unavailable)),
+            format!(
+                "prerelease   {}",
+                tags.prerelease.unwrap_or_else(unavailable)
+            ),
+        ];
+        let title = match self.installed_version() {
+            Some(v) => format!("Wine (sangria) channel, {v} is installed:"),
+            None => "Wine (sangria) channel:".to_owned(),
+        };
+        let default = match self.settings.wine_channel {
+            Channel::Release => 0,
+            Channel::Prerelease => 1,
+        };
+
+        let channel = match self.ctx.ui.choose(&title, &options, default) {
+            0 => Channel::Release,
+            _ => Channel::Prerelease,
+        };
+        self.set_channel(channel)
+    }
+
+    /// Everything else runs on this Wine, so it is always installed or updated.
+    pub fn install(&mut self) -> Result<()> {
+        let ctx = self.ctx;
+        ctx.info("Checking for existing Wine installation...");
+
+        let installed = self.installed_version();
+        let target = self.target_version();
+
+        if installed.is_some() && installed == target {
+            ctx.success(format!(
+                "Wine {} is already installed.",
+                installed.as_deref().unwrap_or_default()
+            ));
+            return self.install_bin_entries();
+        }
+
+        // An older Wine on a prefix a newer one has already upgraded can break
+        // the programs in it, so going back takes an explicit yes.
+        if let (Some(installed), Some(target)) = (&installed, &target) {
+            if version::compare(installed, target) == Some(Ordering::Greater) {
+                ctx.warn(format!(
+                    "Wine {installed} is installed, which is newer than {target}. Going back to an older Wine can break programs in a prefix the newer one has already upgraded."
+                ));
+                if ctx.unattended
+                    || !ctx
+                        .ui
+                        .confirm(&format!("Downgrade Wine to {target}?"), false)
+                {
+                    ctx.warn(format!("Keeping Wine {installed}."));
+                    return self.install_bin_entries();
+                }
+            }
+        }
+
+        ctx.info(if installed.is_some() {
+            "Updating Wine..."
+        } else {
+            "Installing Wine..."
+        });
+
+        // Nothing downstream runs without Wine, so an unresolved release is
+        // only survivable when a previous install is already in place.
+        let Some(target) = target else {
+            if let Some(installed) = installed {
+                ctx.warn(format!(
+                    "Unable to determine which Wine release to install, keeping {installed}."
+                ));
+                return Ok(());
+            }
+            bail!("Unable to determine which Wine release to install.");
+        };
+
+        let tarball = format!("wine-{target}-amd64.tar.xz");
+        let base_url = self.release_url(&target);
+        let workdir = tempfile::tempdir_in(&ctx.tmp)?;
+        let archive = workdir.path().join(&tarball);
+
+        let sums = net::download(&format!("{base_url}/{tarball}"), &archive)
+            .and_then(|()| net::get_string(&format!("{base_url}/SHA256SUMS")))
+            .with_context(|| format!("Failed to download Wine {target} from {base_url}"))?;
+
+        net::verify_checksum(&archive, &sums)
+            .with_context(|| format!("Checksum verification failed for Wine {target}."))?;
+
+        let wine_dir = ctx.layout.wine_dir();
+        if wine_dir.exists() {
+            fs::remove_dir_all(&wine_dir)?;
+        }
+        net::extract_stripped(&archive, Compression::Xz, &wine_dir)?;
+
+        self.install_bin_entries()?;
+
+        fs::write(wine_dir.join(".wine-version"), format!("{target}\n"))?;
+
+        ctx.success(format!(
+            "Wine {target} successfully {}.",
+            if installed.is_some() {
+                "updated"
+            } else {
+                "installed"
+            }
+        ));
+        Ok(())
+    }
+
+    /// Plain symlinks, or on NixOS wrappers that add the pinned library set.
+    fn install_bin_entries(&self) -> Result<()> {
+        let ctx = self.ctx;
+        let wine_bin = ctx.layout.wine_dir().join("bin");
+
+        let lib_path = if Path::new("/etc/NIXOS").exists() {
+            Some(nix::setup_wine_runtime(ctx).with_context(|| {
+                format!(
+                    "Failed to set up Wine's nix runtime (see {}). Check that nix is available and you are online, then run this again.",
+                    ctx.layout.install_log().display()
+                )
+            })?)
+        } else {
+            None
+        };
+
+        for tool in BIN_TOOLS {
+            let entry = ctx.layout.bin.join(tool);
+            let target = wine_bin.join(tool);
+
+            // An earlier install may have left a symlink here, and writing
+            // through it would clobber the real binary.
+            if entry.is_symlink() || entry.exists() {
+                fs::remove_file(&entry)?;
+            }
+
+            match &lib_path {
+                None => symlink(&target, &entry)?,
+                Some(lib_path) => {
+                    fs::write(
+                        &entry,
+                        format!(
+                            "#!/usr/bin/env bash\n\
+                             export LD_LIBRARY_PATH=\"${{LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}}{lib_path}\"\n\
+                             exec \"{}\" \"$@\"\n",
+                            target.display()
+                        ),
+                    )?;
+                    fs::set_permissions(&entry, fs::Permissions::from_mode(0o755))?;
+                }
+            }
+        }
+        Ok(())
+    }
+}

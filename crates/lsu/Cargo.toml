@@ -1,0 +1,11 @@
+[package]
+name = "lsu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+lsu-core = { path = "../lsu-core" }

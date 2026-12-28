@@ -1,0 +1,143 @@
+//! Settings that outlive a run, kept in var/lsu.conf as KEY=value lines.
+
+use std::fs;
+use std::path::Path;
+
+use anyhow::{bail, Context as _, Result};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Release,
+    Prerelease,
+}
+
+impl Channel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Channel::Release => "release",
+            Channel::Prerelease => "prerelease",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Settings {
+    pub wine_repo: String,
+    /// A release tag, or `latest` to follow the channel.
+    pub wine_version: String,
+    pub wine_channel: Channel,
+    /// The channel was given for this run, so the user is not asked for one.
+    pub channel_explicit: bool,
+}
+
+impl Settings {
+    pub fn pinned(&self) -> bool {
+        self.wine_version != "latest"
+    }
+}
+
+pub fn conf_get(conf: &Path, key: &str) -> Option<String> {
+    let text = fs::read_to_string(conf).ok()?;
+    text.lines()
+        .filter_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+        .next_back()
+        .map(str::to_owned)
+}
+
+pub fn conf_set(conf: &Path, key: &str, value: &str) -> Result<()> {
+    let prefix = format!("{key}=");
+    let mut lines: Vec<String> = fs::read_to_string(conf)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| !line.starts_with(&prefix))
+        .map(str::to_owned)
+        .collect();
+    lines.push(format!("{key}={value}"));
+
+    if let Some(dir) = conf.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = conf.with_extension("conf.tmp");
+    fs::write(&tmp, lines.join("\n") + "\n")?;
+    fs::rename(&tmp, conf).with_context(|| format!("writing {}", conf.display()))
+}
+
+/// A value given for this run, by `env`, wins and is saved for later runs.
+/// Anything else comes from the file, then the default.
+pub fn load(conf: &Path, env: impl Fn(&str) -> Option<String>) -> Result<Settings> {
+    let mut explicit = false;
+    let mut setting = |key: &str, default: &str| -> Result<String> {
+        match env(key).filter(|v| !v.is_empty()) {
+            Some(value) => {
+                conf_set(conf, key, &value)?;
+                explicit |= key == "LSU_WINE_CHANNEL";
+                Ok(value)
+            }
+            None => Ok(conf_get(conf, key)
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| default.to_owned())),
+        }
+    };
+
+    let wine_repo = setting("LSU_WINE_REPO", "srounce/wine")?;
+    let wine_version = setting("LSU_WINE_VERSION", "latest")?;
+    let wine_channel = match setting("LSU_WINE_CHANNEL", "prerelease")?.as_str() {
+        "release" => Channel::Release,
+        "prerelease" => Channel::Prerelease,
+        other => bail!("LSU_WINE_CHANNEL must be release or prerelease (found: {other})."),
+    };
+
+    Ok(Settings {
+        wine_repo,
+        wine_version,
+        wine_channel,
+        channel_explicit: explicit,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_replaces_and_last_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        let conf = dir.path().join("var/lsu.conf");
+
+        assert_eq!(conf_get(&conf, "A"), None);
+        conf_set(&conf, "A", "1").unwrap();
+        conf_set(&conf, "AB", "x").unwrap();
+        conf_set(&conf, "A", "2").unwrap();
+        assert_eq!(conf_get(&conf, "A").as_deref(), Some("2"));
+        assert_eq!(conf_get(&conf, "AB").as_deref(), Some("x"));
+        assert_eq!(fs::read_to_string(&conf).unwrap(), "AB=x\nA=2\n");
+    }
+
+    #[test]
+    fn env_wins_and_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let conf = dir.path().join("lsu.conf");
+        conf_set(&conf, "LSU_WINE_CHANNEL", "prerelease").unwrap();
+
+        let s = load(&conf, |k| {
+            (k == "LSU_WINE_CHANNEL").then(|| "release".to_owned())
+        })
+        .unwrap();
+        assert_eq!(s.wine_channel, Channel::Release);
+        assert!(s.channel_explicit);
+        assert_eq!(s.wine_repo, "srounce/wine");
+        assert!(!s.pinned());
+
+        let s = load(&conf, |_| None).unwrap();
+        assert_eq!(s.wine_channel, Channel::Release);
+        assert!(!s.channel_explicit);
+    }
+
+    #[test]
+    fn bad_channel_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let conf = dir.path().join("lsu.conf");
+        conf_set(&conf, "LSU_WINE_CHANNEL", "nightly").unwrap();
+        assert!(load(&conf, |_| None).is_err());
+    }
+}
