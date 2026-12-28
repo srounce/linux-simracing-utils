@@ -1,21 +1,15 @@
 #!/usr/bin/env bash
 #
-# CrewChief (https://thecrewchief.org/) module for linux-simracing-utils. See
-# modules/example.sh for how modules work.
+# CrewChief (https://thecrewchief.org/) plugin for linux-simracing-utils. See
+# plugins/example/ for how plugins work.
 
-for LSU_LIB in "${LSU_LIB:-}" "$(dirname -- "${BASH_SOURCE[0]}")"/{..,../..}/lib/lsu-common.sh; do
+for LSU_LIB in "${LSU_LIB:-}" "$(dirname -- "${BASH_SOURCE[0]}")"/{../..,../../..}/lib/lsu-common.sh; do
   [[ -f "$LSU_LIB" ]] && break
 done
-# shellcheck source=../lib/lsu-common.sh
-source "$LSU_LIB" || { echo "lib/lsu-common.sh not found, run install.sh first." >&2; exit 1; }
+# shellcheck source=../../lib/lsu-common.sh
+source "$LSU_LIB" || { echo "lib/lsu-common.sh not found, run lsu install first." >&2; exit 1; }
 
-LSU_MODULE_ID="crewchief"
-LSU_MODULE_NAME="CrewChief"
-LSU_MODULE_DESCRIPTION="Spotter and virtual race engineer"
-LSU_MODULE_DEPENDS=""
-LSU_MODULE_MIN_WINE=""
-
-lsu_module_init
+lsu_plugin_init
 
 CREWCHIEF_DIR="${WINEPREFIX}/drive_c/CrewChiefV4"
 CREWCHIEF_GITLAB_PROJECT="mr_belowski%2FCrewChiefV4"
@@ -35,12 +29,12 @@ crewchief_installed_version() {
   fi
 }
 
-module_status() {
+plugin_status() {
   lsu_result installed "$(crewchief_installed_version)"
   lsu_result available "$(gitlab_latest_tag "$CREWCHIEF_GITLAB_PROJECT")"
 }
 
-module_install() {
+plugin_install() {
   local installed target workdir="${LSU_TMP}/crewchief"
 
   installed="$(crewchief_installed_version)"
@@ -52,9 +46,9 @@ module_install() {
   lsu_require_dotnet_legacy_set
 
   if [[ -n "$installed" ]]; then
-    echo -e "${CYAN}Updating CrewChief...${NC}"
+    lsu_info "Updating CrewChief..."
   else
-    echo -e "${CYAN}Installing CrewChief...${NC}"
+    lsu_info "Installing CrewChief..."
   fi
 
   mkdir -p "$workdir"
@@ -88,10 +82,10 @@ module_install() {
   lsu_result version "$(crewchief_installed_version)"
 
   if [[ -n "$installed" ]]; then
-    echo -e "${GREEN}CrewChief successfully updated.${NC}"
+    lsu_success "CrewChief successfully updated."
   else
-    echo -e "${GREEN}CrewChief successfully installed.${NC}"
+    lsu_success "CrewChief successfully installed."
   fi
 }
 
-lsu_module_dispatch "$@"
+lsu_plugin_dispatch "$@"

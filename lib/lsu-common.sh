@@ -27,6 +27,151 @@ run() {
   } >> "${LSU_LOGDIR}/install.log" 2>&1
 }
 
+# ---------------------------------------------------------------------------
+# Plugin protocol (API 2). lsu passes two pipes: the plugin writes one JSON
+# object per line to LSU_EVENT_FD, and reads the reply to each prompt as a
+# line from LSU_REPLY_FD. Without them, everything below falls back to the
+# terminal, so the same helpers work standalone and in API 1 modules.
+# ---------------------------------------------------------------------------
+
+lsu_has_protocol() {
+  [[ -n "${LSU_EVENT_FD:-}" ]]
+}
+
+# Prints $1 as a JSON string, quotes included.
+lsu_json_string() {
+  local s="$1"
+
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\r'/\\r}
+  s=${s//$'\t'/\\t}
+  # Whatever control characters are left have no place in a message.
+  if [[ "$s" == *[[:cntrl:]]* ]]; then
+    s="$(printf '%s' "$s" | tr -d '\000-\037')"
+  fi
+  printf '"%s"' "$s"
+}
+
+_lsu_emit() {
+  printf '%s\n' "$1" >&"$LSU_EVENT_FD"
+}
+
+# Sends a prompt and leaves the raw JSON value of the reply in LSU_REPLY.
+# Fails when lsu has gone away, so callers fall back to their default.
+_lsu_prompt() {
+  local kind="$1" fields="$2" reply
+
+  _LSU_PROMPT_ID=$(( ${_LSU_PROMPT_ID:-0} + 1 ))
+  _lsu_emit "{\"type\":\"prompt\",\"id\":${_LSU_PROMPT_ID},\"kind\":\"${kind}\",${fields}}"
+
+  while IFS= read -r -u "$LSU_REPLY_FD" reply; do
+    if [[ "$reply" =~ ^\{\"id\":${_LSU_PROMPT_ID},\"value\":(.*)\}$ ]]; then
+      LSU_REPLY="${BASH_REMATCH[1]}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Turns the JSON string in $1, quotes included, back into text.
+_lsu_json_unstring() {
+  local s="${1#\"}"
+
+  s="${s%\"}"
+  s=${s//\\\\/$'\001'}
+  s=${s//\\\"/\"}
+  s=${s//\\n/$'\n'}
+  s=${s//\\t/$'\t'}
+  s=${s//$'\001'/\\}
+  printf '%s' "$s"
+}
+
+_lsu_message() {
+  local level="$1" colour="$2" text="$3"
+
+  if lsu_has_protocol; then
+    _lsu_emit "{\"type\":\"message\",\"level\":\"${level}\",\"text\":$(lsu_json_string "$text")}"
+  elif [[ "$level" == "error" ]]; then
+    printf '%b%s%b\n' "$colour" "$text" "$NC" >&2
+  else
+    printf '%b%s%b\n' "$colour" "$text" "$NC"
+  fi
+}
+
+lsu_info() { _lsu_message info "$CYAN" "$1"; }
+lsu_success() { _lsu_message success "$GREEN" "$1"; }
+lsu_warn() { _lsu_message warn "$YELLOW" "$1"; }
+lsu_error() { _lsu_message error "$RED" "$1"; }
+
+# What the plugin is doing now, optionally as step $2 of $3.
+lsu_progress() {
+  local text="$1" current="${2:-}" total="${3:-}"
+
+  if lsu_has_protocol; then
+    _lsu_emit "{\"type\":\"progress\",\"text\":$(lsu_json_string "$text")${current:+,\"current\":${current}}${total:+,\"total\":${total}}}"
+  else
+    printf '%b%s%s%b\n' "$CYAN" "${current:+[${current}${total:+/${total}}] }" "$text" "$NC"
+  fi
+}
+
+# Asks for a line of text and prints the answer, $2 when none is given. Fails,
+# still printing $2, when there is nobody left to ask.
+lsu_input() {
+  local message="$1" default="${2:-}" reply
+
+  if lsu_has_protocol; then
+    if _lsu_prompt input "\"text\":$(lsu_json_string "$message"),\"default\":$(lsu_json_string "$default")"; then
+      _lsu_json_unstring "$LSU_REPLY"
+      return 0
+    fi
+    printf '%s' "$default"
+    return 1
+  fi
+
+  if ! read -rp "${message}${default:+ [${default}]}: " reply; then
+    printf '%s' "$default"
+    return 1
+  fi
+  printf '%s' "${reply:-$default}"
+}
+
+# Asks which of the options ($3 onwards) to take and prints its index from 0.
+# $2 is the index a bare Enter gives.
+lsu_choose() {
+  local message="$1" default="$2" reply options="" i
+  shift 2
+
+  if lsu_has_protocol; then
+    for i in "$@"; do
+      options+="${options:+,}$(lsu_json_string "$i")"
+    done
+    if _lsu_prompt choice "\"text\":$(lsu_json_string "$message"),\"options\":[${options}],\"default\":${default}"; then
+      printf '%s' "$LSU_REPLY"
+    else
+      printf '%s' "$default"
+    fi
+    return 0
+  fi
+
+  echo -e "${CYAN}${message}${NC}" >&2
+  i=0
+  for reply in "$@"; do
+    i=$(( i + 1 ))
+    printf '  %d) %s\n' "$i" "$reply" >&2
+  done
+  while true; do
+    read -rp "Choose [$(( default + 1 ))] " reply || reply=""
+    reply="${reply:-$(( default + 1 ))}"
+    if [[ "$reply" =~ ^[0-9]+$ ]] && (( reply >= 1 && reply <= $# )); then
+      printf '%s' "$(( reply - 1 ))"
+      return 0
+    fi
+    echo "Please enter a number from 1 to $#." >&2
+  done
+}
+
 # $2 is the answer a bare Enter gives, and picks which letter the hint
 # capitalises. Returns 0 for yes.
 confirm() {
@@ -34,6 +179,16 @@ confirm() {
   local default="${2:-Y}"
   local hint="[Y/n]"
   local reply
+
+  if lsu_has_protocol; then
+    reply=true
+    [[ "$default" == "N" ]] && reply=false
+    if _lsu_prompt confirm "\"text\":$(lsu_json_string "$message"),\"default\":${reply}"; then
+      reply="$LSU_REPLY"
+    fi
+    [[ "$reply" == "true" ]]
+    return
+  fi
 
   [[ "$default" == "N" ]] && hint="[y/N]"
 
@@ -89,16 +244,16 @@ confirm_component() {
   local name="$1" installed="$2" target="$3"
 
   if [[ -z "$installed" ]]; then
-    echo -e "${CYAN}${name} is not installed.${NC}"
+    lsu_info "${name} is not installed."
     confirm "Install ${name}?" Y
   elif [[ -z "$target" ]]; then
-    echo -e "${CYAN}${name} ${installed} is installed.${NC}"
+    lsu_info "${name} ${installed} is installed."
     confirm "Reinstall/repair ${name}?" N
   elif [[ "$installed" == "$target" ]]; then
-    echo -e "${CYAN}${name} ${installed} is installed and up to date.${NC}"
+    lsu_info "${name} ${installed} is installed and up to date."
     confirm "Reinstall/repair ${name}?" N
   else
-    echo -e "${CYAN}${name} ${installed} is installed, ${target} is available.${NC}"
+    lsu_info "${name} ${installed} is installed, ${target} is available."
     confirm "Update ${name}?" Y
   fi
 }
@@ -194,7 +349,7 @@ lsu_require_winetricks() {
   local logfile="${LSU_LOGDIR}/${verb}_install.log"
 
   if [[ -n "$marker" ]] && compgen -G "$marker" > /dev/null; then
-    echo -e "${GREEN}Found existing ${label} install.${NC}"
+    lsu_success "Found existing ${label} install."
     return
   fi
 
@@ -205,14 +360,12 @@ lsu_require_winetricks() {
   local force=()
   grep -qxF "$verb" "${WINEPREFIX}/winetricks.log" 2> /dev/null && force=(--force)
 
-  echo -e "${CYAN}Installing ${label}...${NC}"
+  lsu_info "Installing ${label}..."
   if ! WINE=$SILENT_WINE winetricks -q "${force[@]}" "${verb}" > "$logfile" 2>&1; then
-    echo -e "${RED}Installation failed for ${label}:"
-    tail -n 50 "$logfile"
-    echo -e "Full log: ${logfile}${NC}"
+    lsu_error "Installation failed for ${label}:"$'\n'"$(tail -n 50 "$logfile")"$'\n'"Full log: ${logfile}"
     exit 1
   fi
-  echo -e "${GREEN}Successfully installed ${label}${NC}"
+  lsu_success "Successfully installed ${label}"
 }
 
 # Microsoft's Visual C++ 2015-2022 runtime, x86 and x64. Wine has its own
@@ -250,7 +403,7 @@ lsu_replace_msvcp140() {
         && cabextract -q -d "$work" -F "msvcp140.dll_${arch}" "${work}/${cab}" \
         && cp "${work}/msvcp140.dll_${arch}" "${WINEPREFIX}/drive_c/windows/${dir}/msvcp140.dll"
     } >> "$logfile" 2>&1 \
-      || echo -e "${YELLOW}Unable to put Microsoft's msvcp140.dll (${arch}) in place, see ${logfile}${NC}"
+      || lsu_warn "Unable to put Microsoft's msvcp140.dll (${arch}) in place, see ${logfile}"
   done
 }
 
@@ -258,7 +411,7 @@ lsu_require_vcrun2022() {
   local label="Visual C++ 2015-2022 runtime"
 
   if lsu_has_vcrun2022; then
-    echo -e "${GREEN}Found existing ${label} install.${NC}"
+    lsu_success "Found existing ${label} install."
     return
   fi
 
@@ -270,7 +423,7 @@ lsu_require_vcrun2022() {
   lsu_has_vcrun2022 || lsu_replace_msvcp140
 
   if ! lsu_has_vcrun2022; then
-    echo -e "${RED}${label} was installed, but Wine's own msvcp140 or vcruntime140 is still in place. See ${LSU_LOGDIR}/vcrun2022_install.log${NC}"
+    lsu_error "${label} was installed, but Wine's own msvcp140 or vcruntime140 is still in place. See ${LSU_LOGDIR}/vcrun2022_install.log"
     exit 1
   fi
 }
@@ -283,13 +436,13 @@ lsu_require_corefonts() {
 lsu_require_dotnet48() {
   local dotnet_dir="$WINEPREFIX/drive_c/windows/Microsoft.NET/Framework/v4.0.30319"
 
-  echo -e "${CYAN}Checking for existing .Net 4.8 install...${NC}"
+  lsu_info "Checking for existing .Net 4.8 install..."
 
   # A stub mscorlib from Wine Mono is small; the real framework's is not.
   if [[ -f "$dotnet_dir/mscorlib.dll" ]] \
     && [[ $(stat -c%s "$dotnet_dir/mscorlib.dll" 2> /dev/null) -ge 1000000 ]]
   then
-    echo -e "${GREEN}Found existing .Net 4.8 install.${NC}"
+    lsu_success "Found existing .Net 4.8 install."
     return
   fi
 
@@ -318,7 +471,7 @@ dotnet_index() {
     "https://builds.dotnet.microsoft.com/dotnet/release-metadata/${channel}/releases.json" \
     -o "$index"
   then
-    echo -e "${RED}Unable to fetch the .Net ${channel} release index.${NC}" >&2
+    lsu_error "Unable to fetch the .Net ${channel} release index."
     return 1
   fi
 
@@ -350,20 +503,20 @@ lsu_require_dotnet_bundle() {
   url="$(dotnet_installer_url "$channel" "$bundle" x64)"
 
   if [[ -z "$url" ]]; then
-    echo -e "${RED}No ${label} installer listed in the .Net ${channel} release index.${NC}"
+    lsu_error "No ${label} installer listed in the .Net ${channel} release index."
     exit 1
   fi
 
   version="$(dotnet_installer_version "$url" "$bundle")"
 
   if [[ -d "${WINEPREFIX}/drive_c/Program Files/dotnet/shared/${framework}/${version}" ]]; then
-    echo -e "${GREEN}Found existing ${label} ${version} install.${NC}"
+    lsu_success "Found existing ${label} ${version} install."
     return
   fi
 
   workdir=$(mktemp -d)
 
-  echo -e "${CYAN}Installing ${label} ${version}...${NC}"
+  lsu_info "Installing ${label} ${version}..."
   echo "" > "$logfile"
 
   # x86 first so the x64 build lands last, like the winetricks verbs.
@@ -372,28 +525,26 @@ lsu_require_dotnet_bundle() {
     installer="${url##*/}"
 
     if [[ -z "$url" ]]; then
-      echo -e "${RED}No ${label} (${arch}) installer listed in the .Net ${channel} release index.${NC}"
+      lsu_error "No ${label} (${arch}) installer listed in the .Net ${channel} release index."
       rm -rf "$workdir"
       exit 1
     fi
 
     if ! curl -sL --fail -o "${workdir}/${installer}" "$url"; then
-      echo -e "${RED}Failed to download ${label} (${arch}) from ${url}${NC}"
+      lsu_error "Failed to download ${label} (${arch}) from ${url}"
       rm -rf "$workdir"
       exit 1
     fi
 
     if ! wine "${workdir}/${installer}" /quiet >> "$logfile" 2>&1; then
-      echo -e "${RED}Installation failed for ${label} (${arch}):"
-      tail -n 50 "$logfile"
-      echo -e "Full log: ${logfile}${NC}"
+      lsu_error "Installation failed for ${label} (${arch}):"$'\n'"$(tail -n 50 "$logfile")"$'\n'"Full log: ${logfile}"
       rm -rf "$workdir"
       exit 1
     fi
   done
 
   rm -rf "$workdir"
-  echo -e "${GREEN}Successfully installed ${label} ${version}${NC}"
+  lsu_success "Successfully installed ${label} ${version}"
 }
 
 # The runtimes the base installer put in every prefix before apps became
@@ -547,7 +698,7 @@ lsu_generate_launchers() {
       written=0
       [[ -e "$launcher" ]] && LSU_NEW_LAUNCHERS+=("$launcher")
     else
-      echo -e "${YELLOW}Unable to write a launcher for C:\\${lnk//\//\\}, see ${LSU_LOGDIR}/install.log${NC}"
+      lsu_warn "Unable to write a launcher for C:\\${lnk//\//\\}, see ${LSU_LOGDIR}/install.log"
       failed=1
     fi
   done < <(find -H "${roots[@]}" -name '*.lnk' -newer "$stamp" -print0 2> /dev/null)
@@ -588,12 +739,12 @@ lsu_patch_launcher() {
     padded="${padded// wine / \"${LSU_BINDIR}/wine\" }"
     padded="${padded# }"
     lsu_launcher_set_exec "$launcher_path" "${padded% }" || return "$changed"
-    echo -e "${YELLOW}${launcher_path} does not start a Windows path this script can read, so it was pointed at the bundled Wine without winehub.${NC}"
+    lsu_warn "${launcher_path} does not start a Windows path this script can read, so it was pointed at the bundled Wine without winehub."
     return 0
   fi
 
   if [[ "$exec" != *"${LSU_BINDIR}/"* ]]; then
-    echo -e "${YELLOW}Unable to read what ${launcher_path} starts, leaving it as it is.${NC}"
+    lsu_warn "Unable to read what ${launcher_path} starts, leaving it as it is."
   fi
   return "$changed"
 }
@@ -662,7 +813,7 @@ lsu_refresh_desktop_database() {
   fi
 
   if [[ $has_run == "0" ]]; then
-    echo -e "${YELLOW}WARNING: Unsure how to refresh your desktop launcher entry cache, please do it manually.${NC}"
+    lsu_warn "WARNING: Unsure how to refresh your desktop launcher entry cache, please do it manually."
   fi
 }
 
@@ -680,7 +831,11 @@ LSU_EXIT_UNSUPPORTED=3
 LSU_EXIT_UNMET=4
 
 lsu_result() {
-  printf '%s=%s\n' "$1" "${2//$'\n'/ }" >> "$LSU_RESULT_FILE"
+  if lsu_has_protocol; then
+    _lsu_emit "{\"type\":\"result\",\"key\":$(lsu_json_string "$1"),\"value\":$(lsu_json_string "$2")}"
+  else
+    printf '%s=%s\n' "$1" "${2//$'\n'/ }" >> "$LSU_RESULT_FILE"
+  fi
 }
 
 # Reads a key back out of a results file. The last value written wins.
@@ -692,7 +847,7 @@ lsu_result_get() {
 # module_* function itself, not from inside a $(...) substitution.
 lsu_skip() {
   if [[ -n "${1:-}" ]]; then
-    echo -e "${YELLOW}$1${NC}"
+    lsu_warn "$1"
     lsu_result message "$1"
   fi
   lsu_result status skipped
@@ -700,14 +855,14 @@ lsu_skip() {
 }
 
 lsu_fail() {
-  echo -e "${RED}$1${NC}" >&2
+  lsu_error "$1"
   lsu_result status failed
   lsu_result message "$1"
   exit $LSU_EXIT_FAIL
 }
 
 lsu_unmet() {
-  echo -e "${RED}$1${NC}" >&2
+  lsu_error "$1"
   lsu_result status unmet
   lsu_result message "$1"
   exit $LSU_EXIT_UNMET
@@ -723,7 +878,7 @@ _lsu_on_error() {
   [[ "$BASHPID" == "$LSU_MAIN_PID" ]] || exit "$rc"
 
   trap - ERR
-  echo -e "${RED}${LSU_MODULE_NAME:-Module} failed (exit ${rc}): ${command}${NC}" >&2
+  lsu_error "${LSU_MODULE_NAME:-Module} failed (exit ${rc}): ${command}"
   lsu_result status failed
   lsu_result message "failed (exit ${rc}): ${command}"
   exit $LSU_EXIT_FAIL
@@ -736,7 +891,7 @@ _lsu_on_error() {
 lsu_module_init() {
   set -eEuo pipefail
 
-  if [[ -z "${LSU_RESULT_FILE:-}" ]]; then
+  if [[ -z "${LSU_RESULT_FILE:-}" ]] && ! lsu_has_protocol; then
     LSU_STANDALONE=1
     LSU_RESULT_FILE=/dev/stdout
     LSU_TARGET_DIR="$(realpath -ms -- "${TARGET_DIR:-$(dirname -- "$LSU_LIB")/..}")"
@@ -767,6 +922,28 @@ lsu_module_init() {
   trap '_lsu_on_error "$?" "$BASH_COMMAND"' ERR
 }
 
+# The value of a top-level string key in a plugin.toml.
+_lsu_manifest_get() {
+  sed -n "s/^$2[[:space:]]*=[[:space:]]*\"\(.*\)\"[[:space:]]*\$/\1/p" "$1" 2> /dev/null | head -n1
+}
+
+# Run by an API 2 plugin before anything else. lsu passes the manifest's
+# fields in the environment; standalone they are read from the plugin.toml
+# next to the script.
+lsu_plugin_init() {
+  local manifest
+  manifest="$(dirname -- "$(realpath -- "$0")")/plugin.toml"
+
+  LSU_MODULE_ID="${LSU_PLUGIN_ID:-$(_lsu_manifest_get "$manifest" id)}"
+  LSU_MODULE_NAME="${LSU_PLUGIN_NAME:-$(_lsu_manifest_get "$manifest" name)}"
+  LSU_MODULE_DESCRIPTION="${LSU_PLUGIN_DESCRIPTION:-$(_lsu_manifest_get "$manifest" description)}"
+  LSU_MODULE_MIN_WINE="${LSU_PLUGIN_MIN_WINE:-$(_lsu_manifest_get "$manifest" min_wine)}"
+  LSU_PLUGIN_ID="$LSU_MODULE_ID"
+  LSU_PLUGIN_NAME="$LSU_MODULE_NAME"
+
+  lsu_module_init
+}
+
 lsu_require_base() {
   if [[ ! -x "${LSU_BINDIR}/wine" ]] || [[ ! -f "${WINEPREFIX}/system.reg" ]] \
     || [[ ! -x "${LSU_BINDIR}/lsu-launch-wrapper" ]]
@@ -794,7 +971,7 @@ lsu_check_min_wine() {
   case "$rc" in
     0) ;;
     1) lsu_unmet "${LSU_MODULE_NAME} needs Wine ${LSU_MODULE_MIN_WINE} or newer, ${installed} is installed. Re-run install.sh and choose the prerelease channel, or pin a newer LSU_WINE_VERSION." ;;
-    *) echo -e "${YELLOW}Unable to compare the installed Wine (${installed:-unknown}) with the ${LSU_MODULE_MIN_WINE} ${LSU_MODULE_NAME} needs, continuing.${NC}" ;;
+    *) lsu_warn "Unable to compare the installed Wine (${installed:-unknown}) with the ${LSU_MODULE_MIN_WINE} ${LSU_MODULE_NAME} needs, continuing." ;;
   esac
 }
 
@@ -813,7 +990,7 @@ lsu_should_install() {
 
   if [[ "$UNATTENDED" == "1" ]]; then
     (( outdated )) && return 0
-    echo -e "${GREEN}${name} ${installed} is installed and no newer release was found.${NC}"
+    lsu_success "${name} ${installed} is installed and no newer release was found."
     return 1
   fi
 
@@ -834,17 +1011,17 @@ _lsu_module_meta() {
 }
 
 _lsu_module_usage() {
-  echo "usage: ${0##*/} meta|status|install|fixup|remove"
+  echo "usage: ${0##*/} status|install|fixup|remove"
   echo
   echo "${LSU_MODULE_NAME}: ${LSU_MODULE_DESCRIPTION}"
-  echo "Normally run by install.sh. Run standalone it works on the install"
+  echo "Normally run by lsu. Run standalone it works on the install"
   echo "directory it sits in, or on TARGET_DIR if that is set."
 }
 
 # The last line of every module. Runs module_<verb> and exits with the
 # contract's status: a function that simply returns has succeeded.
 lsu_module_dispatch() {
-  local verb="${1:-help}"
+  local verb="${1:-help}" fn=""
 
   case "$verb" in
     meta)
@@ -864,7 +1041,10 @@ lsu_module_dispatch() {
       ;;
   esac
 
-  if ! declare -F "module_${verb}" > /dev/null; then
+  declare -F "plugin_${verb}" > /dev/null && fn="plugin_${verb}"
+  declare -F "module_${verb}" > /dev/null && fn="${fn:-module_${verb}}"
+
+  if [[ -z "$fn" ]]; then
     lsu_result status unsupported
     exit $LSU_EXIT_UNSUPPORTED
   fi
@@ -873,7 +1053,7 @@ lsu_module_dispatch() {
     lsu_check_min_wine
   fi
 
-  "module_${verb}"
+  "$fn"
 
   # install.sh does this once all the modules have run.
   if [[ "$verb" == "install" ]] && [[ "$LSU_STANDALONE" == "1" ]]; then
@@ -881,4 +1061,9 @@ lsu_module_dispatch() {
   fi
 
   exit $LSU_EXIT_OK
+}
+
+# The last line of every API 2 plugin. Runs plugin_<verb>.
+lsu_plugin_dispatch() {
+  lsu_module_dispatch "$@"
 }

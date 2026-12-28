@@ -1,21 +1,15 @@
 #!/usr/bin/env bash
 #
-# SimHub (https://www.simhubdash.com/) module for linux-simracing-utils. See
-# modules/example.sh for how modules work.
+# SimHub (https://www.simhubdash.com/) plugin for linux-simracing-utils. See
+# plugins/example/ for how plugins work.
 
-for LSU_LIB in "${LSU_LIB:-}" "$(dirname -- "${BASH_SOURCE[0]}")"/{..,../..}/lib/lsu-common.sh; do
+for LSU_LIB in "${LSU_LIB:-}" "$(dirname -- "${BASH_SOURCE[0]}")"/{../..,../../..}/lib/lsu-common.sh; do
   [[ -f "$LSU_LIB" ]] && break
 done
-# shellcheck source=../lib/lsu-common.sh
-source "$LSU_LIB" || { echo "lib/lsu-common.sh not found, run install.sh first." >&2; exit 1; }
+# shellcheck source=../../lib/lsu-common.sh
+source "$LSU_LIB" || { echo "lib/lsu-common.sh not found, run lsu install first." >&2; exit 1; }
 
-LSU_MODULE_ID="simhub"
-LSU_MODULE_NAME="SimHub"
-LSU_MODULE_DESCRIPTION="Dashboards, overlays, bass shakers and motion"
-LSU_MODULE_DEPENDS=""
-LSU_MODULE_MIN_WINE=""
-
-lsu_module_init
+lsu_plugin_init
 
 SIMHUB_REPO="SHWotever/simhub"
 SIMHUB_EXE="${WINEPREFIX}/drive_c/Program Files (x86)/SimHub/SimHubWPF.exe"
@@ -32,12 +26,12 @@ simhub_installed_version() {
     | head -n1
 }
 
-module_status() {
+plugin_status() {
   lsu_result installed "$(simhub_installed_version)"
   lsu_result available "$(github_latest_tag "$SIMHUB_REPO")"
 }
 
-module_install() {
+plugin_install() {
   local installed target workdir="${LSU_TMP}/simhub"
 
   installed="$(simhub_installed_version)"
@@ -49,9 +43,9 @@ module_install() {
   lsu_require_dotnet_legacy_set
 
   if [[ -n "$installed" ]]; then
-    echo -e "${CYAN}Updating SimHub...${NC}"
+    lsu_info "Updating SimHub..."
   else
-    echo -e "${CYAN}Installing SimHub...${NC}"
+    lsu_info "Installing SimHub..."
   fi
 
   # The release JSON goes to a file first: piping curl into grep -m1 lets grep
@@ -78,10 +72,10 @@ module_install() {
   lsu_result version "${target:-$installed}"
 
   if [[ -n "$installed" ]]; then
-    echo -e "${GREEN}SimHub successfully updated.${NC}"
+    lsu_success "SimHub successfully updated."
   else
-    echo -e "${GREEN}SimHub successfully installed.${NC}"
+    lsu_success "SimHub successfully installed."
   fi
 }
 
-lsu_module_dispatch "$@"
+lsu_plugin_dispatch "$@"

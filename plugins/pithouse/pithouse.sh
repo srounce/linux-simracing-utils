@@ -1,21 +1,15 @@
 #!/usr/bin/env bash
 #
-# MOZA Pit House (https://mozaracing.com/downloads) module for
-# linux-simracing-utils. See modules/example.sh for how modules work.
+# MOZA Pit House (https://mozaracing.com/downloads) plugin for
+# linux-simracing-utils. See plugins/example/ for how plugins work.
 
-for LSU_LIB in "${LSU_LIB:-}" "$(dirname -- "${BASH_SOURCE[0]}")"/{..,../..}/lib/lsu-common.sh; do
+for LSU_LIB in "${LSU_LIB:-}" "$(dirname -- "${BASH_SOURCE[0]}")"/{../..,../../..}/lib/lsu-common.sh; do
   [[ -f "$LSU_LIB" ]] && break
 done
-# shellcheck source=../lib/lsu-common.sh
-source "$LSU_LIB" || { echo "lib/lsu-common.sh not found, run install.sh first." >&2; exit 1; }
+# shellcheck source=../../lib/lsu-common.sh
+source "$LSU_LIB" || { echo "lib/lsu-common.sh not found, run lsu install first." >&2; exit 1; }
 
-LSU_MODULE_ID="pithouse"
-LSU_MODULE_NAME="MOZA Pit House"
-LSU_MODULE_DESCRIPTION="Settings and firmware for MOZA wheelbases, wheels and pedals"
-LSU_MODULE_DEPENDS=""
-LSU_MODULE_MIN_WINE="sangria-11.18-pre3"
-
-lsu_module_init
+lsu_plugin_init
 
 LOGFILE="${LSU_LOGDIR}/pithouse_install.log"
 
@@ -62,7 +56,7 @@ pithouse_target_version() {
   grep -o -m1 'rs21\.pc\.pit_house/[^/]*$' <<< "$1" | cut -d / -f 2 || true
 }
 
-module_status() {
+plugin_status() {
   lsu_result installed "$(pithouse_installed_version)"
   lsu_result available "$(pithouse_target_version "$(pithouse_repo_urls)")"
 }
@@ -70,7 +64,7 @@ module_status() {
 # Pit House updates itself when it starts, so an install that is already
 # there is only ever repaired, never updated, and that always asks first: a
 # repair removes the program folder.
-module_install() {
+plugin_install() {
   local installed target repos
 
   installed="$(pithouse_installed_version)"
@@ -83,16 +77,16 @@ module_install() {
     fi
 
     if [[ -n "$target" ]] && [[ "$installed" != "$target" ]]; then
-      echo -e "${CYAN}MOZA Pit House ${installed} is installed, ${target} is available.${NC}"
-      echo -e "${CYAN}Pit House updates itself when it starts, so a reinstall is only needed if that fails.${NC}"
+      lsu_info "MOZA Pit House ${installed} is installed, ${target} is available."
+      lsu_info "Pit House updates itself when it starts, so a reinstall is only needed if that fails."
     else
-      echo -e "${CYAN}MOZA Pit House ${installed} is installed.${NC}"
+      lsu_info "MOZA Pit House ${installed} is installed."
     fi
-    echo -e "${CYAN}A reinstall removes the Pit House program folder first. Settings and presets in Documents are not touched.${NC}"
+    lsu_info "A reinstall removes the Pit House program folder first. Settings and presets in Documents are not touched."
     confirm "Reinstall/repair MOZA Pit House?" N \
       || lsu_skip "Skipping MOZA Pit House installation"
   elif [[ "$LSU_STANDALONE" == "1" ]] && [[ "$UNATTENDED" != "1" ]]; then
-    echo -e "${CYAN}MOZA Pit House is not installed.${NC}"
+    lsu_info "MOZA Pit House is not installed."
     confirm "Install MOZA Pit House?" Y \
       || lsu_skip "Skipping MOZA Pit House installation"
   fi
@@ -109,15 +103,13 @@ module_install() {
 
   lsu_result version "$(pithouse_installed_version)"
 
-  # install.sh runs these again later anyway; a standalone run has only this.
+  # lsu runs these again later anyway; a standalone run has only this.
   lsu_update_launchers
-  module_fixup
+  plugin_fixup
 
-  echo -e "
-${YELLOW}Pit House only lists a MOZA device once Wine maps it to a COM port.${NC}
+  lsu_warn "Pit House only lists a MOZA device once Wine maps it to a COM port.
 If a connected device does not show up, check that it appears in
-${WINEPREFIX}/dosdevices as a comN link.
-"
+${WINEPREFIX}/dosdevices as a comN link."
 }
 
 # Matched on the install path and prefix, since other programs (the MOZA
@@ -146,7 +138,7 @@ remove_pithouse() {
     lsu_fail "MOZA Pit House is running. Close it and re-run this script."
   fi
 
-  echo -e "${CYAN}Removing the existing MOZA Pit House install...${NC}"
+  lsu_info "Removing the existing MOZA Pit House install..."
 
   wine "${PITHOUSE_DIR}/MaintenanceTool.exe" --default-answer --confirm-command purge \
     >> "$LOGFILE" 2>&1 || true
@@ -185,7 +177,7 @@ install_pithouse() {
   local repos="$1"
   local package_url package_dir repo_list script_path
 
-  echo -e "${CYAN}Installing MOZA Pit House...${NC}"
+  lsu_info "Installing MOZA Pit House..."
 
   package_url="$(curl -sL --fail "$PITHOUSE_DOWNLOAD_PAGE" 2> /dev/null \
     | grep -o -m1 "https://cdn\.gudsen\.vip/[^\"' )]*\.exe[^\"' )]*" \
@@ -208,7 +200,7 @@ install_pithouse() {
 
   # Same fallback as Launcher.ps1: the list shipped in the package.
   if [[ -z "$repos" ]]; then
-    echo -e "${YELLOW}Unable to fetch MOZA's repository list, using the one shipped with the installer.${NC}"
+    lsu_warn "Unable to fetch MOZA's repository list, using the one shipped with the installer."
     repos="$(grep -o 'https://[^"]*' "${package_dir}/DefaultRepoUrls.json" || true)"
   fi
 
@@ -228,7 +220,7 @@ function Controller()
 }
 QS
 
-  echo -e "${CYAN}Downloading and installing Pit House components, this can take several minutes...${NC}"
+  lsu_info "Downloading and installing Pit House components, this can take several minutes..."
 
   if ! wine "${package_dir}/MOZA_Pit_House_Installer.exe" \
     -d --no-proxy \
@@ -237,9 +229,7 @@ QS
     --accept-licenses --default-answer --confirm-command \
     install >> "$LOGFILE" 2>&1
   then
-    echo -e "${RED}Installation failed for MOZA Pit House:"
-    tail -n 50 "$LOGFILE"
-    echo -e "Full log: ${LOGFILE}${NC}"
+    lsu_error "Installation failed for MOZA Pit House:"$'\n'"$(tail -n 50 "$LOGFILE")"$'\n'"Full log: ${LOGFILE}"
     lsu_fail "Installation failed for MOZA Pit House, see ${LOGFILE}"
   fi
 
@@ -251,7 +241,7 @@ QS
 
   install_pithouse_vcredist
 
-  echo -e "${GREEN}MOZA Pit House $(pithouse_installed_version) successfully installed.${NC}"
+  lsu_success "MOZA Pit House $(pithouse_installed_version) successfully installed."
 }
 
 # The installer starts these through PowerShell, which Wine's stub skips, so
@@ -259,27 +249,27 @@ QS
 install_pithouse_vcredist() {
   local vcredist
 
-  echo -e "${CYAN}Installing Visual C++ runtimes for Pit House...${NC}"
+  lsu_info "Installing Visual C++ runtimes for Pit House..."
 
   for vcredist in "2010/vcredist_x86.exe /q /norestart" "2015_2022/vc_redist.x86.exe /quiet /norestart"; do
     set -- $vcredist
     if [[ ! -f "${PITHOUSE_DIR}/vcredist/$1" ]]; then
-      echo -e "${YELLOW}Pit House did not ship vcredist/$1, skipping it.${NC}"
+      lsu_warn "Pit House did not ship vcredist/$1, skipping it."
       continue
     fi
     wine "${PITHOUSE_DIR}/vcredist/$1" "${@:2}" >> "$LOGFILE" 2>&1 \
-      || echo -e "${YELLOW}vcredist/$1 reported a failure, see ${LOGFILE}${NC}"
+      || lsu_warn "vcredist/$1 reported a failure, see ${LOGFILE}"
   done
 }
 
 # Wine writes Exec lines of the form:
 #   Exec=env "WINEPREFIX=<prefix>" wine "C:\\...\\MOZA Pit House.lnk"
-# where the bare "wine" is whatever is first on PATH, not the Wine install.sh
+# where the bare "wine" is whatever is first on PATH, not the Wine lsu
 # set up, and the target is the menu or desktop shortcut rather than the exe.
-# install.sh points it at the launch wrapper but keeps the .lnk, so this runs
+# lsu points it at the launch wrapper but keeps the .lnk, so this runs
 # after it, on every run, to aim the wrapper at the exe instead. Pit House
 # rewrites the launcher when it updates itself.
-module_fixup() {
+plugin_fixup() {
   local root launcher_path
   local exec_line="Exec=${LSU_BINDIR}/lsu-launch-wrapper "'"C:\\\\Program Files (x86)\\\\MOZA Pit House\\\\MOZA Pit House.exe"'
 
@@ -289,7 +279,7 @@ module_fixup() {
   exec_line=${exec_line//&/\\&}
   exec_line=${exec_line//|/\\|}
 
-  echo -e "${CYAN}Patching MOZA Pit House desktop launchers...${NC}"
+  lsu_info "Patching MOZA Pit House desktop launchers..."
 
   shopt -s globstar nullglob
 
@@ -310,4 +300,4 @@ module_fixup() {
   fi
 }
 
-lsu_module_dispatch "$@"
+lsu_plugin_dispatch "$@"

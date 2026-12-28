@@ -1,28 +1,22 @@
 #!/usr/bin/env bash
 #
 # Richard Burns Rally as packaged by RallySimFans (https://rallysimfans.hu/)
-# module for linux-simracing-utils. See modules/example.sh for how modules
+# plugin for linux-simracing-utils. See plugins/example/ for how plugins
 # work.
 #
 # The RSF installer is an interactive GUI that downloads the game and its
-# content itself, so this module only finds the installer, runs it in the
+# content itself, so this plugin only finds the installer, runs it in the
 # shared prefix and sets the DLL overrides the game folder needs.
 # rallysimfans.hu refuses scripted downloads, so the user downloads the
-# installer and this module looks for it.
+# installer and this plugin looks for it.
 
-for LSU_LIB in "${LSU_LIB:-}" "$(dirname -- "${BASH_SOURCE[0]}")"/{..,../..}/lib/lsu-common.sh; do
+for LSU_LIB in "${LSU_LIB:-}" "$(dirname -- "${BASH_SOURCE[0]}")"/{../..,../../..}/lib/lsu-common.sh; do
   [[ -f "$LSU_LIB" ]] && break
 done
-# shellcheck source=../lib/lsu-common.sh
-source "$LSU_LIB" || { echo "lib/lsu-common.sh not found, run install.sh first." >&2; exit 1; }
+# shellcheck source=../../lib/lsu-common.sh
+source "$LSU_LIB" || { echo "lib/lsu-common.sh not found, run lsu install first." >&2; exit 1; }
 
-LSU_MODULE_ID="rsf"
-LSU_MODULE_NAME="Richard Burns Rally RSF"
-LSU_MODULE_DESCRIPTION="The RallySimFans build of Richard Burns Rally"
-LSU_MODULE_DEPENDS=""
-LSU_MODULE_MIN_WINE=""
-
-lsu_module_init
+lsu_plugin_init
 
 RSF_LOG="${LSU_LOGDIR}/rsf_install.log"
 RSF_DOWNLOAD_PAGE="https://rallysimfans.hu/rbr/download.php?download=rsfrbr"
@@ -162,13 +156,13 @@ rsf_find_installer() {
   return 0
 }
 
-module_status() {
+plugin_status() {
   lsu_result installed "$(rsf_installed_version)"
   # rallysimfans.hu does not publish the current version to scripts.
   lsu_result available ""
 }
 
-module_install() {
+plugin_install() {
   local installed installer reply install_path version
 
   installed="$(rsf_installed_version)"
@@ -178,11 +172,11 @@ module_install() {
     if [[ -n "$installed" ]]; then
       lsu_skip "${LSU_MODULE_NAME} ${installed} is installed. The RSF installer needs you at the keyboard, so it is not re-run unattended."
     fi
-    lsu_skip "The RSF installer needs you at the keyboard. Run install.sh without UNATTENDED to install ${LSU_MODULE_NAME}."
+    lsu_skip "The RSF installer needs you at the keyboard. Run lsu install without UNATTENDED to install ${LSU_MODULE_NAME}."
   fi
 
   if [[ -n "$installed" ]]; then
-    echo -e "${CYAN}This opens the RSF installer again, where you can repair the install or change what is installed.${NC}"
+    lsu_info "This opens the RSF installer again, where you can repair the install or change what is installed."
   fi
   lsu_should_install "$LSU_MODULE_NAME" "$installed" "" \
     || lsu_skip "Skipping ${LSU_MODULE_NAME}."
@@ -190,17 +184,12 @@ module_install() {
   installer="$(rsf_find_installer)"
 
   while [[ -z "$installer" ]]; do
-    echo -e "
-${YELLOW}The RSF installer was not found.${NC}
+    lsu_warn "The RSF installer was not found.
 rallysimfans.hu does not allow scripted downloads, so download
 ${RSF_INSTALLER_NAME} in your browser from
   ${RSF_DOWNLOAD_PAGE}
-and save it to your Downloads folder or to ${LSU_TARGET_DIR}.
-"
-    printf "${CYAN}"
-    read -rp "Press Enter once it is downloaded, type its path, or q to skip: " reply \
-      || reply=q
-    printf "${NC}"
+and save it to your Downloads folder or to ${LSU_TARGET_DIR}."
+    reply="$(lsu_input "Press Enter once it is downloaded, type its path, or q to skip")" || reply=q
 
     case "$reply" in
       q|Q) lsu_skip "Skipping ${LSU_MODULE_NAME}." ;;
@@ -210,23 +199,19 @@ and save it to your Downloads folder or to ${LSU_TARGET_DIR}.
         if [[ -f "$reply" ]]; then
           installer="$reply"
         else
-          echo -e "${RED}${reply} does not exist.${NC}"
+          lsu_error "${reply} does not exist."
         fi
         ;;
     esac
   done
 
-  echo -e "${CYAN}Using ${installer}${NC}"
-  echo -e "\n${CYAN}The RSF installer opens in its own window. In it:${NC}"
-  # Not echo -e: the Windows paths are full of backslashes.
-  cat << EOF
- - Keep the install folder at C:\Richard Burns Rally unless you need it elsewhere.
+  lsu_info "Using ${installer}"
+  lsu_info "The RSF installer opens in its own window. In it:
+ - Keep the install folder at C:\\Richard Burns Rally unless you need it elsewhere.
  - RSF's base game files come from its torrent. If you have downloaded it, point
    the installer at that folder. Drive Z: is your Linux file system, so your
    home folder is Z:${HOME//\//\\}.
-This script carries on once the installer window is closed.
-
-EOF
+This carries on once the installer window is closed."
 
   echo "" > "$RSF_LOG"
 
@@ -249,16 +234,16 @@ EOF
   lsu_result version "$version"
 
   if [[ -n "$installed" ]]; then
-    echo -e "${GREEN}${LSU_MODULE_NAME} ${version} successfully updated.${NC}"
+    lsu_success "${LSU_MODULE_NAME} ${version} successfully updated."
   else
-    echo -e "${GREEN}${LSU_MODULE_NAME} ${version} successfully installed.${NC}"
+    lsu_success "${LSU_MODULE_NAME} ${version} successfully installed."
   fi
 }
 
 rsf_apply_dll_overrides() {
   local regfile="${LSU_TMP}/rsf-dll-overrides.reg" exe override
 
-  echo -e "${CYAN}Setting DLL overrides for Richard Burns Rally...${NC}"
+  lsu_info "Setting DLL overrides for Richard Burns Rally..."
 
   {
     printf 'Windows Registry Editor Version 5.00\r\n'
@@ -288,11 +273,11 @@ rsf_dll_overrides_missing() {
   return 1
 }
 
-# Also covers games installed before this module existed, or by hand.
-module_fixup() {
+# Also covers games installed before this plugin existed, or by hand.
+plugin_fixup() {
   [[ -n "$(rsf_installed_version)" ]] || return 0
 
-  # For installs from before the module required it, or where another
+  # For installs from before the plugin required it, or where another
   # program's bundled runtime installer left Wine's msvcp140 in place; see
   # lsu_require_vcrun2022. Nothing to do once it is there.
   lsu_has_vcrun2022 || lsu_require_vcrun2022
@@ -303,4 +288,4 @@ module_fixup() {
   rsf_apply_dll_overrides
 }
 
-lsu_module_dispatch "$@"
+lsu_plugin_dispatch "$@"

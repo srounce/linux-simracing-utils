@@ -1,0 +1,5 @@
+api = 2
+id = "simhub"
+name = "SimHub"
+description = "Dashboards, overlays, bass shakers and motion"
+exec = "simhub.sh"

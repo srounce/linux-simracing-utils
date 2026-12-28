@@ -1,0 +1,6 @@
+api = 2
+id = "pithouse"
+name = "MOZA Pit House"
+description = "Settings and firmware for MOZA wheelbases, wheels and pedals"
+exec = "pithouse.sh"
+min_wine = "sangria-11.18-pre3"
