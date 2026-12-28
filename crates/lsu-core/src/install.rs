@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
 
-use crate::context::Ctx;
+use crate::context::{winedebug, Ctx};
 use crate::frontend::{Frontend, Level, SummaryRow};
 use crate::layout::{is_lsu_clone, normalise_target, Layout};
 use crate::plugins::{Plugins, Source};
@@ -42,12 +42,12 @@ fn env(key: &str) -> Option<String> {
 
 /// A clone the run was started from is both where plugins come from and the
 /// default place to install, as with install.sh run from its clone.
-fn source_clone() -> Option<PathBuf> {
+pub(crate) fn source_clone() -> Option<PathBuf> {
     let cwd = std::env::current_dir().ok()?;
     is_lsu_clone(&cwd).then_some(cwd)
 }
 
-fn default_target(clone: Option<&PathBuf>) -> PathBuf {
+pub(crate) fn default_target(clone: Option<&PathBuf>) -> PathBuf {
     clone.cloned().unwrap_or_else(|| {
         PathBuf::from(env("HOME").unwrap_or_default()).join("linux-simracing-utils")
     })
@@ -84,14 +84,7 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
         ui,
         unattended: opts.unattended,
         debug: opts.debug,
-        winedebug: env("WINEDEBUG").unwrap_or_else(|| {
-            if opts.debug {
-                "+seh,+loaddll,+module"
-            } else {
-                "-all"
-            }
-            .to_owned()
-        }),
+        winedebug: winedebug(opts.debug),
         tmp: tmp.path().to_owned(),
         layout,
     };

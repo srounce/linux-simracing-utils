@@ -24,6 +24,9 @@
 #            For repairs that cannot wait for an update. Must do nothing when
 #            the program is not installed.
 #   remove   Optional. Uninstalls the program.
+#   <action> Optional. Anything declared under [actions.<action>] in
+#            plugin.toml, run by `lsu do <id> <action> [ARGS...]`. In a bash
+#            plugin it is the function plugin_<action>, with - as _.
 #
 # Exit status:
 #   0  done
@@ -132,6 +135,10 @@ plugin_remove() {
   [[ -n "$(example_installed_version)" ]] || lsu_skip "${LSU_PLUGIN_NAME} is not installed."
   rm -rf "$(dirname "$EXAMPLE_MARKER")"
   lsu_success "${LSU_PLUGIN_NAME} removed."
+}
+
+plugin_hello() {
+  lsu_info "Hello ${*:-there}, from ${LSU_PLUGIN_NAME}."
 }
 
 lsu_plugin_dispatch "$@"

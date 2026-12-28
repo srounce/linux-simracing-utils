@@ -867,7 +867,7 @@ lsu_module_init() {
 
 # The value of a top-level string key in a plugin.toml.
 _lsu_manifest_get() {
-  sed -n "s/^$2[[:space:]]*=[[:space:]]*\"\(.*\)\"[[:space:]]*\$/\1/p" "$1" 2> /dev/null | head -n1
+  sed -n "/^\[/q; s/^$2[[:space:]]*=[[:space:]]*\"\(.*\)\"[[:space:]]*\$/\1/p" "$1" 2> /dev/null | head -n1
 }
 
 # Run by an API 2 plugin before anything else. lsu passes the manifest's
@@ -891,7 +891,7 @@ lsu_require_base() {
   if [[ ! -x "${LSU_BINDIR}/wine" ]] || [[ ! -f "${WINEPREFIX}/system.reg" ]] \
     || [[ ! -x "${LSU_BINDIR}/lsu-launch-wrapper" ]]
   then
-    lsu_unmet "No linux-simracing-utils install found in ${LSU_TARGET_DIR}. Run install.sh first, or set TARGET_DIR to its install directory."
+    lsu_unmet "No linux-simracing-utils install found in ${LSU_TARGET_DIR}. Run lsu install first, or set TARGET_DIR to its install directory."
   fi
 
   mkdir -p "${LSU_LOGDIR}"
@@ -954,7 +954,7 @@ _lsu_module_meta() {
 }
 
 _lsu_module_usage() {
-  echo "usage: ${0##*/} status|install|fixup|remove"
+  echo "usage: ${0##*/} status|install|fixup|remove|ACTION [ARGS...]"
   echo
   echo "${LSU_MODULE_NAME}: ${LSU_MODULE_DESCRIPTION}"
   echo "Normally run by lsu. Run standalone it works on TARGET_DIR,"
@@ -977,14 +977,18 @@ lsu_module_dispatch() {
       _lsu_module_usage
       exit $LSU_EXIT_OK
       ;;
+    # An action the plugin declares in its manifest, run by `lsu do`.
     *)
-      _lsu_module_usage >&2
-      lsu_result status unsupported
-      exit $LSU_EXIT_UNSUPPORTED
+      if ! declare -F "plugin_${verb//-/_}" > /dev/null; then
+        _lsu_module_usage >&2
+        lsu_result status unsupported
+        exit $LSU_EXIT_UNSUPPORTED
+      fi
+      lsu_require_base
       ;;
   esac
 
-  declare -F "plugin_${verb}" > /dev/null && fn="plugin_${verb}"
+  declare -F "plugin_${verb//-/_}" > /dev/null && fn="plugin_${verb//-/_}"
   declare -F "module_${verb}" > /dev/null && fn="${fn:-module_${verb}}"
 
   if [[ -z "$fn" ]]; then
@@ -996,7 +1000,7 @@ lsu_module_dispatch() {
     lsu_check_min_wine
   fi
 
-  "$fn"
+  "$fn" "${@:2}"
 
   # install.sh does this once all the modules have run.
   if [[ "$verb" == "install" ]] && [[ "$LSU_STANDALONE" == "1" ]]; then

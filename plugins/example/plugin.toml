@@ -11,3 +11,8 @@ exec = "example.sh"
 # Optional: other plugin ids to install first, and the oldest Wine it runs on.
 # depends = ["simhub"]
 # min_wine = "sangria-11.18-pre3"
+
+# Optional: extra things the plugin can do, run as `lsu do example hello`.
+# Each is a verb the program is run with, after any arguments.
+[actions.hello]
+description = "Example action, greets whoever its arguments name"

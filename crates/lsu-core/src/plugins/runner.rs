@@ -96,10 +96,17 @@ fn append_log(ctx: &Ctx, line: &str) {
 
 /// Runs `verb` with the environment the contract promises. A quiet run, for
 /// verbs that only report, sends what the plugin prints to the log.
-pub fn run(ctx: &Ctx, program: &Program, id: &str, verb: &str, quiet: bool) -> Outcome {
+pub fn run(
+    ctx: &Ctx,
+    program: &Program,
+    id: &str,
+    verb: &str,
+    args: &[String],
+    quiet: bool,
+) -> Outcome {
     let mut outcome = match program {
-        Program::Api1 { file } => run_api1(ctx, file, id, verb, quiet),
-        Program::Api2 { dir, manifest } => run_api2(ctx, dir, manifest, verb, quiet)
+        Program::Api1 { file } => run_api1(ctx, file, id, verb, args, quiet),
+        Program::Api2 { dir, manifest } => run_api2(ctx, dir, manifest, verb, args, quiet)
             .unwrap_or_else(|err| {
                 append_log(ctx, &format!("{id} {verb}: {err}"));
                 Outcome::failed()
@@ -120,12 +127,15 @@ pub fn run(ctx: &Ctx, program: &Program, id: &str, verb: &str, quiet: bool) -> O
     outcome
 }
 
-fn run_api1(ctx: &Ctx, file: &Path, id: &str, verb: &str, quiet: bool) -> Outcome {
+fn run_api1(ctx: &Ctx, file: &Path, id: &str, verb: &str, args: &[String], quiet: bool) -> Outcome {
     let results = ctx.tmp.join(format!("plugin-{id}-{verb}.results"));
     let _ = fs::write(&results, "");
 
     let mut cmd = base_command(ctx, "bash");
-    cmd.arg(file).arg(verb).env("LSU_RESULT_FILE", &results);
+    cmd.arg(file)
+        .arg(verb)
+        .args(args)
+        .env("LSU_RESULT_FILE", &results);
 
     if quiet {
         if let Ok(log) = OpenOptions::new()
@@ -224,6 +234,7 @@ fn run_api2(
     dir: &Path,
     manifest: &Manifest,
     verb: &str,
+    args: &[String],
     quiet: bool,
 ) -> io::Result<Outcome> {
     let program = manifest.program(dir);
@@ -234,7 +245,7 @@ fn run_api2(
     let (event_fd, reply_fd) = (event_tx.as_raw_fd(), reply_rx.as_raw_fd());
 
     let mut cmd = base_command(ctx, &program);
-    cmd.arg(verb);
+    cmd.arg(verb).args(args);
     cmd.env("LSU_PLUGIN_ID", &manifest.id)
         .env("LSU_PLUGIN_NAME", &manifest.name)
         .env("LSU_PLUGIN_DESCRIPTION", &manifest.description)

@@ -84,3 +84,18 @@ impl Ctx<'_> {
             .unwrap_or(false)
     }
 }
+
+/// WINEDEBUG as the user set it, else quiet unless debugging.
+pub fn winedebug(debug: bool) -> String {
+    std::env::var("WINEDEBUG")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| {
+            if debug {
+                "+seh,+loaddll,+module"
+            } else {
+                "-all"
+            }
+            .to_owned()
+        })
+}

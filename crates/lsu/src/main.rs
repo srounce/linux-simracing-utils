@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use lsu_core::action;
 use lsu_core::frontend::{Frontend, Level};
 use lsu_core::install::{self, Options};
 
@@ -25,6 +26,23 @@ enum Command {
         plugins: Option<String>,
 
         /// Where to install
+        #[arg(long, env = "TARGET_DIR", value_name = "DIR")]
+        target_dir: Option<PathBuf>,
+    },
+
+    /// Run one action of a plugin, or list its actions when none is named
+    Do {
+        /// The plugin's id, e.g. simhub
+        plugin: String,
+
+        /// status, fixup, remove, or an action the plugin declares
+        action: Option<String>,
+
+        /// Passed on to the action
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+
+        /// The install to work on
         #[arg(long, env = "TARGET_DIR", value_name = "DIR")]
         target_dir: Option<PathBuf>,
     },
@@ -57,6 +75,22 @@ fn main() -> ExitCode {
             Options {
                 target_dir,
                 plugins,
+                unattended: flag("UNATTENDED"),
+                debug: flag("DEBUG"),
+            },
+            &ui,
+        ),
+        Command::Do {
+            plugin,
+            action,
+            args,
+            target_dir,
+        } => action::run(
+            action::Options {
+                target_dir,
+                plugin,
+                action,
+                args,
                 unattended: flag("UNATTENDED"),
                 debug: flag("DEBUG"),
             },

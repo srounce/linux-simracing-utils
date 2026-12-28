@@ -1,6 +1,7 @@
 //! Core of linux-simracing-utils. Frontends drive it through [`install::run`]
 //! and receive every message and question through [`frontend::Frontend`].
 
+pub mod action;
 pub mod context;
 pub mod frontend;
 pub mod install;

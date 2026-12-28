@@ -1,5 +1,6 @@
 //! plugin.toml, which describes an API 2 plugin without running it.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -7,6 +8,9 @@ use anyhow::{bail, Context as _, Result};
 use serde::Deserialize;
 
 pub const FILE_NAME: &str = "plugin.toml";
+
+/// Verbs lsu itself gives a meaning, which an action cannot take over.
+pub const RESERVED_VERBS: &[&str] = &["status", "install", "fixup", "remove", "meta", "help"];
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Manifest {
@@ -21,6 +25,15 @@ pub struct Manifest {
     pub depends: Vec<String>,
     #[serde(default)]
     pub min_wine: Option<String>,
+    /// What `lsu do` can run besides the built-in verbs, by name.
+    #[serde(default)]
+    pub actions: BTreeMap<String, Action>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Action {
+    #[serde(default)]
+    pub description: String,
 }
 
 impl Manifest {
@@ -32,6 +45,18 @@ impl Manifest {
             .all(|c| matches!(c, Component::Normal(_)));
         if manifest.exec.is_empty() || !inside {
             bail!("exec must name a file inside the plugin directory");
+        }
+
+        for name in manifest.actions.keys() {
+            let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+            let valid = name.bytes().next().is_some_and(ok)
+                && name.bytes().all(|b| ok(b) || b == b'-' || b == b'_');
+            if !valid {
+                bail!("action '{name}': names are lower case letters, digits, - and _");
+            }
+            if RESERVED_VERBS.contains(&name.as_str()) {
+                bail!("action '{name}': that name is a built-in verb");
+            }
         }
         Ok(manifest)
     }
@@ -65,6 +90,22 @@ mod tests {
         for exec in ["../evil", "/bin/sh", ""] {
             let text = format!("api = 2\nid = \"x\"\nname = \"X\"\nexec = \"{exec}\"\n");
             assert!(Manifest::parse(&text).is_err(), "{exec} was accepted");
+        }
+    }
+
+    #[test]
+    fn actions_are_named_and_checked() {
+        let base = "api = 2\nid = \"x\"\nname = \"X\"\nexec = \"run.sh\"\n";
+        let m = Manifest::parse(&format!(
+            "{base}[actions.clear-cache]\ndescription = \"Clear it\"\n[actions.bare]\n"
+        ))
+        .unwrap();
+        assert_eq!(m.actions["clear-cache"].description, "Clear it");
+        assert_eq!(m.actions["bare"].description, "");
+
+        for name in ["install", "Bad", "-x"] {
+            let text = format!("{base}[actions.\"{name}\"]\n");
+            assert!(Manifest::parse(&text).is_err(), "{name} was accepted");
         }
     }
 

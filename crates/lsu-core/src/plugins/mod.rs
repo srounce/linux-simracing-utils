@@ -29,6 +29,14 @@ const API: u32 = 2;
 /// What an install from before plugins existed could have put in the prefix.
 const LEGACY_PLUGINS: &[&str] = &["simhub", "crewchief", "pithouse"];
 
+/// What `lsu do` runs for any plugin. Installing goes through `lsu install`,
+/// which also handles dependencies and launchers.
+const BUILTIN_ACTIONS: &[(&str, &str)] = &[
+    ("status", "Show the installed and available versions"),
+    ("fixup", "Repair the install without updating it"),
+    ("remove", "Uninstall the program"),
+];
+
 /// Where the plugin list comes from.
 pub enum Source {
     /// A clone of the repository, used as is.
@@ -212,7 +220,7 @@ impl<'a> Plugins<'a> {
     fn run_verb(&self, i: usize, verb: &str, quiet: bool) -> Outcome {
         let p = &self.plugins[i];
         match &p.program {
-            Some(program) => runner::run(self.ctx, program, &p.id, verb, quiet),
+            Some(program) => runner::run(self.ctx, program, &p.id, verb, &[], quiet),
             None => Outcome {
                 code: 1,
                 results: Default::default(),
@@ -263,16 +271,21 @@ impl<'a> Plugins<'a> {
     /// Published plugins from plugins/index, then the user's own from
     /// plugins/local/ and, for API 1 modules, modules/local/.
     pub fn load_list(&mut self) {
-        let ctx = self.ctx;
-        let index = ctx.layout.plugins.join("index");
-
         if !self.stage_index() {
-            ctx.warn(if index.is_file() {
+            let index = self.ctx.layout.plugins.join("index");
+            self.ctx.warn(if index.is_file() {
                 "Unable to fetch the plugin list, using the one from the last run."
             } else {
                 "Unable to fetch the plugin list, only local plugins are available."
             });
         }
+        self.read_list();
+    }
+
+    /// The plugin list as the last install run left it, fetching nothing.
+    pub fn read_list(&mut self) {
+        let ctx = self.ctx;
+        let index = ctx.layout.plugins.join("index");
 
         for line in fs::read_to_string(&index).unwrap_or_default().lines() {
             let mut fields = line.split('\t');
@@ -333,7 +346,7 @@ impl<'a> Plugins<'a> {
                 continue;
             };
             let program = Program::Api1 { file: file.clone() };
-            let meta = runner::run(ctx, &program, id, "meta", true);
+            let meta = runner::run(ctx, &program, id, "meta", &[], true);
             if meta.code != 0 {
                 ctx.warn(format!(
                     "Ignoring local module {}: its meta verb failed, see {}",
@@ -708,6 +721,89 @@ impl<'a> Plugins<'a> {
                     self.install_log()
                 ));
             }
+        }
+    }
+
+    /// The verbs `lsu do` accepts for a plugin, each with what it does.
+    fn actions(&self, i: usize) -> Vec<(String, String)> {
+        let mut actions: Vec<(String, String)> = BUILTIN_ACTIONS
+            .iter()
+            .map(|(name, what)| ((*name).to_owned(), (*what).to_owned()))
+            .collect();
+        if let Some(Program::Api2 { manifest, .. }) = &self.plugins[i].program {
+            for (name, action) in &manifest.actions {
+                actions.push((name.clone(), action.description.clone()));
+            }
+        }
+        actions
+    }
+
+    /// Runs one action of one fetched plugin, or lists its actions when none
+    /// is named. `Ok(false)` means the action ran and failed.
+    pub fn act(&self, id: &str, action: Option<&str>, args: &[String]) -> Result<bool> {
+        let ctx = self.ctx;
+        let Some(i) = self.index_of(id) else {
+            let known: Vec<&str> = self.plugins.iter().map(|p| p.id.as_str()).collect();
+            bail!("Unknown plugin '{id}'. Available: {}", known.join(" "));
+        };
+        let p = &self.plugins[i];
+        if p.program.is_none() {
+            bail!(
+                "The {} plugin has not been fetched. Run `lsu install --plugins {id}` first.",
+                p.name
+            );
+        }
+
+        let actions = self.actions(i);
+        let listing = || {
+            actions
+                .iter()
+                .map(|(name, what)| format!("  {name:<16} {what}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let Some(action) = action else {
+            ctx.ui.message(
+                Level::Plain,
+                &format!("Actions for {}:\n{}", p.name, listing()),
+            );
+            return Ok(true);
+        };
+        if action == "install" {
+            bail!(
+                "Use `lsu install --plugins {id}` to install or update {}.",
+                p.name
+            );
+        }
+        if !actions.iter().any(|(name, _)| name == action) {
+            bail!(
+                "{} has no action '{action}'. Available:\n{}",
+                p.name,
+                listing()
+            );
+        }
+
+        let outcome = match &p.program {
+            Some(program) => runner::run(ctx, program, &p.id, action, args, false),
+            None => unreachable!("checked above"),
+        };
+
+        let mut results: Vec<_> = outcome
+            .results
+            .iter()
+            .filter(|(key, value)| {
+                !matches!(key.as_str(), "status" | "message") && !value.is_empty()
+            })
+            .collect();
+        results.sort();
+        for (key, value) in results {
+            ctx.ui.message(Level::Plain, &format!("{key}: {value}"));
+        }
+
+        match outcome.code {
+            0 | EXIT_SKIP => Ok(true),
+            EXIT_UNSUPPORTED => bail!("{} does not implement '{action}'.", p.name),
+            _ => Ok(false),
         }
     }
 
