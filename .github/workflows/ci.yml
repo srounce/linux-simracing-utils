@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+      - rust-rewrite
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - name: Format
+        run: nix develop --command cargo fmt --check
+      - name: Lint
+        run: nix develop --command cargo clippy --all-targets -- --deny warnings
+      - name: Build and test
+        run: nix build --print-build-logs
+      - name: Flake check
+        run: nix flake check --print-build-logs
