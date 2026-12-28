@@ -162,6 +162,24 @@ fn first_word(exec: &str) -> (&str, &str) {
     exec.split_once(char::is_whitespace).unwrap_or((exec, ""))
 }
 
+/// Splits an Exec value lsu wrote into its install and what `run` is given.
+fn lsu_form(exec: &str) -> Option<(Owner, &str)> {
+    let (program, rest) = first_word(exec);
+    if Path::new(program).file_name()? != "lsu" {
+        return None;
+    }
+    let (word, rest) = first_word(rest);
+    match word {
+        "run" => Some((Owner::Xdg, rest)),
+        "--target-dir" => {
+            let (dir, rest) = first_word(rest);
+            let (word, rest) = first_word(rest);
+            (word == "run").then(|| (Owner::Portable(PathBuf::from(dir)), rest))
+        }
+        _ => None,
+    }
+}
+
 /// Reads the install out of an Exec value lsu or install.sh wrote.
 fn owner(exec: &str) -> Option<Owner> {
     // install.sh wrote <dir>/bin/lsu-launch-wrapper "C:\...".
@@ -170,20 +188,7 @@ fn owner(exec: &str) -> Option<Owner> {
         let start = dir.rfind('"').map_or(0, |quote| quote + 1);
         return Some(Owner::Portable(PathBuf::from(dir[start..].trim_start())));
     }
-
-    let (program, rest) = first_word(exec);
-    if Path::new(program).file_name()? != "lsu" {
-        return None;
-    }
-    let (word, rest) = first_word(rest);
-    match word {
-        "run" => Some(Owner::Xdg),
-        "--target-dir" => {
-            let (dir, rest) = first_word(rest);
-            (first_word(rest).0 == "run").then(|| Owner::Portable(PathBuf::from(dir)))
-        }
-        _ => None,
-    }
+    lsu_form(exec).map(|(owner, _)| owner)
 }
 
 /// A launcher is ours if Wine generated it against our prefix, or if it was
@@ -235,55 +240,60 @@ fn launcher_target(exec: &str) -> Option<String> {
         .or_else(|| quoted_tail(exec, '\'').map(|path| path.replace('\\', r"\\")))
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Note {
-    None,
-    /// Pointed at the bundled Wine, but not through `lsu run`.
-    BareWine,
-    Unreadable,
+/// What follows the Wine command in an Exec value: the program and its
+/// arguments. Reads the forms Wine, install.sh and lsu write.
+fn wine_args<'a>(exec: &'a str, bin: &str) -> Option<&'a str> {
+    if let Some((_, args)) = lsu_form(exec) {
+        return Some(args);
+    }
+    let after = |marker: &str| {
+        exec.find(marker)
+            .map(|at| exec[at + marker.len()..].trim_start_matches('"'))
+    };
+    after(LEGACY_WRAPPER)
+        .or_else(|| after(&format!("\"{bin}/wine\"")))
+        .or_else(|| after(" wine "))
+        .or_else(|| exec.strip_prefix("wine "))
 }
 
-/// The launcher text with its Exec lines pointed at the bundled Wine through
-/// `lsu run`, so the program runs under winehub. Wine writes
+/// The launcher text with its Exec lines starting the same program through
+/// `lsu run`, so it uses the bundled Wine and runs under winehub. Wine writes
 ///   Exec=env "WINEPREFIX=<prefix>" wine "C:\\Program Files\\App\\App.exe"
-/// and the line is rebuilt around the Windows path.
-fn patched(text: &str, bin: &str, launch: &str) -> (String, Note) {
+/// for a program, and for a file type the same with other arguments. `None`
+/// when the line cannot be read.
+fn patched(text: &str, bin: &str, launch: &str) -> Option<String> {
     let kept: String = text
         .split_inclusive('\n')
         .filter(|line| !line.starts_with("X-LSU-Module="))
         .collect();
-    let Some(exec) = exec_value(&kept) else {
-        return (kept, Note::Unreadable);
-    };
+    let exec = exec_value(&kept)?;
 
-    let (value, note) = if let Some(target) = launcher_target(exec) {
-        (format!("{launch} \"{target}\""), Note::None)
-    } else if format!(" {exec} ").contains(" wine ") {
-        let padded = format!(" {exec} ").replace(" wine ", &format!(" \"{bin}/wine\" "));
-        let value = padded.strip_prefix(' ').unwrap_or(&padded);
-        let value = value.strip_suffix(' ').unwrap_or(value).to_owned();
-        (value, Note::BareWine)
-    } else if exec.contains(&format!("{bin}/")) {
-        return (kept, Note::None);
-    } else {
-        return (kept, Note::Unreadable);
-    };
-
-    if exec == value {
-        return (kept, Note::None);
-    }
-    let rewritten = kept
-        .split_inclusive('\n')
-        .map(|line| {
-            if line.starts_with("Exec=") {
-                let ending = if line.ends_with('\n') { "\n" } else { "" };
-                format!("Exec={value}{ending}")
-            } else {
-                line.to_owned()
+    let value = match launcher_target(exec) {
+        Some(target) => format!("{launch} \"{target}\""),
+        None => {
+            let args = wine_args(exec, bin)?.trim();
+            if args.is_empty() {
+                return None;
             }
-        })
-        .collect();
-    (rewritten, note)
+            format!("{launch} {args}")
+        }
+    };
+    if exec == value {
+        return Some(kept);
+    }
+
+    Some(
+        kept.split_inclusive('\n')
+            .map(|line| {
+                if line.starts_with("Exec=") {
+                    let ending = if line.ends_with('\n') { "\n" } else { "" };
+                    format!("Exec={value}{ending}")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect(),
+    )
 }
 
 /// Returns whether the file changed. One already patched is left untouched,
@@ -293,21 +303,35 @@ fn patch_launcher(ctx: &Ctx, path: &Path) -> bool {
         return false;
     };
     let bin = ctx.layout.bin.display().to_string();
-    let (new, note) = patched(&text, &bin, &launch_command(&ctx.layout));
-    let changed = new != text && fs::write(path, &new).is_ok();
-
-    match note {
-        Note::BareWine if changed => ctx.warn(format!(
-            "{} does not start a Windows path lsu can read, so it was pointed at the bundled Wine without winehub.",
-            path.display()
-        )),
-        Note::Unreadable => ctx.warn(format!(
-            "Unable to read what {} starts, leaving it as it is.",
-            path.display()
-        )),
-        _ => {}
+    match patched(&text, &bin, &launch_command(&ctx.layout)) {
+        Some(new) => new != text && fs::write(path, &new).is_ok(),
+        None => {
+            ctx.warn(format!(
+                "Unable to read what {} starts, leaving it as it is.",
+                path.display()
+            ));
+            false
+        }
     }
-    changed
+}
+
+/// The entries Wine writes so file types open in a prefix. They sit among
+/// every other program's, and every prefix's, so only these names are read.
+fn file_type_launchers() -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(applications_dir())
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.starts_with("wine-extension-") && name.ends_with(".desktop")
+                })
+        })
+        .collect();
+    found.sort();
+    found
 }
 
 fn patch_all(ctx: &Ctx) -> bool {
@@ -315,14 +339,14 @@ fn patch_all(ctx: &Ctx) -> bool {
     let me = Owner::of(&ctx.layout);
     let mut changed = false;
 
+    let mut launchers = file_type_launchers();
     for root in launcher_roots(ctx) {
-        let mut launchers = Vec::new();
         files_with_extension(&root, "desktop", &mut launchers);
-        for path in launchers {
-            let ours = fs::read_to_string(&path).is_ok_and(|text| is_ours(&text, &me, &pfx));
-            if ours && patch_launcher(ctx, &path) {
-                changed = true;
-            }
+    }
+    for path in launchers {
+        let ours = fs::read_to_string(&path).is_ok_and(|text| is_ours(&text, &me, &pfx));
+        if ours && patch_launcher(ctx, &path) {
+            changed = true;
         }
     }
     changed
@@ -518,39 +542,47 @@ mod tests {
     #[test]
     fn rebuilds_the_exec_line_around_the_windows_path() {
         let text = "[Desktop Entry]\nName=App\nExec=env \"WINEPREFIX=/p\" wine \"C:\\\\App\\\\App.exe\"\nX-LSU-Module=rsf\nType=Application\n";
-        let (new, note) = patched(text, BIN, LAUNCH);
+        let new = patched(text, BIN, LAUNCH).unwrap();
         assert_eq!(
             new,
             "[Desktop Entry]\nName=App\nExec=lsu --target-dir \"/opt/lsu\" run \"C:\\\\App\\\\App.exe\"\nType=Application\n"
         );
-        assert_eq!(note, Note::None);
-
-        let (again, note) = patched(&new, BIN, LAUNCH);
-        assert_eq!(again, new);
-        assert_eq!(note, Note::None);
+        assert_eq!(patched(&new, BIN, LAUNCH).unwrap(), new);
     }
 
     #[test]
     fn repoints_a_launcher_install_sh_wrapped() {
         let text = "Exec=/old/bin/lsu-launch-wrapper \"C:\\\\a.lnk\"\n";
-        let (new, _) = patched(text, BIN, "lsu run");
-        assert_eq!(new, "Exec=lsu run \"C:\\\\a.lnk\"\n");
+        assert_eq!(
+            patched(text, BIN, "lsu run").unwrap(),
+            "Exec=lsu run \"C:\\\\a.lnk\"\n"
+        );
     }
 
     #[test]
-    fn points_a_bare_wine_at_the_bundled_one() {
-        let (new, note) = patched("Exec=env FOO=1 wine notepad\n", BIN, LAUNCH);
-        assert_eq!(new, "Exec=env FOO=1 \"/opt/lsu/bin/wine\" notepad\n");
-        assert_eq!(note, Note::BareWine);
-
-        let (again, note) = patched(&new, BIN, LAUNCH);
-        assert_eq!(again, new);
-        assert_eq!(note, Note::None);
-
+    fn keeps_what_follows_the_wine_command() {
+        // A file type association, which ends in a field code, not a path.
+        let text = "Exec=env \"WINEPREFIX=/opt/lsu/pfx\" wine start /ProgIDOpen \"regfile\" %f\n";
+        let new = patched(text, BIN, LAUNCH).unwrap();
         assert_eq!(
-            patched("Exec=steam -applaunch 1\n", BIN, LAUNCH).1,
-            Note::Unreadable
+            new,
+            "Exec=lsu --target-dir \"/opt/lsu\" run start /ProgIDOpen \"regfile\" %f\n"
         );
+        assert_eq!(patched(&new, BIN, LAUNCH).unwrap(), new);
+
+        // The same entry from an install that has since moved.
+        let moved = "Exec=\"/x/lsu\" --target-dir \"/old\" run start /ProgIDOpen \"regfile\" %f\n";
+        assert_eq!(patched(moved, BIN, LAUNCH).unwrap(), new);
+
+        // What earlier versions made of a line they could not wrap.
+        let bare = "Exec=env FOO=1 \"/opt/lsu/bin/wine\" notepad\n";
+        assert_eq!(
+            patched(bare, BIN, "lsu run").unwrap(),
+            "Exec=lsu run notepad\n"
+        );
+
+        assert_eq!(patched("Exec=steam -applaunch 1\n", BIN, LAUNCH), None);
+        assert_eq!(patched("Name=no exec line\n", BIN, LAUNCH), None);
     }
 
     #[test]
