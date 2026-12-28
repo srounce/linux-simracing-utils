@@ -71,7 +71,7 @@ mod tests {
 
     #[test]
     fn templates_render_fully() {
-        let layout = Layout::new("/opt/lsu".into());
+        let layout = Layout::portable("/opt/lsu".into());
         for (name, template) in TEMPLATES {
             let script = render(template, &layout);
             let leftover = script.split('@').any(|part| {

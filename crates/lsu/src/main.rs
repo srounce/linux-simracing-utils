@@ -11,6 +11,11 @@ use lsu_core::install::{self, Options};
 #[derive(Parser)]
 #[command(name = "lsu", version, about = "Sim racing utilities for Linux")]
 struct Args {
+    /// Work on the portable install in this folder. The default is the XDG
+    /// directories when lsu is on PATH, else ~/linux-simracing-utils
+    #[arg(long, global = true, env = "TARGET_DIR", value_name = "DIR")]
+    target_dir: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -25,9 +30,9 @@ enum Command {
         #[arg(long, alias = "modules", value_name = "IDS")]
         plugins: Option<String>,
 
-        /// Where to install
-        #[arg(long, env = "TARGET_DIR", value_name = "DIR")]
-        target_dir: Option<PathBuf>,
+        /// Read the plugin list from this file, for working on the list
+        #[arg(long, env = "LSU_PLUGIN_INDEX", value_name = "FILE")]
+        plugin_index: Option<PathBuf>,
     },
 
     /// Run one action of a plugin, or list its actions when none is named
@@ -41,10 +46,6 @@ enum Command {
         /// Passed on to the action
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
-
-        /// The install to work on
-        #[arg(long, env = "TARGET_DIR", value_name = "DIR")]
-        target_dir: Option<PathBuf>,
     },
 
     /// What plugins use while they run
@@ -67,13 +68,15 @@ fn flag(name: &str) -> bool {
 fn main() -> ExitCode {
     let args = Args::parse();
     let ui = cli::Cli::new();
+    let target_dir = args.target_dir;
     let result = match args.command {
         Command::Install {
             plugins,
-            target_dir,
+            plugin_index,
         } => install::run(
             Options {
                 target_dir,
+                plugin_index,
                 plugins,
                 unattended: flag("UNATTENDED"),
                 debug: flag("DEBUG"),
@@ -84,7 +87,6 @@ fn main() -> ExitCode {
             plugin,
             action,
             args,
-            target_dir,
         } => action::run(
             action::Options {
                 target_dir,

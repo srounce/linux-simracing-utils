@@ -39,8 +39,8 @@ const BUILTIN_ACTIONS: &[(&str, &str)] = &[
 
 /// Where the plugin list comes from.
 pub enum Source {
-    /// A clone of the repository, used as is.
-    Clone(PathBuf),
+    /// A local copy of the list, for working on it.
+    File(PathBuf),
     /// The base URL of the repository's raw files.
     Remote(String),
 }
@@ -159,9 +159,8 @@ impl<'a> Plugins<'a> {
             return false;
         }
         match &self.source {
-            Source::Clone(dir) => {
-                let src = dir.join("plugins/index");
-                src.is_file() && (same_file(&src, &dest) || fs::copy(&src, &dest).is_ok())
+            Source::File(src) => {
+                src.is_file() && (same_file(src, &dest) || fs::copy(src, &dest).is_ok())
             }
             Source::Remote(base) => {
                 let part = self.ctx.tmp.join("index.part");

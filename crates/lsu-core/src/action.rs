@@ -6,8 +6,7 @@ use anyhow::{bail, Result};
 
 use crate::context::{winedebug, Ctx};
 use crate::frontend::Frontend;
-use crate::install::{default_target, source_clone};
-use crate::layout::{normalise_target, Layout};
+use crate::layout;
 use crate::plugins::{Plugins, Source};
 
 #[derive(Debug, Default)]
@@ -23,12 +22,7 @@ pub struct Options {
 
 /// `Ok(false)` means the action ran and failed.
 pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
-    let clone = source_clone();
-    let target = opts
-        .target_dir
-        .clone()
-        .unwrap_or_else(|| default_target(clone.as_ref()));
-    let layout = Layout::new(normalise_target(&target)?);
+    let (layout, _) = layout::resolve(opts.target_dir.as_deref())?;
     if !layout.plugins.is_dir() || !layout.log.is_dir() {
         bail!(
             "No install found at {}. Run `lsu install` first, or pass --target-dir.",
@@ -46,7 +40,7 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
         layout,
     };
 
-    let mut plugins = Plugins::new(&ctx, Source::Clone(ctx.layout.target.clone()));
+    let mut plugins = Plugins::new(&ctx, Source::File(ctx.layout.plugins.join("index")));
     plugins.read_list();
     plugins.act(&opts.plugin, opts.action.as_deref(), &opts.args)
 }

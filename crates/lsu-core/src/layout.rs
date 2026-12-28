@@ -1,9 +1,20 @@
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+
+const APP: &str = "linux-simracing-utils";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Everything in one folder the user chose.
+    Portable,
+    /// Spread over the XDG config, data and state directories.
+    Xdg,
+}
 
 /// The directories of one install.
 #[derive(Debug, Clone)]
 pub struct Layout {
+    pub kind: Kind,
+    /// The portable folder, or the XDG data directory.
     pub target: PathBuf,
     pub bin: PathBuf,
     pub var: PathBuf,
@@ -13,24 +24,60 @@ pub struct Layout {
     pub plugins: PathBuf,
     /// Where installs from before API 2 keep their modules.
     pub modules: PathBuf,
+    conf: PathBuf,
+}
+
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").unwrap_or_default())
+}
+
+/// An XDG base directory: `var` when it holds an absolute path, else
+/// `fallback` under the home directory.
+fn xdg_base(var: &str, fallback: &str) -> PathBuf {
+    std::env::var(var)
+        .ok()
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home().join(fallback))
 }
 
 impl Layout {
-    pub fn new(target: PathBuf) -> Self {
+    fn under(kind: Kind, target: PathBuf, log: PathBuf, conf: PathBuf) -> Self {
         Self {
+            kind,
             bin: target.join("bin"),
             var: target.join("var"),
-            log: target.join("log"),
             pfx: target.join("pfx"),
             lib: target.join("lib"),
             plugins: target.join("plugins"),
             modules: target.join("modules"),
+            log,
+            conf,
             target,
         }
     }
 
+    pub fn portable(target: PathBuf) -> Self {
+        let (log, conf) = (target.join("log"), target.join("var/lsu.conf"));
+        Self::under(Kind::Portable, target, log, conf)
+    }
+
+    pub fn xdg() -> Self {
+        Self::under(
+            Kind::Xdg,
+            xdg_base("XDG_DATA_HOME", ".local/share").join(APP),
+            xdg_base("XDG_STATE_HOME", ".local/state").join(APP),
+            user_conf(),
+        )
+    }
+
     pub fn conf(&self) -> PathBuf {
-        self.var.join("lsu.conf")
+        self.conf.clone()
+    }
+
+    /// Whether anything has been installed here yet.
+    pub fn is_install(&self) -> bool {
+        self.pfx.join("system.reg").is_file()
     }
 
     pub fn wine_dir(&self) -> PathBuf {
@@ -50,33 +97,71 @@ impl Layout {
     }
 }
 
+/// Settings that belong to the user, not to one install.
+pub fn user_conf() -> PathBuf {
+    xdg_base("XDG_CONFIG_HOME", ".config")
+        .join(APP)
+        .join("lsu.conf")
+}
+
+/// Where install.sh put installs, and the default portable folder.
+pub fn default_portable() -> PathBuf {
+    home().join(APP)
+}
+
+/// True when the `lsu` a shell or a desktop launcher would find is this one.
+pub fn on_path() -> bool {
+    let path = std::env::var("PATH").unwrap_or_default();
+    match (which_in("lsu", &path), std::env::current_exe()) {
+        (Some(found), Ok(exe)) => same_file(&found, &exe),
+        _ => false,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    /// The folder the user named.
+    Given,
+    Xdg,
+    DefaultPortable,
+    /// An install.sh-era install where the XDG directories would be the
+    /// default, which the user can be offered to move.
+    LegacyPortable,
+}
+
+/// Which install a run works on. A folder that was named wins. Otherwise an
+/// lsu that is not on PATH is portable, and one that is uses the XDG
+/// directories unless only the default portable folder holds an install.
+pub fn choose(given: bool, on_path: bool, xdg_installed: bool, legacy_installed: bool) -> Choice {
+    match (given, on_path) {
+        (true, _) => Choice::Given,
+        (false, false) => Choice::DefaultPortable,
+        (false, true) if !xdg_installed && legacy_installed => Choice::LegacyPortable,
+        (false, true) => Choice::Xdg,
+    }
+}
+
+pub fn resolve(target_dir: Option<&Path>) -> std::io::Result<(Layout, Choice)> {
+    let xdg = Layout::xdg();
+    let legacy = Layout::portable(default_portable());
+    let choice = choose(
+        target_dir.is_some(),
+        on_path(),
+        xdg.is_install(),
+        legacy.is_install(),
+    );
+    let layout = match (choice, target_dir) {
+        (Choice::Given, Some(dir)) => Layout::portable(normalise_target(dir)?),
+        (Choice::Xdg, _) => xdg,
+        _ => legacy,
+    };
+    Ok((layout, choice))
+}
+
 /// Launcher paths are matched as plain text, so the install directory is made
 /// absolute without resolving symlinks or keeping a trailing slash.
 pub fn normalise_target(dir: &Path) -> std::io::Result<PathBuf> {
     Ok(std::path::absolute(dir)?.components().collect())
-}
-
-/// True for the top level of a clone that tracks install.sh, forks included.
-/// A directory merely inside some other repository does not count.
-pub fn is_lsu_clone(dir: &Path) -> bool {
-    let git = |args: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-    };
-
-    let Some(top) = git(&["rev-parse", "--show-toplevel"]) else {
-        return false;
-    };
-    let top = PathBuf::from(String::from_utf8_lossy(&top.stdout).trim_end());
-
-    same_file(&top, dir) && git(&["ls-files", "--error-unmatch", "install.sh"]).is_some()
 }
 
 pub fn same_file(a: &Path, b: &Path) -> bool {
@@ -103,6 +188,22 @@ pub fn which_in(name: &str, path: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chooses_the_install_a_run_works_on() {
+        assert_eq!(choose(true, true, true, true), Choice::Given);
+        assert_eq!(choose(false, false, true, true), Choice::DefaultPortable);
+        assert_eq!(choose(false, true, false, false), Choice::Xdg);
+        assert_eq!(choose(false, true, true, true), Choice::Xdg);
+        assert_eq!(choose(false, true, false, true), Choice::LegacyPortable);
+    }
+
+    #[test]
+    fn portable_keeps_everything_in_one_folder() {
+        let layout = Layout::portable("/opt/lsu".into());
+        assert_eq!(layout.conf(), PathBuf::from("/opt/lsu/var/lsu.conf"));
+        assert_eq!(layout.log, PathBuf::from("/opt/lsu/log"));
+    }
 
     #[test]
     fn normalise_strips_trailing_slash() {
