@@ -5,3 +5,6 @@ var/
 modules/local/
 target/
 result
+plugins/*
+!plugins/index
+!plugins/example/

@@ -1,7 +1,9 @@
-# id	name	description
+# id	name	description	repository
 #
-# The plugins lsu offers, in menu order. Tab separated. Each id has a
-# plugins/<id>/; see plugins/example/ for how to write one.
-simhub	SimHub	Dashboards, overlays, bass shakers and motion
-crewchief	CrewChief	Spotter and virtual race engineer
-pithouse	MOZA Pit House	Settings and firmware for MOZA wheelbases, wheels and pedals
+# The plugins lsu offers, in menu order. Tab separated. The repository is a
+# git URL, optionally followed by # and a branch or tag. See plugins/example/
+# for how to write one.
+simhub	SimHub	Dashboards, overlays, bass shakers and motion	https://github.com/SimRacingOnLinux/lsu-plugin-simhub
+crewchief	CrewChief	Spotter and virtual race engineer	https://github.com/SimRacingOnLinux/lsu-plugin-crewchief
+pithouse	MOZA Pit House	Settings and firmware for MOZA wheelbases, wheels and pedals	https://github.com/SimRacingOnLinux/lsu-plugin-pithouse
+rsf	Richard Burns Rally RSF	The RallySimFans build of Richard Burns Rally	https://github.com/SimRacingOnLinux/lsu-plugin-rsf

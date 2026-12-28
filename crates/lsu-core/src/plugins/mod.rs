@@ -6,14 +6,16 @@
 pub mod manifest;
 pub mod protocol;
 pub mod runner;
+pub mod source;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context as _, Result};
 
 use self::manifest::Manifest;
 use self::runner::{Outcome, Program, EXIT_SKIP, EXIT_UNMET, EXIT_UNSUPPORTED};
+use self::source::Repo;
 use crate::context::Ctx;
 use crate::frontend::{Level, SelectItem, SummaryRow};
 use crate::layout::same_file;
@@ -27,7 +29,7 @@ const API: u32 = 2;
 /// What an install from before plugins existed could have put in the prefix.
 const LEGACY_PLUGINS: &[&str] = &["simhub", "crewchief", "pithouse"];
 
-/// Where published plugins come from.
+/// Where the plugin list comes from.
 pub enum Source {
     /// A clone of the repository, used as is.
     Clone(PathBuf),
@@ -49,6 +51,8 @@ struct Plugin {
     description: String,
     /// `None` until the plugin has been downloaded.
     program: Option<Program>,
+    /// Where the plugin list says to fetch it from.
+    repo: Option<String>,
     local: bool,
     installed: Option<String>,
     available: Option<String>,
@@ -99,20 +103,6 @@ fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
         .collect();
     entries.sort();
     entries
-}
-
-fn copy_dir(src: &Path, dest: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(dest)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let target = dest.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir(&entry.path(), &target)?;
-        } else {
-            fs::copy(entry.path(), &target)?;
-        }
-    }
-    Ok(())
 }
 
 impl<'a> Plugins<'a> {
@@ -173,46 +163,50 @@ impl<'a> Plugins<'a> {
     }
 
     /// Brings a published plugin into the install directory, or refreshes it.
+    /// A failed fetch leaves any existing copy in place.
     fn stage(&self, id: &str) -> bool {
-        let dest = self.plugin_dir(id);
+        let fetched = self.fetch_plugin(id);
+        if let Err(err) = &fetched {
+            self.ctx.warn(format!("{err:#}"));
+        }
+        fetched.is_ok()
+    }
 
-        match &self.source {
-            Source::Clone(dir) => {
-                let src = dir.join("plugins").join(id);
-                src.join(manifest::FILE_NAME).is_file()
-                    && (same_file(&src, &dest) || copy_dir(&src, &dest).is_ok())
-            }
-            // Raw files cannot be listed, so only the manifest and the
-            // program it names are fetched.
-            Source::Remote(base) => {
-                let staging = self.ctx.tmp.join(format!("stage-{id}"));
-                if fs::create_dir_all(&staging).is_err() {
-                    return false;
-                }
-                let manifest_part = staging.join(manifest::FILE_NAME);
-                if !self.fetch(
-                    base,
-                    &format!("plugins/{id}/{}", manifest::FILE_NAME),
-                    &manifest_part,
-                ) {
-                    return false;
-                }
-                let Ok(manifest) = Manifest::load(&staging) else {
-                    return false;
-                };
-                let program_part = manifest.program(&staging);
-                if let Some(parent) = program_part.parent() {
-                    if fs::create_dir_all(parent).is_err() {
-                        return false;
-                    }
-                }
-                self.fetch(
-                    base,
-                    &format!("plugins/{id}/{}", manifest.exec),
-                    &program_part,
-                ) && copy_dir(&staging, &dest).is_ok()
+    fn fetch_plugin(&self, id: &str) -> Result<()> {
+        let repo = self
+            .index_of(id)
+            .and_then(|i| self.plugins[i].repo.as_deref())
+            .with_context(|| format!("The plugin list names no repository for '{id}'."))?;
+
+        let dest = self.plugin_dir(id);
+        let staging = self.ctx.layout.plugins.join(format!(".{id}.new"));
+        let old = self.ctx.layout.plugins.join(format!(".{id}.old"));
+        for dir in [&staging, &old] {
+            if dir.exists() {
+                fs::remove_dir_all(dir)?;
             }
         }
+
+        let checked = Repo::parse(repo)
+            .fetch(self.ctx, &staging)
+            .and_then(|()| Manifest::load(&staging))
+            .and_then(|manifest| {
+                if manifest.id != id {
+                    bail!("{repo} holds the plugin '{}', not '{id}'.", manifest.id);
+                }
+                Ok(())
+            });
+        if let Err(err) = checked {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(err.context(format!("Unable to fetch the '{id}' plugin")));
+        }
+
+        if dest.exists() {
+            fs::rename(&dest, &old)?;
+        }
+        fs::rename(&staging, &dest)?;
+        let _ = fs::remove_dir_all(&old);
+        Ok(())
     }
 
     fn run_verb(&self, i: usize, verb: &str, quiet: bool) -> Outcome {
@@ -232,6 +226,7 @@ impl<'a> Plugins<'a> {
         name: &str,
         description: &str,
         program: Option<Program>,
+        repo: Option<&str>,
         local: bool,
     ) {
         if !valid_id(id) {
@@ -246,6 +241,7 @@ impl<'a> Plugins<'a> {
             name: if name.is_empty() { id } else { name }.to_owned(),
             description: description.to_owned(),
             program,
+            repo: repo.map(str::to_owned),
             local,
             installed: None,
             available: None,
@@ -286,7 +282,8 @@ impl<'a> Plugins<'a> {
             }
             let name = fields.next().unwrap_or_default();
             let description = fields.next().unwrap_or_default();
-            self.add(id, name, description, self.downloaded(id), false);
+            let repo = fields.next().filter(|r| !r.is_empty());
+            self.add(id, name, description, self.downloaded(id), repo, false);
         }
 
         let local_dirs = [
@@ -323,6 +320,7 @@ impl<'a> Plugins<'a> {
                 &name,
                 &description,
                 Some(Program::Api2 { dir, manifest }),
+                None,
                 true,
             );
         }
@@ -346,7 +344,7 @@ impl<'a> Plugins<'a> {
             }
             let name = meta.get("name").unwrap_or_default();
             let description = meta.get("description").unwrap_or_default();
-            self.add(id, &name, &description, Some(program), true);
+            self.add(id, &name, &description, Some(program), None, true);
         }
     }
 
@@ -390,9 +388,7 @@ impl<'a> Plugins<'a> {
 
         for i in probed {
             let dir = self.plugin_dir(&self.plugins[i].id);
-            let from_clone = matches!(&self.source, Source::Clone(src)
-                if same_file(&src.join("plugins").join(&self.plugins[i].id), &dir));
-            if self.plugins[i].installed.is_none() && !from_clone {
+            if self.plugins[i].installed.is_none() {
                 let _ = fs::remove_dir_all(&dir);
                 self.plugins[i].program = None;
             }
@@ -485,7 +481,7 @@ impl<'a> Plugins<'a> {
                 self.plugins[i].program = self.downloaded(&id);
             }
             if self.plugins[i].program.is_none() {
-                self.plugins[i].result = Some(format!("failed: unable to download plugins/{id}"));
+                self.plugins[i].result = Some("failed: unable to fetch the plugin".to_owned());
                 return false;
             }
         }

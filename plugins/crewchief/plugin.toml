@@ -1,5 +1,0 @@
-api = 2
-id = "crewchief"
-name = "CrewChief"
-description = "Spotter and virtual race engineer"
-exec = "crewchief.sh"
