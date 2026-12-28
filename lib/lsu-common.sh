@@ -388,24 +388,32 @@ lsu_has_vcrun2022() {
 }
 
 lsu_replace_msvcp140() {
-  local cache="${XDG_CACHE_HOME:-$HOME/.cache}/winetricks/vcrun2022"
+  local verb="${LSU_TMP}/lsu_msvcp140.verb"
   local logfile="${LSU_LOGDIR}/vcrun2022_install.log"
-  local spec exe cab arch dir work
 
-  # Package, the cabinet in it holding the DLLs, their suffix, and where they
-  # go in a 64-bit prefix. The cabinet names are winetricks' own.
-  for spec in "vc_redist.x86.exe a10 x86 syswow64" "vc_redist.x64.exe a12 amd64 system32"; do
-    read -r exe cab arch dir <<< "$spec"
-    work="${LSU_TMP}/vcrun2022-${arch}"
-    mkdir -p "$work"
+  # Run as a winetricks verb for its cabextract, which a packaged winetricks
+  # does not always leave on PATH. The cabinet names are winetricks' own.
+  cat > "$verb" << 'VERB'
+w_metadata lsu_msvcp140 dlls \
+    title="Microsoft's msvcp140.dll from the vcrun2022 packages" \
+    media="download"
 
-    {
-      cabextract -q -d "$work" -F "$cab" "${cache}/${exe}" \
-        && cabextract -q -d "$work" -F "msvcp140.dll_${arch}" "${work}/${cab}" \
-        && cp "${work}/msvcp140.dll_${arch}" "${WINEPREFIX}/drive_c/windows/${dir}/msvcp140.dll"
-    } >> "$logfile" 2>&1 \
-      || lsu_warn "Unable to put Microsoft's msvcp140.dll (${arch}) in place, see ${logfile}"
-  done
+load_lsu_msvcp140()
+{
+    w_try_cabextract --directory="${W_TMP}/win32" "${W_CACHE}/vcrun2022/vc_redist.x86.exe" -F a10
+    w_try_cabextract --directory="${W_TMP}/win32" "${W_TMP}/win32/a10" -F msvcp140.dll_x86
+    w_try cp "${W_TMP}/win32/msvcp140.dll_x86" "${W_SYSTEM32_DLLS}/msvcp140.dll"
+
+    if [ "${W_ARCH}" = win64 ]; then
+        w_try_cabextract --directory="${W_TMP}/win64" "${W_CACHE}/vcrun2022/vc_redist.x64.exe" -F a12
+        w_try_cabextract --directory="${W_TMP}/win64" "${W_TMP}/win64/a12" -F msvcp140.dll_amd64
+        w_try cp "${W_TMP}/win64/msvcp140.dll_amd64" "${W_SYSTEM64_DLLS}/msvcp140.dll"
+    fi
+}
+VERB
+
+  WINE=$SILENT_WINE winetricks -q --force "$verb" >> "$logfile" 2>&1 \
+    || lsu_warn "Unable to put Microsoft's msvcp140.dll in place, see ${logfile}"
 }
 
 lsu_require_vcrun2022() {
