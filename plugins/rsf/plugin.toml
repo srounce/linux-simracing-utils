@@ -1,5 +1,0 @@
-api = 2
-id = "rsf"
-name = "Richard Burns Rally RSF"
-description = "The RallySimFans build of Richard Burns Rally"
-exec = "rsf.sh"

@@ -75,7 +75,6 @@
 #   lsu_require_dotnet_runtime VERB FRAMEWORK VERSION LABEL   winetricks .Net
 #   lsu_require_dotnet_bundle CHANNEL BUNDLE FRAMEWORK LABEL  Microsoft .Net
 #   lsu_require_winetricks VERB [MARKER [LABEL]]  any winetricks verb
-#   lsu_require_vcrun2022                        Visual C++ 2015-2022, x86+x64
 #   lsu_launcher_roots / is_lsu_launcher FILE    find this prefix's launchers
 #   lsu_update_launchers                         write and patch launchers now
 # A command that fails unchecked ends the verb as a failure, so do not

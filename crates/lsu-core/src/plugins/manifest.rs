@@ -71,7 +71,7 @@ mod tests {
     #[test]
     fn first_party_manifests_parse() {
         let plugins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-        for id in ["simhub", "crewchief", "pithouse", "rsf", "example"] {
+        for id in ["simhub", "crewchief", "pithouse", "example"] {
             let dir = plugins.join(id);
             let m = Manifest::load(&dir).unwrap();
             assert_eq!(m.id, id);
