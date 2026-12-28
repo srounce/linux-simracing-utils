@@ -101,6 +101,7 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
 
     let mut wine = Wine::new(&ctx, settings::load(&ctx.layout.conf(), env)?);
     wine.check_pin()?;
+    wine.settings.save_given(&ctx.layout.conf())?;
     wine.choose_channel()?;
 
     let source = match clone {

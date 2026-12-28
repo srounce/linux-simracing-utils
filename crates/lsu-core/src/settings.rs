@@ -28,9 +28,19 @@ pub struct Settings {
     pub wine_channel: Channel,
     /// The channel was given for this run, so the user is not asked for one.
     pub channel_explicit: bool,
+    /// Settings given for this run, not yet saved.
+    given: Vec<(&'static str, String)>,
 }
 
 impl Settings {
+    /// Keeps the settings given for this run for later ones.
+    pub fn save_given(&mut self, conf: &Path) -> Result<()> {
+        for (key, value) in self.given.drain(..) {
+            conf_set(conf, key, &value)?;
+        }
+        Ok(())
+    }
+
     pub fn pinned(&self) -> bool {
         self.wine_version != "latest"
     }
@@ -62,26 +72,24 @@ pub fn conf_set(conf: &Path, key: &str, value: &str) -> Result<()> {
     fs::rename(&tmp, conf).with_context(|| format!("writing {}", conf.display()))
 }
 
-/// A value given for this run, by `env`, wins and is saved for later runs.
-/// Anything else comes from the file, then the default.
+/// A value given for this run, by `env`, wins over the file, then the default.
+/// Given values are only kept for later runs by [`Settings::save_given`], once
+/// the caller has checked them.
 pub fn load(conf: &Path, env: impl Fn(&str) -> Option<String>) -> Result<Settings> {
-    let mut explicit = false;
-    let mut setting = |key: &str, default: &str| -> Result<String> {
-        match env(key).filter(|v| !v.is_empty()) {
-            Some(value) => {
-                conf_set(conf, key, &value)?;
-                explicit |= key == "LSU_WINE_CHANNEL";
-                Ok(value)
-            }
-            None => Ok(conf_get(conf, key)
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| default.to_owned())),
+    let mut given = Vec::new();
+    let mut setting = |key: &'static str, default: &str| match env(key).filter(|v| !v.is_empty()) {
+        Some(value) => {
+            given.push((key, value.clone()));
+            value
         }
+        None => conf_get(conf, key)
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| default.to_owned()),
     };
 
-    let wine_repo = setting("LSU_WINE_REPO", "srounce/wine")?;
-    let wine_version = setting("LSU_WINE_VERSION", "latest")?;
-    let wine_channel = match setting("LSU_WINE_CHANNEL", "prerelease")?.as_str() {
+    let wine_repo = setting("LSU_WINE_REPO", "srounce/wine");
+    let wine_version = setting("LSU_WINE_VERSION", "latest");
+    let wine_channel = match setting("LSU_WINE_CHANNEL", "prerelease").as_str() {
         "release" => Channel::Release,
         "prerelease" => Channel::Prerelease,
         other => bail!("LSU_WINE_CHANNEL must be release or prerelease (found: {other})."),
@@ -91,7 +99,8 @@ pub fn load(conf: &Path, env: impl Fn(&str) -> Option<String>) -> Result<Setting
         wine_repo,
         wine_version,
         wine_channel,
-        channel_explicit: explicit,
+        channel_explicit: given.iter().any(|(key, _)| *key == "LSU_WINE_CHANNEL"),
+        given,
     })
 }
 
@@ -119,7 +128,7 @@ mod tests {
         let conf = dir.path().join("lsu.conf");
         conf_set(&conf, "LSU_WINE_CHANNEL", "prerelease").unwrap();
 
-        let s = load(&conf, |k| {
+        let mut s = load(&conf, |k| {
             (k == "LSU_WINE_CHANNEL").then(|| "release".to_owned())
         })
         .unwrap();
@@ -127,6 +136,11 @@ mod tests {
         assert!(s.channel_explicit);
         assert_eq!(s.wine_repo, "srounce/wine");
         assert!(!s.pinned());
+        assert_eq!(
+            conf_get(&conf, "LSU_WINE_CHANNEL").as_deref(),
+            Some("prerelease")
+        );
+        s.save_given(&conf).unwrap();
 
         let s = load(&conf, |_| None).unwrap();
         assert_eq!(s.wine_channel, Channel::Release);

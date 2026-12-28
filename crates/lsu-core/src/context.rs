@@ -64,7 +64,13 @@ impl Ctx<'_> {
             .append(true)
             .open(log)
             .with_context(|| format!("opening {}", log.display()))?;
-        writeln!(file, "---\n{cmd:?}")?;
+        let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
+        writeln!(
+            file,
+            "---\n{} {}",
+            cmd.get_program().to_string_lossy(),
+            args.join(" ")
+        )?;
         cmd.stdout(file.try_clone()?)
             .stderr(file)
             .status()
