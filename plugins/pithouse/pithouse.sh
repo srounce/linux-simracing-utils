@@ -3,11 +3,7 @@
 # MOZA Pit House (https://mozaracing.com/downloads) plugin for
 # linux-simracing-utils. See plugins/example/ for how plugins work.
 
-for LSU_LIB in "${LSU_LIB:-}" "$(dirname -- "${BASH_SOURCE[0]}")"/{../..,../../..}/lib/lsu-common.sh; do
-  [[ -f "$LSU_LIB" ]] && break
-done
-# shellcheck source=../../lib/lsu-common.sh
-source "$LSU_LIB" || { echo "lib/lsu-common.sh not found, run lsu install first." >&2; exit 1; }
+source <(lsu helper common)
 
 lsu_plugin_init
 

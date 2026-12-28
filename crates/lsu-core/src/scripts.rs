@@ -55,6 +55,10 @@ pub fn install_bin_scripts(layout: &Layout) -> Result<()> {
     write_executable(&layout.bin.join("hidraw-device"), HIDRAW_DEVICE)
 }
 
+pub fn common_lib() -> &'static str {
+    COMMON_LIB
+}
+
 pub fn install_common_lib(layout: &Layout) -> Result<()> {
     fs::create_dir_all(&layout.lib)?;
     let path = layout.common_lib();

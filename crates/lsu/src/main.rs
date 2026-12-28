@@ -28,6 +28,18 @@ enum Command {
         #[arg(long, env = "TARGET_DIR", value_name = "DIR")]
         target_dir: Option<PathBuf>,
     },
+
+    /// What plugins use while they run
+    Helper {
+        #[command(subcommand)]
+        helper: Helper,
+    },
+}
+
+#[derive(Subcommand)]
+enum Helper {
+    /// Print the bash library for plugins, used as `source <(lsu helper common)`
+    Common,
 }
 
 fn flag(name: &str) -> bool {
@@ -37,7 +49,6 @@ fn flag(name: &str) -> bool {
 fn main() -> ExitCode {
     let args = Args::parse();
     let ui = cli::Cli::new();
-
     let result = match args.command {
         Command::Install {
             plugins,
@@ -51,6 +62,12 @@ fn main() -> ExitCode {
             },
             &ui,
         ),
+        Command::Helper {
+            helper: Helper::Common,
+        } => {
+            print!("{}", lsu_core::scripts::common_lib());
+            return ExitCode::SUCCESS;
+        }
     };
 
     match result {

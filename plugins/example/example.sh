@@ -57,7 +57,7 @@
 #   LSU_PLUGIN_ID, LSU_PLUGIN_NAME, LSU_PLUGIN_DIR   from the manifest
 #   UNATTENDED, DEBUG  as passed to lsu
 #
-# A bash plugin gets all of the above from lib/lsu-common.sh, which also lets
+# A bash plugin gets all of the above from `lsu helper common`, which also lets
 # it run standalone, on the terminal, as `bash example.sh status`:
 #   lsu_result KEY VALUE                         report a result
 #   lsu_info / lsu_success / lsu_warn / lsu_error TEXT
@@ -85,12 +85,8 @@
 # them for the shortcuts the installers saved and points every one at the
 # bundled Wine through the launch wrapper, so plugins need not do that.
 
-# Finds the shared library under lsu or standalone. Keep as is.
-for LSU_LIB in "${LSU_LIB:-}" "$(dirname -- "${BASH_SOURCE[0]}")"/{../..,../../..}/lib/lsu-common.sh; do
-  [[ -f "$LSU_LIB" ]] && break
-done
-# shellcheck source=../../lib/lsu-common.sh
-source "$LSU_LIB" || { echo "lib/lsu-common.sh not found, run lsu install first." >&2; exit 1; }
+# The shared library, from the lsu that runs the plugin or the one on PATH.
+source <(lsu helper common)
 
 lsu_plugin_init
 

@@ -826,16 +826,18 @@ _lsu_on_error() {
 }
 
 # Run by a module once its LSU_MODULE_* variables are set. Under install.sh
-# the paths arrive in the environment. Run standalone they are worked out from
-# where the library sits (or TARGET_DIR), ignoring any WINEPREFIX the shell
-# happens to have, and results are printed instead of collected.
+# the paths arrive in the environment. Run standalone they are TARGET_DIR, else
+# where a library sourced from a file sits, else the default install directory,
+# ignoring any WINEPREFIX the shell happens to have, and results are printed
+# instead of collected.
 lsu_module_init() {
   set -eEuo pipefail
 
   if [[ -z "${LSU_RESULT_FILE:-}" ]] && ! lsu_has_protocol; then
     LSU_STANDALONE=1
     LSU_RESULT_FILE=/dev/stdout
-    LSU_TARGET_DIR="$(realpath -ms -- "${TARGET_DIR:-$(dirname -- "$LSU_LIB")/..}")"
+    LSU_TARGET_DIR="${LSU_LIB:+$(dirname -- "$LSU_LIB")/..}"
+    LSU_TARGET_DIR="$(realpath -ms -- "${TARGET_DIR:-${LSU_TARGET_DIR:-$HOME/linux-simracing-utils}}")"
     LSU_BINDIR="${LSU_TARGET_DIR}/bin"
     LSU_VARDIR="${LSU_TARGET_DIR}/var"
     LSU_LOGDIR="${LSU_TARGET_DIR}/log"
@@ -955,8 +957,8 @@ _lsu_module_usage() {
   echo "usage: ${0##*/} status|install|fixup|remove"
   echo
   echo "${LSU_MODULE_NAME}: ${LSU_MODULE_DESCRIPTION}"
-  echo "Normally run by lsu. Run standalone it works on the install"
-  echo "directory it sits in, or on TARGET_DIR if that is set."
+  echo "Normally run by lsu. Run standalone it works on TARGET_DIR,"
+  echo "or on ~/linux-simracing-utils if that is not set."
 }
 
 # The last line of every module. Runs module_<verb> and exits with the
