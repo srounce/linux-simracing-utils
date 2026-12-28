@@ -121,7 +121,9 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     scripts::install_bin_scripts(&ctx.layout)?;
 
     plugins.run();
-    launchers::update(&ctx)?;
+    ctx.info("Patching desktop launchers...");
+    launchers::update(&ctx, false);
+    ctx.info("Desktop launchers successfully patched.");
     plugins.fixup();
 
     ui.message(Level::Plain, POSTINSTALL_NOTE);

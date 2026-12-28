@@ -1,17 +1,22 @@
 //! Desktop launchers for the programs in the prefix.
 //!
 //! Wine's launcher writer, winemenubuilder, puts a bare `wine` in every
-//! launcher, which is whatever is first on PATH. It is switched off for the
-//! prefix, and launchers are written and patched by `lsu_update_launchers` in
-//! lib/lsu-common.sh, which plugins and bin/lsu-update-launchers share.
+//! launcher, which is whatever is first on PATH and often the system's Wine.
+//! Wine runs it whenever a program saves a shortcut, so a launcher pointed at
+//! the bundled Wine could be undone at any time. It is switched off for the
+//! prefix, and launchers are only written here, which patches them at once.
 
-use std::fs::File;
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 use crate::context::Ctx;
+use crate::layout::which_in;
 
 const STAMP_NAME: &str = ".lsu-launchers";
+const WRAPPER: &str = "lsu-launch-wrapper";
 
 /// The stamp records when winemenubuilder was switched off: shortcuts saved
 /// after it are the ones that still need a launcher.
@@ -36,24 +41,448 @@ pub fn disable_menubuilder(ctx: &Ctx) -> Result<()> {
     Ok(())
 }
 
-/// Writes launchers for new shortcuts and points every one for this prefix at
-/// the bundled Wine through the launch wrapper.
-pub fn update(ctx: &Ctx) -> Result<()> {
-    ctx.info("Patching desktop launchers...");
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").unwrap_or_default())
+}
 
-    let status = ctx
-        .cmd("bash")
-        .args(["-c", r#"source "$LSU_LIB" && lsu_update_launchers"#])
-        .env("LSU_LIB", ctx.layout.common_lib())
-        .env("LSU_TARGET_DIR", &ctx.layout.target)
-        .env("LSU_BINDIR", &ctx.layout.bin)
-        .env("LSU_VARDIR", &ctx.layout.var)
-        .env("LSU_LOGDIR", &ctx.layout.log)
-        .status()?;
-    if !status.success() {
-        bail!("Patching the desktop launchers failed.");
+fn desktop_dir(ctx: &Ctx) -> PathBuf {
+    let reported = ctx
+        .cmd("xdg-user-dir")
+        .arg("DESKTOP")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default();
+    if reported.is_empty() || Path::new(&reported) == home() {
+        home().join("Desktop")
+    } else {
+        PathBuf::from(reported)
+    }
+}
+
+fn applications_dir() -> PathBuf {
+    home().join(".local/share/applications")
+}
+
+/// Where Wine writes the launchers for the programs it installs.
+fn launcher_roots(ctx: &Ctx) -> [PathBuf; 2] {
+    [applications_dir().join("wine/Programs"), desktop_dir(ctx)]
+}
+
+/// Every file under `dir` with the extension `ext`, without following links
+/// to directories.
+fn files_with_extension(dir: &Path, ext: &str, found: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .collect();
+    entries.sort();
+
+    for path in entries {
+        let is_dir = fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir());
+        if is_dir {
+            files_with_extension(&path, ext, found);
+        } else if path.extension().is_some_and(|e| e == ext) {
+            found.push(path);
+        }
+    }
+}
+
+fn exec_value(text: &str) -> Option<&str> {
+    text.lines().find_map(|line| line.strip_prefix("Exec="))
+}
+
+/// A launcher is ours if Wine generated it against our prefix, or if an
+/// earlier install already wrapped it, so a reinstall to another directory
+/// repoints it. X-LSU-Module marked launchers that once ran Wine directly.
+fn is_ours(text: &str, pfx: &str) -> bool {
+    text.lines().any(|line| {
+        line.starts_with("X-LSU-Module=")
+            || line
+                .strip_prefix("Exec=")
+                .is_some_and(|exec| exec.contains(pfx) || exec.contains(WRAPPER))
+    })
+}
+
+/// The quoted Windows path that ends `exec`, as `"C:\..."` or `"C:\..." ""`.
+fn quoted_tail(exec: &str, quote: char) -> Option<&str> {
+    let tail = |s: &str| -> Option<usize> {
+        let body = s.strip_suffix(quote)?;
+        let start = body.rfind(quote)? + quote.len_utf8();
+        let path = &body.as_bytes()[start..];
+        (path.len() >= 2 && path[0].is_ascii_alphabetic() && path[1] == b':').then_some(start)
+    };
+
+    let exec = exec.trim_end();
+    let empty_args: String = [quote, quote].iter().collect();
+    let without_args = exec
+        .strip_suffix(empty_args.as_str())
+        .filter(|rest| rest.ends_with(char::is_whitespace))
+        .map(str::trim_end);
+
+    for candidate in without_args.into_iter().chain([exec]) {
+        if let Some(start) = tail(candidate) {
+            return Some(&candidate[start..candidate.len() - quote.len_utf8()]);
+        }
+    }
+    None
+}
+
+/// The Windows path a launcher's Exec value starts, written as it goes inside
+/// double quotes. Wine writes it in double quotes. KDE rewrites an entry it
+/// has saved with single quotes, inside which a backslash is escaped once.
+fn launcher_target(exec: &str) -> Option<String> {
+    quoted_tail(exec, '"')
+        .map(str::to_owned)
+        .or_else(|| quoted_tail(exec, '\'').map(|path| path.replace('\\', r"\\")))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Note {
+    None,
+    /// Pointed at the bundled Wine, but not through the launch wrapper.
+    BareWine,
+    Unreadable,
+}
+
+/// The launcher text with its Exec lines pointed at the bundled Wine through
+/// the launch wrapper, so the program runs under winehub. Wine writes
+///   Exec=env "WINEPREFIX=<prefix>" wine "C:\\Program Files\\App\\App.exe"
+/// and the line is rebuilt around the Windows path.
+fn patched(text: &str, bin: &str) -> (String, Note) {
+    let kept: String = text
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("X-LSU-Module="))
+        .collect();
+    let Some(exec) = exec_value(&kept) else {
+        return (kept, Note::Unreadable);
+    };
+
+    let (value, note) = if let Some(target) = launcher_target(exec) {
+        (format!("{bin}/{WRAPPER} \"{target}\""), Note::None)
+    } else if format!(" {exec} ").contains(" wine ") {
+        let padded = format!(" {exec} ").replace(" wine ", &format!(" \"{bin}/wine\" "));
+        let value = padded.strip_prefix(' ').unwrap_or(&padded);
+        let value = value.strip_suffix(' ').unwrap_or(value).to_owned();
+        (value, Note::BareWine)
+    } else if exec.contains(&format!("{bin}/")) {
+        return (kept, Note::None);
+    } else {
+        return (kept, Note::Unreadable);
+    };
+
+    if exec == value {
+        return (kept, Note::None);
+    }
+    let rewritten = kept
+        .split_inclusive('\n')
+        .map(|line| {
+            if line.starts_with("Exec=") {
+                let ending = if line.ends_with('\n') { "\n" } else { "" };
+                format!("Exec={value}{ending}")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    (rewritten, note)
+}
+
+/// Returns whether the file changed. One already patched is left untouched,
+/// timestamp included.
+fn patch_launcher(ctx: &Ctx, path: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    let bin = ctx.layout.bin.display().to_string();
+    let (new, note) = patched(&text, &bin);
+    let changed = new != text && fs::write(path, &new).is_ok();
+
+    match note {
+        Note::BareWine if changed => ctx.warn(format!(
+            "{} does not start a Windows path lsu can read, so it was pointed at the bundled Wine without winehub.",
+            path.display()
+        )),
+        Note::Unreadable => ctx.warn(format!(
+            "Unable to read what {} starts, leaving it as it is.",
+            path.display()
+        )),
+        _ => {}
+    }
+    changed
+}
+
+fn patch_all(ctx: &Ctx) -> bool {
+    let pfx = ctx.layout.pfx.display().to_string();
+    let mut changed = false;
+
+    for root in launcher_roots(ctx) {
+        let mut launchers = Vec::new();
+        files_with_extension(&root, "desktop", &mut launchers);
+        for path in launchers {
+            let ours = fs::read_to_string(&path).is_ok_and(|text| is_ours(&text, &pfx));
+            if ours && patch_launcher(ctx, &path) {
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// The launcher winemenubuilder writes for a shortcut in the prefix: Start
+/// Menu entries under the applications menu, desktop shortcuts on the
+/// desktop. It ignores a shortcut anywhere else.
+fn shortcut_launcher(lnk: &str, applications: &Path, desktop: &Path) -> Option<PathBuf> {
+    let stem = lnk.strip_suffix(".lnk")?;
+    if let Some((_, rel)) = stem.split_once("/Start Menu/") {
+        return Some(applications.join("wine").join(format!("{rel}.desktop")));
+    }
+    if stem.contains("/Desktop/") {
+        let name = stem.rsplit('/').next()?;
+        return Some(desktop.join(format!("{name}.desktop")));
+    }
+    None
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// Where programs in the prefix save shortcuts.
+fn shortcut_roots(pfx: &Path) -> Vec<PathBuf> {
+    let drive_c = pfx.join("drive_c");
+    let mut roots = vec![drive_c.join("ProgramData/Microsoft/Windows/Start Menu")];
+
+    let mut users: Vec<PathBuf> = fs::read_dir(drive_c.join("users"))
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .collect();
+    users.sort();
+    for user in &users {
+        roots.push(user.join("AppData/Roaming/Microsoft/Windows/Start Menu"));
+    }
+    for user in &users {
+        roots.push(user.join("Desktop"));
+    }
+    roots
+}
+
+/// Writes launchers for the shortcuts saved since the last run that do not
+/// have one yet, as Wine would have. One that exists is left as it is, and
+/// one the user deleted only comes back if its program saves the shortcut
+/// again. Does nothing in a prefix that still runs winemenubuilder itself.
+/// Returns whether winemenubuilder ran, and the launchers it wrote.
+fn generate(ctx: &Ctx) -> (bool, Vec<PathBuf>) {
+    let pfx = &ctx.layout.pfx;
+    let stamp = pfx.join(STAMP_NAME);
+    let next = pfx.join(format!("{STAMP_NAME}.next"));
+    let Some(since) = modified(&stamp) else {
+        return (false, Vec::new());
+    };
+
+    // Taken now, so a shortcut saved while this runs is picked up next time.
+    let _ = File::create(&next);
+
+    let applications = applications_dir();
+    let desktop = desktop_dir(ctx);
+    let drive_c = pfx.join("drive_c");
+    let (mut ran, mut failed, mut written) = (false, false, Vec::new());
+
+    for root in shortcut_roots(pfx) {
+        let mut shortcuts = Vec::new();
+        // The root itself may be a link: the user's Desktop is one.
+        if root.is_dir() {
+            files_with_extension(&root, "lnk", &mut shortcuts);
+        }
+
+        for lnk in shortcuts {
+            if modified(&lnk).is_none_or(|at| at <= since) {
+                continue;
+            }
+            let Some(launcher) =
+                shortcut_launcher(&lnk.display().to_string(), &applications, &desktop)
+            else {
+                continue;
+            };
+            if launcher.exists() {
+                continue;
+            }
+            let Ok(rel) = lnk.strip_prefix(&drive_c) else {
+                continue;
+            };
+            let windows = format!(r"C:\{}", rel.display().to_string().replace('/', r"\"));
+
+            // Not with -w, as Wine runs it: a shortcut it finds no icon for
+            // then waits for its parent to exit, and its parent waits for it.
+            let mut cmd = ctx.cmd("timeout");
+            cmd.arg("60")
+                .arg(ctx.layout.bin.join("wine"))
+                .args(["winemenubuilder.exe", &windows])
+                .env("WINEDLLOVERRIDES", "winemenubuilder.exe=b");
+            if ctx.run(&mut cmd) {
+                ran = true;
+                if launcher.exists() {
+                    written.push(launcher);
+                }
+            } else {
+                ctx.warn(format!(
+                    "Unable to write a launcher for {windows}, see {}",
+                    ctx.layout.install_log().display()
+                ));
+                failed = true;
+            }
+        }
     }
 
-    ctx.info("Desktop launchers successfully patched.");
-    Ok(())
+    // Left as it was after a failure, so that shortcut is tried again.
+    if failed {
+        let _ = fs::remove_file(&next);
+    } else {
+        let _ = fs::rename(&next, &stamp);
+    }
+    (ran, written)
+}
+
+fn refresh_desktop_database(ctx: &Ctx) {
+    let applications = applications_dir().display().to_string();
+    let tools: [(&str, &[&str]); 4] = [
+        ("update-desktop-database", &[applications.as_str()]),
+        ("kbuildsycoca6", &["--noincremental"]),
+        ("kbuildsycoca5", &["--noincremental"]),
+        ("xdg-desktop-menu", &["forceupdate"]),
+    ];
+
+    let mut any = false;
+    for (tool, args) in tools {
+        if let Some(program) = which_in(tool, &ctx.path_env()) {
+            ctx.run(ctx.cmd(program).args(args));
+            any = true;
+        }
+    }
+    if !any {
+        ctx.warn("Unsure how to refresh your desktop launcher cache, please do it manually.");
+    }
+}
+
+/// Writes launchers for new shortcuts and points every launcher for this
+/// prefix at the bundled Wine through the launch wrapper, or with `only_new`
+/// just the ones it wrote. Patching all of them also repoints the launchers
+/// of an install that was moved.
+pub fn update(ctx: &Ctx, only_new: bool) {
+    let (ran, written) = generate(ctx);
+    let mut changed = ran;
+
+    if only_new {
+        for launcher in &written {
+            patch_launcher(ctx, launcher);
+        }
+    } else if patch_all(ctx) {
+        changed = true;
+    }
+    if changed {
+        refresh_desktop_database(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BIN: &str = "/opt/lsu/bin";
+
+    #[test]
+    fn reads_the_windows_path_an_exec_value_ends_with() {
+        let target = |exec| launcher_target(exec);
+        assert_eq!(
+            target(r#"env "WINEPREFIX=/p" wine "C:\\Program Files\\App\\App.exe""#).as_deref(),
+            Some(r"C:\\Program Files\\App\\App.exe")
+        );
+        assert_eq!(
+            target(r#"env "WINEPREFIX=/p" wine "C:\\a\\b.lnk" "" "#).as_deref(),
+            Some(r"C:\\a\\b.lnk")
+        );
+        assert_eq!(
+            target(r"env 'WINEPREFIX=/p' wine 'C:\a\b.lnk' ''").as_deref(),
+            Some(r"C:\\a\\b.lnk")
+        );
+        assert_eq!(
+            target(r#"/opt/lsu/bin/lsu-launch-wrapper "C:\\a.exe""#).as_deref(),
+            Some(r"C:\\a.exe")
+        );
+        assert_eq!(target(r#"wine "C:\\a.exe" --flag"#), None);
+        assert_eq!(target(r#"wine "relative.exe""#), None);
+        assert_eq!(target("wine notepad"), None);
+    }
+
+    #[test]
+    fn rebuilds_the_exec_line_around_the_windows_path() {
+        let text = "[Desktop Entry]\nName=App\nExec=env \"WINEPREFIX=/p\" wine \"C:\\\\App\\\\App.exe\"\nX-LSU-Module=rsf\nType=Application\n";
+        let (new, note) = patched(text, BIN);
+        assert_eq!(
+            new,
+            "[Desktop Entry]\nName=App\nExec=/opt/lsu/bin/lsu-launch-wrapper \"C:\\\\App\\\\App.exe\"\nType=Application\n"
+        );
+        assert_eq!(note, Note::None);
+
+        let (again, note) = patched(&new, BIN);
+        assert_eq!(again, new);
+        assert_eq!(note, Note::None);
+    }
+
+    #[test]
+    fn repoints_a_launcher_wrapped_by_another_install() {
+        let text = "Exec=/old/bin/lsu-launch-wrapper \"C:\\\\a.lnk\"\n";
+        let (new, _) = patched(text, BIN);
+        assert_eq!(
+            new,
+            "Exec=/opt/lsu/bin/lsu-launch-wrapper \"C:\\\\a.lnk\"\n"
+        );
+    }
+
+    #[test]
+    fn points_a_bare_wine_at_the_bundled_one() {
+        let (new, note) = patched("Exec=env FOO=1 wine notepad\n", BIN);
+        assert_eq!(new, "Exec=env FOO=1 \"/opt/lsu/bin/wine\" notepad\n");
+        assert_eq!(note, Note::BareWine);
+
+        let (again, note) = patched(&new, BIN);
+        assert_eq!(again, new);
+        assert_eq!(note, Note::None);
+
+        assert_eq!(
+            patched("Exec=steam -applaunch 1\n", BIN).1,
+            Note::Unreadable
+        );
+    }
+
+    #[test]
+    fn recognises_launchers_for_the_prefix() {
+        assert!(is_ours("Exec=env \"WINEPREFIX=/t/pfx\" wine x\n", "/t/pfx"));
+        assert!(is_ours("Exec=/else/bin/lsu-launch-wrapper x\n", "/t/pfx"));
+        assert!(is_ours("Name=x\nX-LSU-Module=rsf\n", "/t/pfx"));
+        assert!(!is_ours(
+            "Exec=env \"WINEPREFIX=/other\" wine x\n",
+            "/t/pfx"
+        ));
+    }
+
+    #[test]
+    fn maps_shortcuts_to_the_launchers_wine_writes() {
+        let (apps, desktop) = (Path::new("/h/apps"), Path::new("/h/Desktop"));
+        let launcher = |lnk| shortcut_launcher(lnk, apps, desktop);
+        assert_eq!(
+            launcher(
+                "/p/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/SimHub/SimHub.lnk"
+            ),
+            Some(PathBuf::from("/h/apps/wine/Programs/SimHub/SimHub.desktop"))
+        );
+        assert_eq!(
+            launcher("/p/drive_c/users/s/Desktop/CrewChief.lnk"),
+            Some(PathBuf::from("/h/Desktop/CrewChief.desktop"))
+        );
+        assert_eq!(launcher("/p/drive_c/Program Files/App/readme.lnk"), None);
+        assert_eq!(launcher("/p/drive_c/users/s/Desktop/notes.txt"), None);
+    }
 }
