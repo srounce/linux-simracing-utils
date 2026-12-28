@@ -21,7 +21,7 @@ use crate::frontend::{Level, SelectItem, SummaryRow};
 use crate::layout::same_file;
 use crate::settings::Channel;
 use crate::wine::Wine;
-use crate::{net, version};
+use crate::{net, prefix, version};
 
 /// The newest plugin API this host speaks.
 const API: u32 = 2;
@@ -397,6 +397,7 @@ impl<'a> Plugins<'a> {
             }
         }
 
+        prefix::settle_registry(ctx);
         self.query_statuses();
 
         for i in probed {
@@ -783,6 +784,7 @@ impl<'a> Plugins<'a> {
             );
         }
 
+        prefix::settle_registry(ctx);
         let outcome = match &p.program {
             Some(program) => runner::run(ctx, program, &p.id, action, args, false),
             None => unreachable!("checked above"),

@@ -1,6 +1,9 @@
 //! The Wine prefix shared by every program this installs.
 
 use std::fs::{self, File, OpenOptions};
+use std::process::Stdio;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context as _, Result};
 
@@ -71,6 +74,39 @@ fn prefix_log(ctx: &Ctx) -> Result<File> {
 fn wait_for_wineserver(ctx: &Ctx) -> Result<()> {
     ctx.wineserver().arg("-w").status()?;
     Ok(())
+}
+
+/// How long an idle wineserver lingers before it exits, with some margin.
+const LINGER: Duration = Duration::from_secs(6);
+
+/// Gives a wineserver left over from an earlier run the time to exit and
+/// write the registry, which plugins read from disk. One that outlives the
+/// wait has programs running, and is left alone.
+pub fn settle_registry(ctx: &Ctx) {
+    let wineserver = ctx.layout.bin.join("wineserver");
+    if !wineserver.exists() {
+        return;
+    }
+    let Ok(mut waiter) = ctx
+        .cmd(wineserver)
+        .arg("-w")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return;
+    };
+
+    let deadline = Instant::now() + LINGER;
+    while Instant::now() < deadline {
+        if !matches!(waiter.try_wait(), Ok(None)) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let _ = waiter.kill();
+    let _ = waiter.wait();
 }
 
 fn create(ctx: &Ctx) -> Result<()> {
