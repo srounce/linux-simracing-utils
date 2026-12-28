@@ -685,6 +685,9 @@ setup_wine_nix_runtime() {
 
   for f in "${WINE_DIR}/bin/"*; do
     [[ -f "$f" && "$(head -c 4 "$f")" == $'\x7fELF' ]] || continue
+    # patchelf grows the file on every pass, which ends in a binary that
+    # crashes, so one that already has the loader is left alone.
+    [[ "$("$patchelf" --print-interpreter "$f" 2> /dev/null)" == "$loader" ]] && continue
     run "$patchelf" --set-interpreter "$loader" "$f" || return 1
   done
 
