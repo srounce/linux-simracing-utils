@@ -1,7 +1,6 @@
-//! Plugins: one per program lsu can install. An API 2 plugin is a directory
-//! holding plugin.toml and the program it names, which talks to lsu over the
-//! protocol in [`protocol`]. API 1 modules, single bash scripts that report
-//! through a results file, still run. plugins/example/ documents the contract.
+//! Plugins: one per program lsu can install. A plugin is a directory holding
+//! plugin.toml and the program it names, which talks to lsu over the protocol
+//! in [`protocol`]. plugins/example/ documents the contract.
 
 pub mod manifest;
 pub mod protocol;
@@ -136,15 +135,10 @@ impl<'a> Plugins<'a> {
         self.ctx.layout.plugins.join(id)
     }
 
-    /// The module file an install from before API 2 downloaded for `id`.
-    fn legacy_file(&self, id: &str) -> PathBuf {
-        self.ctx.layout.modules.join(format!("{id}.sh"))
-    }
-
     fn downloaded(&self, id: &str) -> Option<Program> {
         let dir = self.plugin_dir(id);
         let manifest = Manifest::load(&dir).ok()?;
-        Some(Program::Api2 { dir, manifest })
+        Some(Program { dir, manifest })
     }
 
     fn fetch(&self, base: &str, rel: &str, dest: &Path) -> bool {
@@ -268,7 +262,7 @@ impl<'a> Plugins<'a> {
     }
 
     /// Published plugins from plugins/index, then the user's own from
-    /// plugins/local/ and, for API 1 modules, modules/local/.
+    /// plugins/local/.
     pub fn load_list(&mut self) {
         if !self.stage_index() {
             let index = self.ctx.layout.plugins.join("index");
@@ -298,12 +292,7 @@ impl<'a> Plugins<'a> {
             self.add(id, name, description, self.downloaded(id), repo, false);
         }
 
-        let local_dirs = [
-            ctx.layout.plugins.join("local"),
-            ctx.layout.modules.join("local"),
-        ];
-
-        for dir in sorted_entries(&local_dirs[0]) {
+        for dir in sorted_entries(&ctx.layout.plugins.join("local")) {
             if !dir.join(manifest::FILE_NAME).is_file() {
                 continue;
             }
@@ -331,38 +320,15 @@ impl<'a> Plugins<'a> {
                 &id,
                 &name,
                 &description,
-                Some(Program::Api2 { dir, manifest }),
+                Some(Program { dir, manifest }),
                 None,
                 true,
             );
         }
-
-        for file in local_dirs.iter().flat_map(|dir| sorted_entries(dir)) {
-            if !file.is_file() || file.extension().is_none_or(|e| e != "sh") {
-                continue;
-            }
-            let Some(id) = file.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let program = Program::Api1 { file: file.clone() };
-            let meta = runner::run(ctx, &program, id, "meta", &[], true);
-            if meta.code != 0 {
-                ctx.warn(format!(
-                    "Ignoring local module {}: its meta verb failed, see {}",
-                    file.display(),
-                    self.install_log()
-                ));
-                continue;
-            }
-            let name = meta.get("name").unwrap_or_default();
-            let description = meta.get("description").unwrap_or_default();
-            self.add(id, &name, &description, Some(program), None, true);
-        }
     }
 
-    /// Plugins fetched on an earlier run are refreshed, including ones an
-    /// older installer fetched as API 1 modules. An install from before
-    /// either has none, so the plugins it could contain are fetched, and
+    /// Plugins fetched on an earlier run are refreshed. An install from before
+    /// plugins has none, so the ones it could contain are fetched, and
     /// those that turn out not to be installed are dropped again.
     pub fn refresh(&mut self) {
         let ctx = self.ctx;
@@ -371,7 +337,7 @@ impl<'a> Plugins<'a> {
 
         for i in 0..self.plugins.len() {
             let p = &self.plugins[i];
-            if p.local || (p.program.is_none() && !self.legacy_file(&p.id).is_file()) {
+            if p.local || p.program.is_none() {
                 continue;
             }
             have_any = true;
@@ -500,28 +466,12 @@ impl<'a> Plugins<'a> {
         }
 
         let (declared, api, depends, min_wine) = match self.plugins[i].program.clone() {
-            Some(Program::Api2 { manifest, .. }) => (
+            Some(Program { manifest, .. }) => (
                 manifest.id,
                 Some(manifest.api),
                 manifest.depends,
                 manifest.min_wine.filter(|v| !v.is_empty()),
             ),
-            Some(Program::Api1 { .. }) => {
-                let meta = self.run_verb(i, "meta", true);
-                if meta.code != 0 {
-                    self.plugins[i].result = Some(format!(
-                        "failed: its meta verb failed, see {}",
-                        self.install_log()
-                    ));
-                    return false;
-                }
-                (
-                    meta.get("id").unwrap_or_default(),
-                    meta.get("api").and_then(|a| a.parse().ok()),
-                    split_list(&meta.get("depends").unwrap_or_default()),
-                    meta.get("min_wine"),
-                )
-            }
             None => return false,
         };
 
@@ -730,7 +680,7 @@ impl<'a> Plugins<'a> {
             .iter()
             .map(|(name, what)| ((*name).to_owned(), (*what).to_owned()))
             .collect();
-        if let Some(Program::Api2 { manifest, .. }) = &self.plugins[i].program {
+        if let Some(Program { manifest, .. }) = &self.plugins[i].program {
             for (name, action) in &manifest.actions {
                 actions.push((name.clone(), action.description.clone()));
             }

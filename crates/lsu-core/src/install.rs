@@ -97,6 +97,12 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
             env("LSU_BRANCH").unwrap_or_else(|| "master".to_owned()),
         )),
     };
+    for module in scripts::old_local_modules(&ctx.layout) {
+        ctx.warn(format!(
+            "{} is a module for install.sh, which lsu does not run. See plugins/example for the plugin format.",
+            module.display()
+        ));
+    }
     let mut plugins = Plugins::new(&ctx, source);
     plugins.load_list();
     plugins.refresh();

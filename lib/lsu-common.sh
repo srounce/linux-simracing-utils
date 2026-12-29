@@ -1,4 +1,4 @@
-# Shared helpers for install.sh and the module scripts. Sourced, never run.
+# Shared helpers for bash plugins, loaded with `source <(lsu helper common)`.
 #
 # Callers set LSU_LOGDIR and WINEPREFIX before using anything that touches the
 # prefix or writes logs, and call lsu_init_runtime once for the temporary
@@ -31,7 +31,7 @@ run() {
 # Plugin protocol (API 2). lsu passes two pipes: the plugin writes one JSON
 # object per line to LSU_EVENT_FD, and reads the reply to each prompt as a
 # line from LSU_REPLY_FD. Without them, everything below falls back to the
-# terminal, so the same helpers work standalone and in API 1 modules.
+# terminal, so the same helpers work when a plugin is run by hand.
 # ---------------------------------------------------------------------------
 
 lsu_has_protocol() {
@@ -600,27 +600,16 @@ _lsu_on_error() {
   exit $LSU_EXIT_FAIL
 }
 
-# Run by a module once its LSU_MODULE_* variables are set. Under install.sh
-# the paths arrive in the environment. Run standalone they are TARGET_DIR, else
-# where a library sourced from a file sits, else the default install directory,
-# ignoring any WINEPREFIX the shell happens to have, and results are printed
-# instead of collected.
+# Run by a plugin once its LSU_MODULE_* variables are set. Under lsu the paths
+# arrive in the environment. Run by hand they come from `lsu helper env`, and
+# results are printed instead of collected.
 lsu_module_init() {
   set -eEuo pipefail
 
   if [[ -z "${LSU_RESULT_FILE:-}" ]] && ! lsu_has_protocol; then
     LSU_STANDALONE=1
     LSU_RESULT_FILE=/dev/stdout
-    if command -v lsu > /dev/null; then
-      eval "$(lsu helper env)"
-    else
-      LSU_TARGET_DIR="${LSU_LIB:+$(dirname -- "$LSU_LIB")/..}"
-      LSU_TARGET_DIR="$(realpath -ms -- "${TARGET_DIR:-${LSU_TARGET_DIR:-$HOME/linux-simracing-utils}}")"
-      LSU_BINDIR="${LSU_TARGET_DIR}/bin"
-      LSU_VARDIR="${LSU_TARGET_DIR}/var"
-      LSU_LOGDIR="${LSU_TARGET_DIR}/log"
-      WINEPREFIX="${LSU_TARGET_DIR}/pfx"
-    fi
+    eval "$(lsu helper env)"
   else
     LSU_STANDALONE=0
   fi
@@ -678,7 +667,7 @@ lsu_installed_wine_version() {
   cat "${LSU_VARDIR}/wine/.wine-version" 2> /dev/null || true
 }
 
-# install.sh checks this before it installs anything, and can offer to switch
+# lsu install checks this before it installs anything, and can offer to switch
 # channel. This is the backstop for standalone runs and declined downgrades.
 lsu_check_min_wine() {
   local installed rc=0
@@ -690,13 +679,13 @@ lsu_check_min_wine() {
 
   case "$rc" in
     0) ;;
-    1) lsu_unmet "${LSU_MODULE_NAME} needs Wine ${LSU_MODULE_MIN_WINE} or newer, ${installed} is installed. Re-run install.sh and choose the prerelease channel, or pin a newer LSU_WINE_VERSION." ;;
+    1) lsu_unmet "${LSU_MODULE_NAME} needs Wine ${LSU_MODULE_MIN_WINE} or newer, ${installed} is installed. Re-run lsu install and choose the prerelease channel, or pin a newer LSU_WINE_VERSION." ;;
     *) lsu_warn "Unable to compare the installed Wine (${installed:-unknown}) with the ${LSU_MODULE_MIN_WINE} ${LSU_MODULE_NAME} needs, continuing." ;;
   esac
 }
 
 # Whether module_install should go ahead, from what is installed against what
-# is available. Under install.sh the module was picked in a menu that already
+# is available. Under lsu install the module was picked in a menu that already
 # showed both, so only a reinstall of something current asks again. Run
 # standalone, every case asks, as install.sh used to. Unattended runs install
 # what is missing and update what is outdated.
@@ -721,15 +710,6 @@ lsu_should_install() {
   confirm_component "$name" "$installed" "$target"
 }
 
-_lsu_module_meta() {
-  lsu_result id "$LSU_MODULE_ID"
-  lsu_result name "$LSU_MODULE_NAME"
-  lsu_result description "$LSU_MODULE_DESCRIPTION"
-  lsu_result api "$LSU_API"
-  lsu_result depends "$LSU_MODULE_DEPENDS"
-  lsu_result min_wine "$LSU_MODULE_MIN_WINE"
-}
-
 _lsu_module_usage() {
   echo "usage: ${0##*/} status|install|fixup|remove|ACTION [ARGS...]"
   echo
@@ -744,10 +724,6 @@ lsu_module_dispatch() {
   local verb="${1:-help}" fn=""
 
   case "$verb" in
-    meta)
-      _lsu_module_meta
-      exit $LSU_EXIT_OK
-      ;;
     status) ;;
     install|fixup|remove) lsu_require_base ;;
     help|-h|--help)
@@ -779,7 +755,7 @@ lsu_module_dispatch() {
 
   "$fn" "${@:2}"
 
-  # install.sh does this once all the modules have run.
+  # lsu install does this once all the modules have run.
   if [[ "$verb" == "install" ]] && [[ "$LSU_STANDALONE" == "1" ]]; then
     lsu_update_launchers
   fi

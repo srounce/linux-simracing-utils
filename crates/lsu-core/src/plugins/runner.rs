@@ -1,4 +1,4 @@
-//! Running one verb of a plugin, under either API.
+//! Running one verb of a plugin.
 
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
@@ -20,7 +20,6 @@ use crate::context::Ctx;
 use crate::frontend::Level;
 use crate::launchers;
 use crate::layout::{on_path, Kind, ON_PATH_ENV};
-use crate::scripts;
 
 pub const EXIT_SKIP: i32 = 2;
 pub const EXIT_UNSUPPORTED: i32 = 3;
@@ -31,15 +30,9 @@ pub const EXIT_UNMET: i32 = 4;
 const DRAIN: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone)]
-pub enum Program {
-    /// A bash script that reports through a results file and owns the terminal.
-    Api1 {
-        file: PathBuf,
-    },
-    Api2 {
-        dir: PathBuf,
-        manifest: Manifest,
-    },
+pub struct Program {
+    pub dir: PathBuf,
+    pub manifest: Manifest,
 }
 
 pub struct Outcome {
@@ -85,8 +78,7 @@ fn base_command(ctx: &Ctx, program: impl AsRef<std::ffi::OsStr>) -> Command {
     };
     cmd.env(ON_PATH_ENV, if on_path() { "1" } else { "0" })
         .env("LSU_LAUNCH", launchers::launch_command(&ctx.layout));
-    cmd.env("LSU_LIB", scripts::common_lib_file(&ctx.tmp))
-        .env("LSU_TARGET_DIR", &ctx.layout.target)
+    cmd.env("LSU_TARGET_DIR", &ctx.layout.target)
         .env("LSU_BINDIR", &ctx.layout.bin)
         .env("LSU_VARDIR", &ctx.layout.var)
         .env("LSU_LOGDIR", &ctx.layout.log)
@@ -115,14 +107,11 @@ pub fn run(
     args: &[String],
     quiet: bool,
 ) -> Outcome {
-    let mut outcome = match program {
-        Program::Api1 { file } => run_api1(ctx, file, id, verb, args, quiet),
-        Program::Api2 { dir, manifest } => run_api2(ctx, dir, manifest, verb, args, quiet)
-            .unwrap_or_else(|err| {
-                append_log(ctx, &format!("{id} {verb}: {err}"));
-                Outcome::failed()
-            }),
-    };
+    let Program { dir, manifest } = program;
+    let mut outcome = run_plugin(ctx, dir, manifest, verb, args, quiet).unwrap_or_else(|err| {
+        append_log(ctx, &format!("{id} {verb}: {err}"));
+        Outcome::failed()
+    });
 
     // Bash itself exits 2 on a syntax error, so 2, 3 and 4 only count when
     // the plugin also reported the matching status.
@@ -136,35 +125,6 @@ pub fn run(
         outcome.code = 1;
     }
     outcome
-}
-
-fn run_api1(ctx: &Ctx, file: &Path, id: &str, verb: &str, args: &[String], quiet: bool) -> Outcome {
-    let results = ctx.tmp.join(format!("plugin-{id}-{verb}.results"));
-    let _ = fs::write(&results, "");
-
-    let mut cmd = base_command(ctx, "bash");
-    cmd.arg(file)
-        .arg(verb)
-        .args(args)
-        .env("LSU_RESULT_FILE", &results);
-
-    if quiet {
-        if let Ok(log) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(ctx.layout.install_log())
-        {
-            if let Ok(clone) = log.try_clone() {
-                cmd.stdout(clone).stderr(log);
-            }
-        }
-    }
-
-    let code = cmd.status().ok().and_then(|s| s.code()).unwrap_or(1);
-    Outcome {
-        code,
-        results: parse_results(&fs::read_to_string(&results).unwrap_or_default()),
-    }
 }
 
 enum Incoming {
@@ -240,7 +200,7 @@ fn answer(
     }
 }
 
-fn run_api2(
+fn run_plugin(
     ctx: &Ctx,
     dir: &Path,
     manifest: &Manifest,

@@ -24,8 +24,6 @@ pub struct Layout {
     pub log: PathBuf,
     pub pfx: PathBuf,
     pub plugins: PathBuf,
-    /// Where installs from before API 2 keep their modules.
-    pub modules: PathBuf,
     conf: PathBuf,
 }
 
@@ -51,7 +49,6 @@ impl Layout {
             var: target.join("var"),
             pfx: target.join("pfx"),
             plugins: target.join("plugins"),
-            modules: target.join("modules"),
             log,
             conf,
             target,

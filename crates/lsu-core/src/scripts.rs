@@ -2,7 +2,7 @@
 //! an install.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::layout::Layout;
 
@@ -23,24 +23,40 @@ pub fn remove_retired(layout: &Layout) {
     for name in RETIRED {
         let _ = fs::remove_file(layout.bin.join(name));
     }
-    if !layout.target.join(".git").exists() {
-        let lib = layout.target.join("lib");
-        let _ = fs::remove_file(lib.join("lsu-common.sh"));
-        let _ = fs::remove_dir(lib);
+    if layout.target.join(".git").exists() {
+        return;
     }
+    let lib = layout.target.join("lib");
+    let _ = fs::remove_file(lib.join("lsu-common.sh"));
+    let _ = fs::remove_dir(lib);
+
+    // The modules install.sh downloaded. The user's own, in modules/local/,
+    // are theirs to remove.
+    let modules = layout.target.join("modules");
+    for file in fs::read_dir(&modules).into_iter().flatten().flatten() {
+        let path = file.path();
+        if path.is_file()
+            && (path.extension().is_some_and(|e| e == "sh") || file.file_name() == "index")
+        {
+            let _ = fs::remove_file(path);
+        }
+    }
+    let _ = fs::remove_dir(modules);
+}
+
+/// The user's own bash modules from before plugins, which no longer run.
+pub fn old_local_modules(layout: &Layout) -> Vec<PathBuf> {
+    fs::read_dir(layout.target.join("modules/local"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "sh"))
+        .collect()
 }
 
 pub fn common_lib() -> &'static str {
     COMMON_LIB
-}
-
-/// The library as a file in `dir`, for API 1 modules, which source `LSU_LIB`.
-pub fn common_lib_file(dir: &Path) -> PathBuf {
-    let path = dir.join("lsu-common.sh");
-    if !path.exists() {
-        let _ = fs::write(&path, COMMON_LIB);
-    }
-    path
 }
 
 #[cfg(test)]
@@ -62,5 +78,20 @@ mod tests {
         fs::remove_dir(dir.path().join(".git")).unwrap();
         remove_retired(&layout);
         assert!(!dir.path().join("lib").exists());
+    }
+
+    #[test]
+    fn downloaded_modules_go_and_the_users_own_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::portable(dir.path().to_owned());
+        let modules = dir.path().join("modules");
+        fs::create_dir_all(modules.join("local")).unwrap();
+        for name in ["index", "simhub.sh", "local/mine.sh"] {
+            fs::write(modules.join(name), "").unwrap();
+        }
+
+        remove_retired(&layout);
+        assert!(!modules.join("index").exists() && !modules.join("simhub.sh").exists());
+        assert_eq!(old_local_modules(&layout), [modules.join("local/mine.sh")]);
     }
 }
