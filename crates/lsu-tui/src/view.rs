@@ -12,7 +12,7 @@ use ratatui::widgets::{Cell, Clear, Paragraph, Row, Table};
 use ratatui::Frame;
 use unicode_width::UnicodeWidthChar;
 
-use crate::theme::{self, Role};
+use crate::theme::{self, Role, Status};
 
 /// Older lines are dropped past this, so a long run cannot grow without end.
 const LOG_LIMIT: usize = 10_000;
@@ -88,6 +88,8 @@ pub struct State {
     progress: Option<Progress>,
     summary: Vec<SummaryRow>,
     prompt: Option<Prompt>,
+    /// How the action ended, once it has: whether all of it worked.
+    result: Option<bool>,
     /// Size of the log area at the last draw, for paging and for keeping a
     /// scrolled view still.
     log_width: usize,
@@ -162,7 +164,7 @@ fn level_look(level: Option<Level>) -> (&'static str, Role) {
         Some(Level::Success) => ("✓", Role::Success),
         Some(Level::Warn) => ("!", Role::Warn),
         Some(Level::Error) => ("✗", Role::Error),
-        Some(Level::Heading) => ("◆", Role::Pink),
+        Some(Level::Heading) => (theme::CHEQUER, Role::Accent),
         None => (" ", Role::Muted),
     }
 }
@@ -240,6 +242,13 @@ impl State {
 
     pub fn set_prompt(&mut self, prompt: Prompt) {
         self.prompt = Some(prompt);
+    }
+
+    /// Ends the action: the status line says how it went, and the screen
+    /// stays until a key closes it.
+    pub fn finish(&mut self, worked: Option<bool>) {
+        self.result = worked;
+        self.prompt = Some(Prompt::Finished);
     }
 
     fn scroll_by(&mut self, lines: isize) {
@@ -437,7 +446,9 @@ impl State {
         }
     }
 
-    fn draw_log(&mut self, frame: &mut Frame, area: Rect) {
+    /// Draws the log. Behind a dialog it is `dimmed`, so the dialog stands
+    /// clear of the lines that show at its sides.
+    fn draw_log(&mut self, frame: &mut Frame, area: Rect, dimmed: bool) {
         // Two columns at the left hold the mark of a line's level.
         let width = (area.width as usize).saturating_sub(2).max(1);
         let height = area.height as usize;
@@ -471,13 +482,12 @@ impl State {
             .map(|(level, first, row)| {
                 let (mark, role) = level_look(*level);
                 let mark = if *first { mark } else { " " };
+                if dimmed {
+                    return Line::styled(format!("{mark} {row}"), theme::fg(Role::Border));
+                }
                 let mut spans = vec![Span::styled(format!("{mark} "), theme::bold(role))];
                 if *level == Some(Level::Heading) {
-                    let title = theme::ellipsis(row, width);
-                    let rule = width.saturating_sub(theme::width(&title) + 1);
-                    spans.push(Span::styled(title, theme::bold(role)));
-                    spans.push(Span::raw(" "));
-                    spans.push(Span::styled("─".repeat(rule), theme::fg(Role::Border)));
+                    spans.extend(theme::heading(row, width));
                 } else {
                     spans.push(Span::styled(row.as_str(), theme::fg(role)));
                 }
@@ -538,13 +548,23 @@ impl State {
             ])
         };
         let line = match (&self.prompt, &self.progress) {
-            (Some(Prompt::Finished), _) => quiet(theme::dot(Role::Muted, true), "Finished."),
+            (Some(Prompt::Finished), _) => match self.result {
+                Some(true) => Line::from(vec![
+                    Span::styled(theme::TICK, theme::bold(Role::Success)),
+                    Span::styled(" Finished.", theme::fg(Role::Success)),
+                ]),
+                Some(false) => Line::from(vec![
+                    Span::styled(theme::CROSS, theme::fg(Role::Error)),
+                    Span::styled(" Finished, with failures.", theme::fg(Role::Error)),
+                ]),
+                None => quiet(theme::status(Status::Off), "Finished."),
+            },
             (Some(_), _) => quiet(
-                Span::styled("?", theme::bold(Role::Pink)),
+                Span::styled("?", theme::bold(Role::Hot)),
                 "Waiting for your answer.",
             ),
             (None, None) => quiet(
-                Span::styled(theme::spinner(), theme::fg(Role::Pink)),
+                Span::styled(theme::spinner(), theme::fg(Role::Accent)),
                 "Working...",
             ),
             (None, Some(progress)) => {
@@ -564,7 +584,7 @@ impl State {
                 let taken = 2 + bar + theme::width(&count) + 4;
                 let text = theme::ellipsis(&progress.text, width.saturating_sub(taken).max(1));
                 let mut spans = vec![
-                    Span::styled(theme::spinner(), theme::fg(Role::Pink)),
+                    Span::styled(theme::spinner(), theme::fg(Role::Accent)),
                     Span::styled(format!(" {text}"), theme::fg(Role::Text)),
                 ];
                 if let Some(ratio) = ratio {
@@ -611,11 +631,10 @@ impl State {
             Prompt::Confirm { question, yes, .. } => {
                 text(&mut lines, question, Role::Text);
                 lines.push(Line::default());
-                lines.push(Line::from(vec![
-                    theme::pill("Yes", *yes),
-                    Span::raw("  "),
-                    theme::pill("No", !*yes),
-                ]));
+                let mut buttons = theme::pill("Yes", *yes);
+                buttons.push(Span::raw("   "));
+                buttons.extend(theme::pill("No", !*yes));
+                lines.push(Line::from(buttons));
                 "Question"
             }
             Prompt::Choose {
@@ -657,7 +676,7 @@ impl State {
                 };
                 cursor_at = Some((2 + shown.chars().count() as u16, lines.len() as u16));
                 lines.push(Line::from(vec![
-                    Span::styled("> ", theme::bold(Role::Pink)),
+                    Span::styled("> ", theme::bold(Role::Hot)),
                     Span::styled(shown, theme::fg(Role::Text)),
                 ]));
                 "Input"
@@ -688,7 +707,7 @@ impl State {
                     lines.push(Line::from(vec![
                         theme::cursor(i == *cursor),
                         if checked {
-                            Span::styled("[x] ", theme::bold(Role::Pink))
+                            Span::styled("[x] ", theme::bold(Role::Hot))
                         } else {
                             Span::styled("[ ] ", theme::fg(Role::Muted))
                         },
@@ -718,6 +737,7 @@ impl State {
         let popup = centred(area, width, height);
         frame.render_widget(Clear, popup);
         frame.render_widget(Paragraph::new(lines).block(theme::dialog(title)), popup);
+        theme::tint_border(frame, popup);
         if let Some((x, y)) = cursor_at {
             if y + 1 < popup.height {
                 frame.set_cursor_position((popup.x + 2 + x, popup.y + 1 + y));
@@ -759,7 +779,8 @@ impl State {
 
         let margin = Margin::new(2.min(area.width / 8), 0);
         let log = log.inner(margin);
-        self.draw_log(frame, log);
+        let asking = !matches!(self.prompt, None | Some(Prompt::Finished));
+        self.draw_log(frame, log, asking);
         if summary_height > 0 {
             self.draw_summary(frame, summary.inner(margin));
         }
@@ -873,7 +894,7 @@ mod tests {
         for line in ["✓ installed", "! careful", "✗ broken", "  plugin output"] {
             assert!(rows.iter().any(|row| row.contains(line)), "{line}");
         }
-        assert!(rows.iter().any(|row| row.contains("◆ SimHub ───")));
+        assert!(rows.iter().any(|row| row.contains("▚ SimHub ───")));
         assert!(!rows.iter().any(|row| row.contains("==")));
 
         // The mark is on the first row of a wrapped line only.
@@ -919,13 +940,13 @@ mod tests {
         state.set_progress("downloading", Some(1), Some(4));
         let rows = screen(&mut state, 60, 6);
         // A quarter of the 18 column bar is filled.
-        let bar = format!(" {}{} ", "━".repeat(5), "─".repeat(13));
+        let bar = format!(" {}{} ", "▚".repeat(5), "┄".repeat(13));
         assert!(rows[4].contains("downloading") && rows[4].contains(&bar));
         assert!(rows[4].ends_with("1/4"), "{rows:?}");
 
         state.push(Some(Level::Heading), "SimHub");
         let rows = screen(&mut state, 60, 6);
-        assert!(rows[0].contains("lsu-tui ╱") && rows[0].ends_with("╱ SimHub"));
+        assert!(rows[0].contains("lsu-tui ▚") && rows[0].ends_with("┄ SimHub"));
         assert!(!rows.iter().any(|row| row.contains("downloading")));
         assert!(rows[4].contains("Working..."));
 
@@ -936,7 +957,7 @@ mod tests {
         // A title and a heading make a trail in the header.
         let mut state = State::titled("Add simhub");
         state.push(Some(Level::Heading), "== SimHub ==");
-        assert!(screen(&mut state, 60, 6)[0].ends_with("╱ Add simhub › SimHub"));
+        assert!(screen(&mut state, 60, 6)[0].ends_with("┄ Add simhub › SimHub"));
     }
 
     #[test]
@@ -996,12 +1017,12 @@ mod tests {
             cell.fg == ratatui::style::Color::Reset && cell.bg == ratatui::style::Color::Reset
         }));
         let rows = screen(&mut state, 60, 16);
-        assert!(rows.iter().any(|row| row.contains("  Yes    [ No ]")));
+        assert!(rows.iter().any(|row| row.contains("  Yes     [ No ]")));
         assert!(rows.iter().any(|row| row.contains("╭ Question ─")));
 
         state.key(press(KeyCode::Tab));
         let rows = screen(&mut state, 60, 16);
-        assert!(rows.iter().any(|row| row.contains("[ Yes ]    No  ")));
+        assert!(rows.iter().any(|row| row.contains("[ Yes ]     No  ")));
     }
 
     #[test]
@@ -1201,7 +1222,7 @@ mod tests {
 
         state.set_prompt(Prompt::Finished);
         let rows = screen(&mut state, 60, 6);
-        assert!(rows[4].contains("● Finished."));
+        assert!(rows[4].contains("○ Finished."));
         assert!(rows[5].contains("enter/q back"));
         assert_eq!(answer(&mut state, KeyCode::Up), None);
         assert_eq!(answer(&mut state, KeyCode::Char('q')), Some(Answer::Closed));
@@ -1225,5 +1246,47 @@ mod tests {
         for (w, h) in [(1, 1), (2, 3), (5, 4), (80, 2)] {
             screen(&mut state, w, h);
         }
+    }
+
+    #[test]
+    fn the_end_says_how_the_action_went() {
+        let mut state = State::default();
+        state.finish(Some(true));
+        assert!(screen(&mut state, 60, 6)[4].contains("✓ Finished."));
+        state.finish(Some(false));
+        assert!(screen(&mut state, 60, 6)[4].contains("✗ Finished, with failures."));
+        state.finish(None);
+        assert!(screen(&mut state, 60, 6)[4].contains("○ Finished."));
+    }
+
+    #[test]
+    fn the_log_is_dimmed_behind_a_dialog_and_its_border_runs_the_ramp() {
+        use ratatui::style::Color;
+
+        theme::set_test_mode(theme::Mode::True);
+        let mut state = State::default();
+        state.push(Some(Level::Success), "installed");
+        state.set_prompt(Prompt::Confirm {
+            question: "Go on?".to_owned(),
+            default: true,
+            yes: true,
+        });
+        let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
+        terminal.draw(|frame| state.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let at = |symbol: &str| {
+            buffer
+                .content()
+                .iter()
+                .find(|cell| cell.symbol() == symbol)
+                .map(|cell| cell.fg)
+                .unwrap()
+        };
+        // The success line has lost its cyan while the question is open.
+        assert_eq!(at("✓"), theme::fg(Role::Border).fg.unwrap());
+        assert_eq!(at("╭"), theme::fg(Role::Accent).fg.unwrap());
+        assert_eq!(at("╯"), theme::fg(Role::Hot).fg.unwrap());
+        assert!(matches!(at("╮"), Color::Rgb(..)));
+        assert_ne!(at("╮"), at("╭"));
     }
 }
