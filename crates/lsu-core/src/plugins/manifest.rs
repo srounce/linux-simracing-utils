@@ -7,10 +7,50 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{bail, Context as _, Result};
 use serde::Deserialize;
 
+use super::source::PluginSource;
+
 pub const FILE_NAME: &str = "plugin.toml";
 
 /// Verbs lsu itself gives a meaning, which an action cannot take over.
 pub const RESERVED_VERBS: &[&str] = &["status", "install", "fixup", "remove", "meta", "help"];
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// Installs something into the prefix, so an install holds one copy.
+    #[default]
+    Program,
+    /// Code other plugins use. It installs nothing, so several versions can
+    /// be kept side by side.
+    Library,
+}
+
+/// One entry of `depends`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Dependency {
+    /// A plugin the list of published plugins names.
+    Id(String),
+    /// A plugin fetched from where the entry says.
+    Source(PluginSource),
+}
+
+impl Dependency {
+    pub fn parse(entry: &str) -> Result<Self> {
+        if is_name(entry) {
+            return Ok(Self::Id(entry.to_owned()));
+        }
+        PluginSource::parse(entry)
+            .map(Self::Source)
+            .with_context(|| format!("depends entry '{entry}' is neither a plugin id nor a source"))
+    }
+}
+
+/// What ids and action names are made of: lower case letters, digits, and
+/// after the first character `-` and `_`.
+pub fn is_name(text: &str) -> bool {
+    let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    text.bytes().next().is_some_and(ok) && text.bytes().all(|b| ok(b) || b == b'-' || b == b'_')
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Manifest {
@@ -21,6 +61,9 @@ pub struct Manifest {
     pub description: String,
     /// The program to run, relative to the manifest.
     pub exec: String,
+    #[serde(default)]
+    pub kind: Kind,
+    /// As written. `dependencies` reads the entries.
     #[serde(default)]
     pub depends: Vec<String>,
     #[serde(default)]
@@ -47,11 +90,18 @@ impl Manifest {
             bail!("exec must name a file inside the plugin directory");
         }
 
+        if !is_name(&manifest.id) {
+            bail!(
+                "id '{}': ids are lower case letters, digits, - and _",
+                manifest.id
+            );
+        }
+        for entry in &manifest.depends {
+            Dependency::parse(entry)?;
+        }
+
         for name in manifest.actions.keys() {
-            let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
-            let valid = name.bytes().next().is_some_and(ok)
-                && name.bytes().all(|b| ok(b) || b == b'-' || b == b'_');
-            if !valid {
+            if !is_name(name) {
                 bail!("action '{name}': names are lower case letters, digits, - and _");
             }
             if RESERVED_VERBS.contains(&name.as_str()) {
@@ -71,6 +121,14 @@ impl Manifest {
     pub fn program(&self, dir: &Path) -> PathBuf {
         dir.join(&self.exec)
     }
+
+    pub fn dependencies(&self) -> Vec<Dependency> {
+        // `parse` has checked that every entry reads.
+        self.depends
+            .iter()
+            .filter_map(|entry| Dependency::parse(entry).ok())
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -83,6 +141,45 @@ mod tests {
         assert_eq!(m.id, "x");
         assert!(m.depends.is_empty());
         assert_eq!(m.min_wine, None);
+    }
+
+    #[test]
+    fn kind_defaults_to_program() {
+        let base = "api = 2\nid = \"x\"\nname = \"X\"\nexec = \"run.sh\"\n";
+        assert_eq!(Manifest::parse(base).unwrap().kind, Kind::Program);
+        let library = Manifest::parse(&format!("{base}kind = \"library\"\n")).unwrap();
+        assert_eq!(library.kind, Kind::Library);
+        assert!(Manifest::parse(&format!("{base}kind = \"other\"\n")).is_err());
+    }
+
+    #[test]
+    fn depends_names_ids_or_sources() {
+        let base = "api = 2\nid = \"x\"\nname = \"X\"\nexec = \"run.sh\"\n";
+        let m = Manifest::parse(&format!(
+            "{base}depends = [\"simhub\", \"https://example.org/g/lib-bash#v1.2\", \"file:///srv/lib\"]\n"
+        ))
+        .unwrap();
+        let deps = m.dependencies();
+        assert_eq!(deps[0], Dependency::Id("simhub".to_owned()));
+        let Dependency::Source(source) = &deps[1] else {
+            panic!("not a source");
+        };
+        assert_eq!(source.origin(), "example.org/g/lib-bash");
+        assert_eq!(source.reference.as_deref(), Some("v1.2"));
+        assert!(matches!(deps[2], Dependency::Source(_)));
+
+        for bad in ["simhub#v2", "Sim Hub", "relative/path"] {
+            let text = format!("{base}depends = [\"{bad}\"]\n");
+            assert!(Manifest::parse(&text).is_err(), "{bad} was accepted");
+        }
+    }
+
+    #[test]
+    fn ids_are_names() {
+        for id in ["Sim", "a/b", "../x", "", "a@b"] {
+            let text = format!("api = 2\nid = \"{id}\"\nname = \"X\"\nexec = \"run.sh\"\n");
+            assert!(Manifest::parse(&text).is_err(), "{id} was accepted");
+        }
     }
 
     #[test]
