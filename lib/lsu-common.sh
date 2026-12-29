@@ -533,6 +533,12 @@ lsu_update_launchers() {
   lsu fix launchers "$@" >> "${LSU_LOGDIR}/launchers.log" 2>&1
 }
 
+# Prints the folder of a plugin the calling file's plugin depends on, in the
+# version its plugin.toml names: source "$(lsu_dep some-lib)/lib.sh"
+lsu_dep() {
+  lsu helper dep "$1" --from "${BASH_SOURCE[1]}"
+}
+
 # ---------------------------------------------------------------------------
 # Module API, version 1. modules/example.sh documents the contract; what
 # follows is the machinery behind it.

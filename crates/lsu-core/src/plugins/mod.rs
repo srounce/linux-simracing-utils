@@ -12,6 +12,7 @@ pub mod registry;
 pub mod runner;
 pub mod source;
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -25,6 +26,7 @@ use self::runner::{Outcome, Program, EXIT_SKIP, EXIT_UNMET, EXIT_UNSUPPORTED};
 use self::source::{Identity, Location, PluginSource};
 use crate::context::Ctx;
 use crate::frontend::{Level, SummaryRow};
+use crate::layout::Layout;
 use crate::settings::Channel;
 use crate::wine::{self, Wine};
 use crate::{launchers, prefix, version};
@@ -57,6 +59,9 @@ pub struct Plugins<'a> {
     record: Record,
     /// What happened to each plugin this run, for the summary.
     results: Vec<(String, String)>,
+    /// Plugins fetched to see what they need, by source, before the user
+    /// was asked about them.
+    prefetched: HashMap<String, (tempfile::TempDir, Program)>,
     pub failed: bool,
 }
 
@@ -80,6 +85,76 @@ fn status_text(installed: Option<&str>, available: Option<&str>) -> String {
         (Some(i), None) => format!("{i} installed"),
         (Some(i), Some(a)) if i == a => format!("{i}, up to date"),
         (Some(i), Some(a)) => format!("{i} installed, {a} available"),
+    }
+}
+
+/// What a source is called on the stack of plugins being installed, which
+/// also holds ids.
+fn source_key(source: &PluginSource) -> String {
+    format!(
+        "@{}#{}",
+        source.origin(),
+        source.reference.as_deref().unwrap_or_default()
+    )
+}
+
+/// `lsu helper dep`: the folder holding the copy of dependency `id` that the
+/// asking plugin's manifest named. The plugin asking is the installed one
+/// whose folder holds `from`, else the one `identity` names.
+pub fn dependency_dir(
+    layout: &Layout,
+    identity: Option<&str>,
+    from: Option<&Path>,
+    id: &str,
+) -> Result<PathBuf> {
+    let record = Record::load(&layout.plugins)?;
+    let folder = |p: &Installed| layout.plugins.join(p.identity().folder_name());
+
+    let asking = match (from, identity) {
+        (Some(from), _) => {
+            let from = from
+                .canonicalize()
+                .with_context(|| format!("reading {}", from.display()))?;
+            record
+                .plugins
+                .iter()
+                .find(|p| {
+                    folder(p)
+                        .canonicalize()
+                        .is_ok_and(|dir| from.starts_with(dir))
+                })
+                .with_context(|| format!("{} is not inside an installed plugin.", from.display()))?
+        }
+        (None, Some(identity)) => record
+            .plugins
+            .iter()
+            .find(|p| p.identity().to_string() == identity)
+            .with_context(|| format!("{identity} is not an installed plugin."))?,
+        (None, None) => bail!(
+            "`lsu helper dep` is for a plugin that lsu runs: {} is not set. Pass --from with a path inside the installed plugin to ask by hand.",
+            runner::IDENTITY_ENV
+        ),
+    };
+
+    let needs: Vec<Identity> = asking
+        .depends
+        .iter()
+        .filter_map(|text| Identity::parse(text))
+        .collect();
+    match needs.iter().find(|dep| dep.id == id) {
+        Some(dep) => Ok(layout.plugins.join(dep.folder_name())),
+        None => {
+            let ids: Vec<&str> = needs.iter().map(|dep| dep.id.as_str()).collect();
+            bail!(
+                "{} does not depend on '{id}'. Its plugin.toml names: {}",
+                asking.id,
+                if ids.is_empty() {
+                    "nothing".to_owned()
+                } else {
+                    ids.join(" ")
+                }
+            )
+        }
     }
 }
 
@@ -118,6 +193,7 @@ impl<'a> Plugins<'a> {
             registry,
             record: Record::load(&ctx.layout.plugins)?,
             results: Vec::new(),
+            prefetched: HashMap::new(),
             failed: false,
         })
     }
@@ -175,7 +251,11 @@ impl<'a> Plugins<'a> {
 
     /// Fetches `request.source` into a scratch folder and reads its manifest.
     /// A plugin that is already installed falls back to the copy it has.
-    fn fetch(&self, request: &Request) -> Result<(Option<tempfile::TempDir>, Program)> {
+    fn fetch(&mut self, request: &Request) -> Result<(Option<tempfile::TempDir>, Program)> {
+        if let Some((scratch, program)) = self.prefetched.remove(&request.source.to_string()) {
+            return Ok((Some(scratch), program));
+        }
+
         let existing = request
             .replaces
             .as_ref()
@@ -224,6 +304,121 @@ impl<'a> Plugins<'a> {
         }
     }
 
+    /// The installed plugin fetched from `source` at its branch or tag.
+    fn installed_at(&self, source: &PluginSource) -> Option<&Installed> {
+        let origin = source.origin();
+        let reference = source.reference.clone().unwrap_or_default();
+        self.record
+            .plugins
+            .iter()
+            .find(|p| p.origin == origin && p.reference == reference)
+    }
+
+    /// Fetches `source` and everything it needs by source, running nothing,
+    /// and adds each one that is not installed yet to `found`.
+    fn prefetch(
+        &mut self,
+        source: &PluginSource,
+        link: bool,
+        found: &mut Vec<String>,
+    ) -> Result<()> {
+        let key = source.to_string();
+        if found.contains(&key) {
+            return Ok(());
+        }
+        found.push(key.clone());
+
+        fs::create_dir_all(&self.ctx.layout.plugins)?;
+        let scratch = tempfile::Builder::new()
+            .prefix(".fetch.")
+            .tempdir_in(&self.ctx.layout.plugins)?;
+        let dir = scratch.path().join("plugin");
+        let manifest = source
+            .fetch(self.ctx, &dir, link)
+            .and_then(|()| Manifest::load(&dir))
+            .with_context(|| format!("Unable to fetch {source}"))?;
+        let dependencies = manifest.dependencies();
+        self.prefetched
+            .insert(key, (scratch, Program { dir, manifest }));
+
+        for dependency in dependencies {
+            if let Dependency::Source(needed) = dependency {
+                if self.installed_at(&needed).is_none() {
+                    self.prefetch(&needed, false, found)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The installed program plugin a short id in `depends` means, if any.
+    fn installed_program(&self, id: &str) -> Result<Option<Identity>> {
+        let programs: Vec<&Installed> = self
+            .record
+            .plugins
+            .iter()
+            .filter(|p| p.id == id && p.kind == Kind::Program)
+            .collect();
+        let listed = self.registry_origin(id);
+        let preferred = programs
+            .iter()
+            .find(|p| listed.as_deref() == Some(p.origin.as_str()));
+        match (preferred, programs.as_slice()) {
+            (Some(program), _) => Ok(Some(program.identity())),
+            (None, []) => Ok(None),
+            (None, [only]) => Ok(Some(only.identity())),
+            (None, _) => bail!("Several installed plugins are called '{id}'."),
+        }
+    }
+
+    /// Makes sure the plugin at `source` is installed for `needed_by`, and
+    /// returns the copy that serves it.
+    fn dependency(
+        &mut self,
+        source: PluginSource,
+        expect_id: Option<String>,
+        pinned: bool,
+        needed_by: &str,
+        stack: &mut Vec<String>,
+    ) -> Result<Identity> {
+        if stack.contains(&source_key(&source)) {
+            bail!("Plugin dependency loop through {source}.");
+        }
+        if let Some(installed) = self.installed_at(&source) {
+            return Ok(installed.identity());
+        }
+
+        // A program is in the prefix once, whichever branch or tag is asked for.
+        let origin = source.origin();
+        let other = self
+            .record
+            .plugins
+            .iter()
+            .find(|p| p.origin == origin && p.kind == Kind::Program);
+        if let Some(other) = other {
+            self.ctx.warn(format!(
+                "{needed_by} asks for {source}, and {} is installed at '{}'. Keeping that one. `lsu plugin update {}#{}` moves it.",
+                other.id,
+                other.reference,
+                other.id,
+                source.reference.as_deref().unwrap_or_default()
+            ));
+            return Ok(other.identity());
+        }
+
+        let request = Request {
+            source: source.clone(),
+            requested: Requested::Dependency,
+            link: false,
+            pinned,
+            expect_id,
+            replaces: None,
+            force_install: false,
+        };
+        self.install(request, stack)
+            .with_context(|| format!("{needed_by} needs {source}"))
+    }
+
     /// Makes sure everything `manifest` depends on is installed, and returns
     /// their identities.
     fn dependencies(
@@ -233,41 +428,34 @@ impl<'a> Plugins<'a> {
     ) -> Result<Vec<String>> {
         let mut identities = Vec::new();
         for dependency in manifest.dependencies() {
-            let dep = match dependency {
-                Dependency::Id(dep) => dep,
-                Dependency::Source(source) => bail!(
-                    "{} depends on {source}. Dependencies given by their source are not supported yet.",
-                    manifest.name
-                ),
-            };
-            if stack.contains(&dep) {
-                bail!("Plugin dependency loop through '{dep}'.");
-            }
-
-            let name = Name::parse(&dep);
-            let identity = match self.find(&name)? {
-                Some(i) => self.record.plugins[i].identity(),
-                None => {
-                    let Some(entry) = self.registry.get(&dep) else {
-                        bail!(
-                            "{} depends on '{dep}', which is not a known plugin.",
-                            manifest.name
-                        );
-                    };
-                    let request = Request {
-                        source: entry.source.clone(),
-                        requested: Requested::Dependency,
-                        link: false,
-                        pinned: false,
-                        expect_id: Some(dep.clone()),
-                        replaces: None,
-                        force_install: false,
-                    };
-                    self.install(request, stack)
-                        .with_context(|| format!("{} needs {dep}", manifest.name))?
+            let identity = match dependency {
+                Dependency::Id(dep) => {
+                    if stack.contains(&dep) {
+                        bail!("Plugin dependency loop through '{dep}'.");
+                    }
+                    match self.installed_program(&dep)? {
+                        Some(identity) => identity,
+                        None => {
+                            let Some(entry) = self.registry.get(&dep).cloned() else {
+                                bail!(
+                                    "{} depends on '{dep}', which is not a known plugin.",
+                                    manifest.name
+                                );
+                            };
+                            self.dependency(entry.source, Some(dep), false, &manifest.name, stack)?
+                        }
+                    }
+                }
+                // The branch or tag is the one the dependent asked for, so
+                // an update does not move it.
+                Dependency::Source(source) => {
+                    self.dependency(source, None, true, &manifest.name, stack)?
                 }
             };
-            identities.push(identity.to_string());
+            let identity = identity.to_string();
+            if !identities.contains(&identity) {
+                identities.push(identity);
+            }
         }
         Ok(identities)
     }
@@ -308,9 +496,7 @@ impl<'a> Plugins<'a> {
         if manifest.api > API {
             bail!("{name} needs a newer lsu.");
         }
-        if manifest.kind == Kind::Library {
-            bail!("{name} is a library plugin, which lsu does not support yet.");
-        }
+        let library = manifest.kind == Kind::Library;
 
         // A plugin that could not be fetched again stays what it was.
         let identity = match (&scratch, &request.replaces) {
@@ -326,7 +512,8 @@ impl<'a> Plugins<'a> {
         let mut clashes = false;
         for other in &self.record.plugins {
             let same = Some(other.identity()) == request.replaces || other.identity() == identity;
-            if same || other.id != identity.id {
+            // Libraries are never named on their own, and sit side by side.
+            if same || library || other.kind == Kind::Library || other.id != identity.id {
                 continue;
             }
             if other.origin == identity.origin {
@@ -348,7 +535,7 @@ impl<'a> Plugins<'a> {
                 other.identity()
             ));
         }
-        if previous.is_none() && !clashes {
+        if previous.is_none() && !clashes && !library {
             if let Some(origin) = self.registry_origin(&identity.id) {
                 if origin != identity.origin {
                     ctx.warn(format!(
@@ -360,8 +547,9 @@ impl<'a> Plugins<'a> {
         }
 
         stack.push(manifest.id.clone());
+        stack.push(source_key(&request.source));
         let depends = self.dependencies(&manifest, stack);
-        stack.pop();
+        stack.truncate(stack.len() - 2);
         let depends = depends?;
         self.check_min_wine(&manifest)?;
 
@@ -380,26 +568,8 @@ impl<'a> Plugins<'a> {
             manifest,
         };
 
-        prefix::settle_registry(ctx);
-        let status = runner::run(ctx, &program, &identity.id, "status", &[], true);
-        let (before, available) = (status.get("installed"), status.get("available"));
-        let current = before.is_some() && before == available;
-
-        let (kept, text) = if current && !request.force_install {
-            (true, status_text(before.as_deref(), available.as_deref()))
-        } else {
-            ctx.ui.message(Level::Heading, &format!("== {name} =="));
-            let outcome = runner::run(ctx, &program, &identity.id, "install", &[], false);
-            self.install_result(&outcome, before.as_deref())
-        };
-
-        if !kept && previous.is_none() {
-            remove_copy(&dest);
-            self.note(&name, text.clone());
-            bail!("{name} was not installed: {text}");
-        }
-        self.note(&name, text);
-
+        // Recorded before its steps run, so that they can ask where its
+        // dependencies are.
         let user = request.requested == Requested::User
             || previous
                 .as_ref()
@@ -420,6 +590,37 @@ impl<'a> Plugins<'a> {
             depends,
         });
         self.record.save()?;
+
+        if library {
+            if previous.is_none() && request.requested == Requested::User {
+                self.note(&name, "library added");
+            }
+            return Ok(identity);
+        }
+
+        prefix::settle_registry(ctx);
+        let status = runner::run(ctx, &program, &identity, "status", &[], true);
+        let (before, available) = (status.get("installed"), status.get("available"));
+        let current = before.is_some() && before == available;
+
+        let (kept, text) = if current && !request.force_install {
+            (true, status_text(before.as_deref(), available.as_deref()))
+        } else {
+            ctx.ui.message(Level::Heading, &format!("== {name} =="));
+            let outcome = runner::run(ctx, &program, &identity, "install", &[], false);
+            self.install_result(&outcome, before.as_deref())
+        };
+
+        if !kept && previous.is_none() {
+            remove_copy(&dest);
+            if let Some(i) = self.record.position(&identity) {
+                self.record.plugins.remove(i);
+                self.record.save()?;
+            }
+            self.note(&name, text.clone());
+            bail!("{name} was not installed: {text}");
+        }
+        self.note(&name, text);
         Ok(identity)
     }
 
@@ -509,10 +710,23 @@ impl<'a> Plugins<'a> {
                         "{source} is not in the plugin list. Pass --yes to add it without being asked."
                     );
                 }
-                ctx.warn(format!(
-                    "{source} is not in the plugin list. A plugin runs its own code as you."
-                ));
-                if !ctx.ui.confirm("Add it?", false) {
+                // Fetched first, running nothing, so that one question
+                // covers everything it brings with it.
+                let mut sources = Vec::new();
+                self.prefetch(&source, link, &mut sources)?;
+                let question = if sources.len() == 1 {
+                    ctx.warn(format!(
+                        "{source} is not in the plugin list. A plugin runs its own code as you."
+                    ));
+                    "Add it?"
+                } else {
+                    ctx.warn(format!(
+                        "{source} is not in the plugin list, and it needs these, which are fetched with it:\n  {}\nA plugin runs its own code as you.",
+                        sources[1..].join("\n  ")
+                    ));
+                    "Add them?"
+                };
+                if !ctx.ui.confirm(question, false) {
                     bail!("Cancelled.");
                 }
             }
@@ -559,6 +773,15 @@ impl<'a> Plugins<'a> {
 
         let (source, pinned) = match moved {
             Some(reference) => {
+                let needed_by = self.record.dependents(&installed.identity());
+                if installed.kind == Kind::Library && !needed_by.is_empty() {
+                    bail!(
+                        "{} at '{}' is what {} asked for. Each plugin gets the version of a library its plugin.toml names.",
+                        installed.id,
+                        installed.reference,
+                        needed_by[0].id
+                    );
+                }
                 if !matches!(recorded.location, Location::Git { .. }) {
                     bail!(
                         "{} was not fetched from a git repository, so it has no branch or tag to move to.",
@@ -644,6 +867,7 @@ impl<'a> Plugins<'a> {
     /// The plugin half of `lsu install`: everything installed is updated.
     pub fn update_installed(&mut self) -> Result<()> {
         self.update_each(&[])?;
+        self.collect_garbage()?;
         // An install with nothing in it is recorded too, so that it is not
         // probed for programs from before plugins on every run.
         self.record.save()
@@ -652,7 +876,6 @@ impl<'a> Plugins<'a> {
     /// `lsu plugin remove`: the plugin's own remove step, then the fetched
     /// copy and the record of it.
     pub fn remove(&mut self, text: &str, force: bool) -> Result<bool> {
-        let ctx = self.ctx;
         let i = self.require(text)?;
         let installed = self.record.plugins[i].clone();
         let identity = installed.identity();
@@ -672,11 +895,28 @@ impl<'a> Plugins<'a> {
             );
         }
 
-        let name = match self.program(&identity) {
+        let removed = self.remove_plugin(&identity, force)?;
+        if removed {
+            self.collect_garbage()?;
+        }
+        Ok(removed)
+    }
+
+    /// Runs the remove step of one installed plugin, then deletes its
+    /// fetched copy and its record. `Ok(false)` means the plugin declined.
+    fn remove_plugin(&mut self, identity: &Identity, force: bool) -> Result<bool> {
+        let ctx = self.ctx;
+        let Some(i) = self.record.position(identity) else {
+            return Ok(false);
+        };
+        let installed = self.record.plugins[i].clone();
+
+        let name = match self.program(identity) {
+            Ok(program) if program.manifest.kind == Kind::Library => program.manifest.name,
             Ok(program) => {
                 prefix::settle_registry(ctx);
                 let name = program.manifest.name.clone();
-                let outcome = runner::run(ctx, &program, &identity.id, "remove", &[], false);
+                let outcome = runner::run(ctx, &program, identity, "remove", &[], false);
                 match outcome.code {
                     0 | EXIT_UNSUPPORTED => {}
                     EXIT_SKIP => {
@@ -710,17 +950,102 @@ impl<'a> Plugins<'a> {
             }
         };
 
-        remove_copy(&self.folder(&identity));
+        remove_copy(&self.folder(identity));
         self.record.plugins.remove(i);
         self.record.save()?;
         ctx.success(format!("The {name} plugin is removed."));
         Ok(true)
     }
 
+    /// Deletes library copies nothing needs any more, unless the user added
+    /// them.
+    fn drop_unused_libraries(&mut self) -> Result<()> {
+        loop {
+            let unused = self.record.plugins.iter().position(|p| {
+                p.kind == Kind::Library
+                    && p.requested == Requested::Dependency
+                    && self.record.dependents(&p.identity()).is_empty()
+            });
+            let Some(i) = unused else {
+                return Ok(());
+            };
+            let identity = self.record.plugins[i].identity();
+            remove_copy(&self.folder(&identity));
+            self.record.plugins.remove(i);
+            self.record.save()?;
+            self.ctx
+                .info(format!("Removed the unused library {identity}."));
+        }
+    }
+
+    /// Clears out what was only installed for plugins that are gone or have
+    /// moved on. Libraries go without a word, programs only when the user
+    /// agrees.
+    fn collect_garbage(&mut self) -> Result<()> {
+        let ctx = self.ctx;
+        loop {
+            self.drop_unused_libraries()?;
+
+            let unused: Vec<Identity> = self
+                .record
+                .plugins
+                .iter()
+                .filter(|p| {
+                    p.kind == Kind::Program
+                        && p.requested == Requested::Dependency
+                        && self.record.dependents(&p.identity()).is_empty()
+                })
+                .map(Installed::identity)
+                .collect();
+            if unused.is_empty() {
+                return Ok(());
+            }
+            let names: Vec<String> = unused.iter().map(|u| format!("  {u}")).collect();
+            ctx.info(format!(
+                "Installed for other plugins, and no longer needed by any:\n{}",
+                names.join("\n")
+            ));
+            if ctx.unattended {
+                ctx.info("They are kept. `lsu plugin remove <id>` removes one.");
+                return Ok(());
+            }
+
+            let remove = ctx.ui.confirm(
+                if unused.len() == 1 {
+                    "Remove it?"
+                } else {
+                    "Remove them?"
+                },
+                false,
+            );
+            let mut removed_any = false;
+            for identity in &unused {
+                let removed = remove
+                    && self.remove_plugin(identity, false).unwrap_or_else(|err| {
+                        ctx.warn(format!("{err:#}"));
+                        false
+                    });
+                removed_any |= removed;
+                // One that stays is the user's from here on, and not asked
+                // about again.
+                if let Some(i) = self.record.position(identity) {
+                    self.record.plugins[i].requested = Requested::User;
+                }
+            }
+            self.record.save()?;
+            if !removed_any {
+                return Ok(());
+            }
+        }
+    }
+
     /// Launchers for what the plugins installed, each plugin's own repairs,
     /// and what happened to each.
     fn finish(&mut self) {
         let ctx = self.ctx;
+        if let Err(err) = self.collect_garbage() {
+            ctx.warn(format!("{err:#}"));
+        }
         ctx.info("Patching desktop launchers...");
         launchers::update(ctx, false);
         self.fixup();
@@ -734,10 +1059,14 @@ impl<'a> Plugins<'a> {
     /// Every installed plugin gets to repair what cannot wait for an update.
     pub fn fixup(&self) {
         for installed in &self.record.plugins {
-            let Ok(program) = self.program(&installed.identity()) else {
+            let identity = installed.identity();
+            let Ok(program) = self.program(&identity) else {
                 continue;
             };
-            let outcome = runner::run(self.ctx, &program, &installed.id, "fixup", &[], false);
+            if installed.kind == Kind::Library {
+                continue;
+            }
+            let outcome = runner::run(self.ctx, &program, &identity, "fixup", &[], false);
             if ![0, EXIT_SKIP, EXIT_UNSUPPORTED].contains(&outcome.code) {
                 self.ctx.warn(format!(
                     "{} could not repair its launchers (exit {}), see {}",
@@ -819,7 +1148,7 @@ impl<'a> Plugins<'a> {
             if program.manifest.id != id {
                 bail!("{source} holds the plugin '{}'", program.manifest.id);
             }
-            let status = runner::run(self.ctx, &program, id, "status", &[], true);
+            let status = runner::run(self.ctx, &program, &identity, "status", &[], true);
             Ok(status.get("installed").is_some())
         });
         if !matches!(adopted, Ok(true)) {
@@ -893,9 +1222,10 @@ impl<'a> Plugins<'a> {
         let mut lines = Vec::new();
         let mut shown = vec![false; self.record.plugins.len()];
         let describe = |installed: &Installed, listed: bool| -> String {
-            let status = match self.program(&installed.identity()) {
+            let identity = installed.identity();
+            let status = match self.program(&identity) {
                 Ok(program) => {
-                    let status = runner::run(ctx, &program, &installed.id, "status", &[], true);
+                    let status = runner::run(ctx, &program, &identity, "status", &[], true);
                     match status.get("installed") {
                         Some(version) => {
                             status_text(Some(&version), status.get("available").as_deref())
@@ -925,13 +1255,15 @@ impl<'a> Plugins<'a> {
             }
         };
 
-        for entry in &self.registry.entries {
+        for (i, installed) in self.record.plugins.iter().enumerate() {
+            shown[i] = installed.kind == Kind::Library;
+        }
+        for entry in self.registry.entries.iter().filter(|e| !e.library) {
             let origin = entry.source.origin();
-            let installed = self
-                .record
-                .plugins
-                .iter()
-                .position(|p| p.id == entry.id && p.origin == origin);
+            let installed =
+                self.record.plugins.iter().position(|p| {
+                    p.id == entry.id && p.origin == origin && p.kind == Kind::Program
+                });
             let state = match installed {
                 Some(i) => {
                     shown[i] = true;
@@ -951,6 +1283,43 @@ impl<'a> Plugins<'a> {
                 .map_or_else(|_| installed.id.clone(), |program| program.manifest.name);
             let state = describe(installed, false);
             lines.push(format!("  {:<12} {:<26} {state}", installed.id, name));
+        }
+
+        let libraries: Vec<&Installed> = self
+            .record
+            .plugins
+            .iter()
+            .filter(|p| p.kind == Kind::Library)
+            .collect();
+        if !libraries.is_empty() {
+            lines.push("\nLibraries, the code plugins share:".to_owned());
+        }
+        for library in libraries {
+            let mut needed_by: Vec<&str> = self
+                .record
+                .dependents(&library.identity())
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect();
+            if library.requested == Requested::User {
+                needed_by.push("you");
+            }
+            let reference = if library.reference.is_empty() {
+                "-"
+            } else {
+                &library.reference
+            };
+            lines.push(format!(
+                "  {:<12} {:<26} for {} (from {})",
+                library.id,
+                reference,
+                if needed_by.is_empty() {
+                    "nothing".to_owned()
+                } else {
+                    needed_by.join(", ")
+                },
+                library.origin
+            ));
         }
 
         ctx.ui.message(
@@ -982,8 +1351,12 @@ impl<'a> Plugins<'a> {
         let ctx = self.ctx;
         let i = self.require(text)?;
         let installed = &self.record.plugins[i];
-        let program = self.program(&installed.identity())?;
+        let identity = installed.identity();
+        let program = self.program(&identity)?;
         let name = &program.manifest.name;
+        if installed.kind == Kind::Library {
+            bail!("{name} is a library for other plugins, and has no actions.");
+        }
 
         let actions = Self::actions(&program);
         let listing = || {
@@ -1011,7 +1384,7 @@ impl<'a> Plugins<'a> {
         }
 
         prefix::settle_registry(ctx);
-        let outcome = runner::run(ctx, &program, &installed.id, action, args, false);
+        let outcome = runner::run(ctx, &program, &identity, action, args, false);
 
         let mut results: Vec<_> = outcome
             .results
@@ -1056,6 +1429,55 @@ impl<'a> Plugins<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_plugin_is_pointed_at_the_library_version_it_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::portable(dir.path().to_owned());
+        let plugin = |id: &str, reference: &str, depends: &[&str]| Installed {
+            id: id.to_owned(),
+            origin: format!("example.org/{id}"),
+            reference: reference.to_owned(),
+            source: format!("https://example.org/{id}"),
+            kind: Kind::Program,
+            requested: Requested::User,
+            linked: false,
+            pinned: false,
+            depends: depends.iter().map(|d| (*d).to_owned()).collect(),
+        };
+        let mut record = Record::load(&layout.plugins).unwrap();
+        record.upsert(plugin("lib", "v1", &[]));
+        record.upsert(plugin("lib", "v2", &[]));
+        record.upsert(plugin("a", "", &["lib@example.org/lib#v1"]));
+        record.upsert(plugin("b", "", &["lib@example.org/lib#v2"]));
+        record.save().unwrap();
+
+        let folder = |i: usize| {
+            layout
+                .plugins
+                .join(record.plugins[i].identity().folder_name())
+        };
+        let dep = |identity, from, id| dependency_dir(&layout, identity, from, id);
+        assert_eq!(
+            dep(Some("a@example.org/a"), None, "lib").unwrap(),
+            folder(0)
+        );
+        assert_eq!(
+            dep(Some("b@example.org/b"), None, "lib").unwrap(),
+            folder(1)
+        );
+        assert!(dep(Some("a@example.org/a"), None, "other").is_err());
+        assert!(dep(None, None, "lib").is_err());
+
+        // A path inside a plugin's own folder says who is asking.
+        let inside = folder(3).join("sub");
+        fs::create_dir_all(&inside).unwrap();
+        assert_eq!(
+            dep(Some("a@example.org/a"), Some(&inside), "lib").unwrap(),
+            folder(1)
+        );
+        assert!(dep(None, Some(dir.path()), "lib").is_err());
+    }
 
     #[test]
     fn status_wording() {

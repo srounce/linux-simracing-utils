@@ -9,9 +9,17 @@ description = "Template for new plugins, installs nothing"
 # The program to run, relative to this file.
 exec = "example.sh"
 
-# Optional: ids of published plugins to install first, and the oldest Wine it
-# runs on.
-# depends = ["simhub"]
+# Optional: "program" (the default) installs something into the Wine prefix.
+# "library" is code for other plugins: it needs no exec, lsu runs nothing in
+# it, and each plugin that depends on it gets the version it names.
+# kind = "library"
+
+# Optional: plugins to install first. An id means a published plugin. A
+# source (a git URL with #branch-or-tag, an archive or a folder) means that
+# exact one, and `lsu helper dep <id>` prints where its copy is.
+# depends = ["simhub", "https://example.org/group/lsu-lib-bash#v1.2"]
+
+# Optional: the oldest Wine it runs on.
 # min_wine = "sangria-11.18-pre3"
 
 # Optional: extra things the plugin can do, run as `lsu do example hello`.

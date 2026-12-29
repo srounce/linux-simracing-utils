@@ -16,10 +16,14 @@ use serde_json::Value;
 
 use super::manifest::Manifest;
 use super::protocol::{self, Event, PromptKind};
+use super::source::Identity;
 use crate::context::Ctx;
 use crate::frontend::Level;
 use crate::launchers;
 use crate::layout::{on_path, Kind, ON_PATH_ENV};
+
+/// Tells a plugin which installed plugin it is, as `<id>@<origin>#<ref>`.
+pub const IDENTITY_ENV: &str = "LSU_PLUGIN_IDENTITY";
 
 pub const EXIT_SKIP: i32 = 2;
 pub const EXIT_UNSUPPORTED: i32 = 3;
@@ -102,16 +106,17 @@ fn append_log(ctx: &Ctx, line: &str) {
 pub fn run(
     ctx: &Ctx,
     program: &Program,
-    id: &str,
+    identity: &Identity,
     verb: &str,
     args: &[String],
     quiet: bool,
 ) -> Outcome {
     let Program { dir, manifest } = program;
-    let mut outcome = run_plugin(ctx, dir, manifest, verb, args, quiet).unwrap_or_else(|err| {
-        append_log(ctx, &format!("{id} {verb}: {err}"));
-        Outcome::failed()
-    });
+    let mut outcome =
+        run_plugin(ctx, dir, manifest, identity, verb, args, quiet).unwrap_or_else(|err| {
+            append_log(ctx, &format!("{identity} {verb}: {err}"));
+            Outcome::failed()
+        });
 
     // Bash itself exits 2 on a syntax error, so 2, 3 and 4 only count when
     // the plugin also reported the matching status.
@@ -204,6 +209,7 @@ fn run_plugin(
     ctx: &Ctx,
     dir: &Path,
     manifest: &Manifest,
+    identity: &Identity,
     verb: &str,
     args: &[String],
     quiet: bool,
@@ -225,6 +231,7 @@ fn run_plugin(
             manifest.min_wine.as_deref().unwrap_or_default(),
         )
         .env("LSU_PLUGIN_DIR", dir)
+        .env(IDENTITY_ENV, identity.to_string())
         .env("LSU_EVENT_FD", event_fd.to_string())
         .env("LSU_REPLY_FD", reply_fd.to_string())
         .stdin(Stdio::null())

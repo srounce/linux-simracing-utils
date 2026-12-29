@@ -59,7 +59,8 @@ pub struct Manifest {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// The program to run, relative to the manifest.
+    /// The program to run, relative to the manifest. A library needs none.
+    #[serde(default)]
     pub exec: String,
     #[serde(default)]
     pub kind: Kind,
@@ -86,7 +87,8 @@ impl Manifest {
         let inside = Path::new(&manifest.exec)
             .components()
             .all(|c| matches!(c, Component::Normal(_)));
-        if manifest.exec.is_empty() || !inside {
+        let needed = manifest.kind == Kind::Program;
+        if (manifest.exec.is_empty() && needed) || !inside {
             bail!("exec must name a file inside the plugin directory");
         }
 
@@ -150,6 +152,10 @@ mod tests {
         let library = Manifest::parse(&format!("{base}kind = \"library\"\n")).unwrap();
         assert_eq!(library.kind, Kind::Library);
         assert!(Manifest::parse(&format!("{base}kind = \"other\"\n")).is_err());
+
+        let head = "api = 2\nid = \"x\"\nname = \"X\"\n";
+        assert!(Manifest::parse(head).is_err());
+        assert!(Manifest::parse(&format!("{head}kind = \"library\"\n")).is_ok());
     }
 
     #[test]

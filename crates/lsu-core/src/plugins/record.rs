@@ -137,6 +137,18 @@ impl Record {
             .map(|(i, _)| i)
             .collect();
 
+        // Copies of one library differ only in their branch or tag.
+        let at_reference: Vec<usize> = matches
+            .iter()
+            .copied()
+            .filter(|&i| name.reference.as_deref() == Some(self.plugins[i].reference.as_str()))
+            .collect();
+        let matches = if matches.len() > 1 && !at_reference.is_empty() {
+            at_reference
+        } else {
+            matches
+        };
+
         match matches.as_slice() {
             [] => Ok(None),
             [only] => Ok(Some(*only)),
@@ -261,6 +273,18 @@ mod tests {
         assert!(find("x", None).is_err());
         assert_eq!(find("x", Some("example.org/official")).unwrap(), Some(0));
         assert_eq!(find("x@/home/me/fork", None).unwrap(), Some(1));
+    }
+
+    #[test]
+    fn copies_of_a_library_are_told_apart_by_their_tag() {
+        let mut record = Record::default();
+        record.upsert(plugin("lib", "example.org/lib", "v1"));
+        record.upsert(plugin("lib", "example.org/lib", "v2"));
+
+        let find = |text: &str| record.find(&Name::parse(text), None);
+        assert!(find("lib").is_err());
+        assert_eq!(find("lib#v2").unwrap(), Some(1));
+        assert_eq!(find("lib@example.org/lib#v1").unwrap(), Some(0));
     }
 
     #[test]

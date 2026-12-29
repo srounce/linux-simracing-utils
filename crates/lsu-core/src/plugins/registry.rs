@@ -60,6 +60,9 @@ pub struct Entry {
     pub name: String,
     pub description: String,
     pub source: PluginSource,
+    /// Marked `library` in a fifth column, which keeps it out of the list of
+    /// programs.
+    pub library: bool,
 }
 
 #[derive(Debug, Default)]
@@ -83,6 +86,7 @@ impl Registry {
             let name = fields.next().filter(|n| !n.is_empty()).unwrap_or(id);
             let description = fields.next().unwrap_or_default();
             let repo = fields.next().unwrap_or_default();
+            let library = fields.next() == Some("library");
 
             if !is_name(id) {
                 problems.push(format!(
@@ -96,6 +100,7 @@ impl Registry {
                     name: name.to_owned(),
                     description: description.to_owned(),
                     source,
+                    library,
                 }),
                 Err(err) => problems.push(format!("Ignoring plugin '{id}': {err:#}.")),
             }
@@ -132,7 +137,7 @@ mod tests {
         let (registry, problems) = Registry::parse(
             "# id\tname\tdescription\trepository\n\
              simhub\tSimHub\tDashboards\thttps://example.org/g/simhub#v1\n\
-             bare\t\t\thttps://example.org/bare\n\
+             bare\t\t\thttps://example.org/bare\tlibrary\n\
              Bad\tBad\t\thttps://example.org/bad\n\
              norepo\tNo repo\tx\t\n",
         );
@@ -144,6 +149,7 @@ mod tests {
         assert_eq!(simhub.source.origin(), "example.org/g/simhub");
         assert_eq!(simhub.source.reference.as_deref(), Some("v1"));
         assert_eq!(registry.get("bare").unwrap().name, "bare");
+        assert!(registry.get("bare").unwrap().library && !simhub.library);
     }
 
     #[test]

@@ -72,7 +72,16 @@
 #   LSU_LOGDIR      its log/, write logs here as <id>_*.log
 #   WINEPREFIX      the shared prefix
 #   LSU_PLUGIN_ID, LSU_PLUGIN_NAME, LSU_PLUGIN_DIR   from the manifest
+#   LSU_PLUGIN_IDENTITY  which installed plugin this is: <id>@<origin>#<ref>
 #   UNATTENDED, DEBUG  as passed to lsu
+#
+# Dependencies: `lsu helper dep <id>` prints the folder of the plugin that
+# `depends` in plugin.toml names with that id, in the version named there.
+# Two plugins can depend on different versions of one library and each gets
+# its own. lsu knows who is asking from LSU_PLUGIN_IDENTITY. A library that
+# has dependencies of its own passes `--from <a path inside itself>`, since
+# it runs inside the plugin that loaded it. lsu_dep does that for bash:
+#   source "$(lsu_dep some-lib)/lib.sh"
 #
 # A bash plugin gets all of the above from `lsu helper common`, which also lets
 # it run standalone, on the terminal, as `bash example.sh status`:
@@ -94,6 +103,7 @@
 #   lsu_require_winetricks VERB [MARKER [LABEL]]  any winetricks verb
 #   lsu_launcher_roots / is_lsu_launcher FILE    find this prefix's launchers
 #   lsu_update_launchers                         write and patch launchers now
+#   lsu_dep ID                                   folder of a dependency
 # A command that fails unchecked ends the verb as a failure, so do not
 # `return 1` or `exit 2` to signal the statuses above yourself.
 #

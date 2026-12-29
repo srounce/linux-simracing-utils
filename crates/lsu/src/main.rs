@@ -186,6 +186,16 @@ enum Helper {
     Common,
     /// Print the install's paths as shell assignments, for a plugin run by hand
     Env,
+    /// Print the folder of a plugin the calling plugin depends on, in the
+    /// version its plugin.toml names
+    Dep {
+        /// The dependency's id
+        id: String,
+        /// A path inside the plugin that is asking, for a library that
+        /// another plugin loaded, or to ask by hand
+        #[arg(long, value_name = "PATH")]
+        from: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -220,6 +230,14 @@ fn print_env(target_dir: Option<&Path>) -> anyhow::Result<bool> {
         "LSU_LAUNCH={}",
         shell_quote(&launchers::launch_command(&layout))
     );
+    Ok(true)
+}
+
+fn print_dep(target_dir: Option<&Path>, id: &str, from: Option<&Path>) -> anyhow::Result<bool> {
+    let (layout, _) = layout::resolve(target_dir)?;
+    let identity = std::env::var(lsu_core::plugins::runner::IDENTITY_ENV).ok();
+    let dir = lsu_core::plugins::dependency_dir(&layout, identity.as_deref(), from, id)?;
+    println!("{}", dir.display());
     Ok(true)
 }
 
@@ -317,6 +335,9 @@ fn main() -> ExitCode {
         Command::Helper {
             helper: Helper::Env,
         } => print_env(target_dir.as_deref()),
+        Command::Helper {
+            helper: Helper::Dep { id, from },
+        } => print_dep(target_dir.as_deref(), &id, from.as_deref()),
         Command::Helper {
             helper: Helper::Common,
         } => {
