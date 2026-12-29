@@ -23,7 +23,6 @@ pub struct Layout {
     pub var: PathBuf,
     pub log: PathBuf,
     pub pfx: PathBuf,
-    pub lib: PathBuf,
     pub plugins: PathBuf,
     /// Where installs from before API 2 keep their modules.
     pub modules: PathBuf,
@@ -51,7 +50,6 @@ impl Layout {
             bin: target.join("bin"),
             var: target.join("var"),
             pfx: target.join("pfx"),
-            lib: target.join("lib"),
             plugins: target.join("plugins"),
             modules: target.join("modules"),
             log,
@@ -93,10 +91,6 @@ impl Layout {
 
     pub fn prefix_log(&self) -> PathBuf {
         self.log.join("prefix_setup.log")
-    }
-
-    pub fn common_lib(&self) -> PathBuf {
-        self.lib.join("lsu-common.sh")
     }
 }
 

@@ -20,6 +20,7 @@ use crate::context::Ctx;
 use crate::frontend::Level;
 use crate::launchers;
 use crate::layout::{on_path, Kind, ON_PATH_ENV};
+use crate::scripts;
 
 pub const EXIT_SKIP: i32 = 2;
 pub const EXIT_UNSUPPORTED: i32 = 3;
@@ -84,7 +85,7 @@ fn base_command(ctx: &Ctx, program: impl AsRef<std::ffi::OsStr>) -> Command {
     };
     cmd.env(ON_PATH_ENV, if on_path() { "1" } else { "0" })
         .env("LSU_LAUNCH", launchers::launch_command(&ctx.layout));
-    cmd.env("LSU_LIB", ctx.layout.common_lib())
+    cmd.env("LSU_LIB", scripts::common_lib_file(&ctx.tmp))
         .env("LSU_TARGET_DIR", &ctx.layout.target)
         .env("LSU_BINDIR", &ctx.layout.bin)
         .env("LSU_VARDIR", &ctx.layout.var)

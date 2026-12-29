@@ -84,8 +84,6 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
         layout,
     };
 
-    scripts::install_common_lib(&ctx.layout)?;
-
     let mut wine = Wine::new(&ctx, settings::load(&ctx.layout.conf(), env)?);
     wine.check_pin()?;
     wine.settings.save_given(&ctx.layout.conf())?;
@@ -116,7 +114,7 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     launchers::update(&ctx, false);
     ctx.info("Desktop launchers successfully patched.");
     // Only once no launcher names them any more.
-    scripts::remove_retired_scripts(&ctx.layout);
+    scripts::remove_retired(&ctx.layout);
     plugins.fixup();
 
     ui.message(Level::Plain, POSTINSTALL_NOTE);

@@ -224,7 +224,7 @@ fn rebuild(to: &Layout, ui: &dyn Frontend, unattended: bool) -> Result<()> {
     Wine::new(ctx, settings::load(&to.conf(), env)?).install_bin_entries()?;
 
     launchers::update(ctx, false);
-    scripts::remove_retired_scripts(to);
+    scripts::remove_retired(to);
     Ok(())
 }
 
