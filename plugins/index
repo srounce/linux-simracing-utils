@@ -4,7 +4,7 @@
 # shows them. Tab separated. The repository is a git URL, optionally followed
 # by # and a branch or tag. A fifth column holding "library" marks code for
 # other plugins. See plugins/example/ for how to write one.
-simhub	SimHub	Dashboards, overlays, bass shakers and motion	https://github.com/SimRacingOnLinux/lsu-plugin-simhub
-crewchief	CrewChief	Spotter and virtual race engineer	https://github.com/SimRacingOnLinux/lsu-plugin-crewchief
-pithouse	MOZA Pit House	Settings and firmware for MOZA wheelbases, wheels and pedals	https://github.com/SimRacingOnLinux/lsu-plugin-pithouse
-rsf	Richard Burns Rally RSF	The RallySimFans build of Richard Burns Rally	https://github.com/SimRacingOnLinux/lsu-plugin-rsf
+simhub	SimHub	Dashboards, overlays, bass shakers and motion	https://github.com/SimRacingOnLinux/lsu-plugin-simhub#v1
+crewchief	CrewChief	Spotter and virtual race engineer	https://github.com/SimRacingOnLinux/lsu-plugin-crewchief#v1
+pithouse	MOZA Pit House	Settings and firmware for MOZA wheelbases, wheels and pedals	https://github.com/SimRacingOnLinux/lsu-plugin-pithouse#v2
+rsf	Richard Burns Rally RSF	The RallySimFans build of Richard Burns Rally	https://github.com/SimRacingOnLinux/lsu-plugin-rsf#v1

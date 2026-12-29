@@ -35,7 +35,7 @@ use crate::{launchers, prefix, version};
 const API: u32 = 2;
 
 /// What an install from before plugins existed could have put in the prefix.
-const LEGACY_PLUGINS: &[&str] = &["simhub", "crewchief", "pithouse"];
+const LEGACY_PLUGINS: &[&str] = &["simhub", "crewchief", "pithouse", "rsf"];
 
 /// What `lsu do` runs for any plugin. Installing, updating and removing go
 /// through `lsu plugin`, which also handles dependencies and launchers.
