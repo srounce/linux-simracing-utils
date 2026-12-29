@@ -8,3 +8,4 @@ result
 plugins/*
 !plugins/index
 !plugins/example/
+.claude/worktrees/
