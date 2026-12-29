@@ -113,7 +113,7 @@
 # Wine does not write launchers in this prefix itself, as it would point them
 # at whatever "wine" is first on PATH. After the plugins have run, lsu writes
 # them for the shortcuts the installers saved and points every one at the
-# bundled Wine through the launch wrapper, so plugins need not do that.
+# bundled Wine through `lsu run`, so plugins need not do that.
 
 # The copy of the library this plugin's plugin.toml names. --from tells lsu
 # which plugin is asking when the script is run by hand.

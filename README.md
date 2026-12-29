@@ -1,234 +1,192 @@
 # linux-simracing-utils
 
-An all-in-one installer that gets [SimHub](https://www.simhubdash.com/) and [CrewChief](https://thecrewchief.org/) running on Linux, including telemetry bridging via [Winecarte](https://github.com/srounce/winecarte) so they can read data from Linux-native and Proton-based sim titles.
+`lsu` gets [SimHub](https://www.simhubdash.com/), [CrewChief](https://thecrewchief.org/), MOZA Pit House and Richard Burns Rally (RSF) running on Linux. It installs its own Wine build ([sangria](https://github.com/srounce/wine)), a dedicated Wine prefix and [Winecarte](https://github.com/srounce/winecarte), which bridges game telemetry into that prefix so SimHub and CrewChief can read it from Linux-native and Proton games.
 
-Supported games include: Assetto Corsa, Assetto Corsa Competizione, Assetto Corsa Evo, Assetto Corsa Rally, rFactor 2, Automobilista 2, Project Cars 2, Le Mans Ultimate, and American/Euro Truck Simulator 2, TML Bus Simulator.
+Supported games include Assetto Corsa, Assetto Corsa Competizione, Assetto Corsa Evo, Assetto Corsa Rally, rFactor 2, Automobilista 2, Project Cars 2, Le Mans Ultimate, American and Euro Truck Simulator 2 and TML Bus Simulator.
 
----
+## Requirements
 
-## Background
+- x86_64 Linux
+- `curl`
+- `winetricks` 20260125 or newer
+- `git`, only for plugins hosted somewhere other than GitHub
 
-SimHub and CrewChief are Windows applications. On Linux, Windows software is run using a compatibility layer called [Wine](https://www.winehq.org/). The catch is that sim racing games write their telemetry data (speed, gear, lap times, etc.) to a region of memory that Wine-hosted apps can't normally see.
+No system Wine is needed.
 
-This installer sets up everything needed to bridge that gap using **[Winecarte](https://github.com/srounce/winecarte)**. Winecarte has three components:
-
-- **Wine2Linux** runs in a Wine prefix and maps shared memory in either direction between the prefix and the Linux system. Multiple instances can be run in different prefixes to replicate shared memory across prefixes.
-- **Winehub**, which runs against a 'target' (non-game, eg. SimHub/CrewChief/etc.) prefix and works by detecting games running in their own separate prefixes. Upon detection it starts an instance of Wine2Linux in the target prefix to map shared memory files from Linux into the Wine environment.
-- **winecarte-run**, wraps the execution of a Proton game and starts a Wine2Linux instance in the game's prefix to export data from the game to the Linux environment. Optional now that injection is automatic.
-
----
-
-## Prerequisites
-
-Before running the installer, make sure the following are installed on your system. If you're not sure how to install them, search for instructions for your specific Linux distribution (e.g. Ubuntu, Fedora, Arch).
-
-- **curl** — for downloading files (usually pre-installed)
-- **unzip** — for extracting downloaded archives (usually pre-installed)
-
-The installer ships its own Wine build, so you don't need Wine installed. On NixOS its runtime libraries and dynamic loader are fetched from a pinned nixpkgs revision and wired up automatically; no extra system configuration is needed.
-
----
-
-## Installation
-
-> **Important:** Choose where you want to keep this folder before running the installer. The install location gets baked into the desktop launchers for SimHub and CrewChief. If you move the folder later, just re-run `install.sh` from the new location to fix everything up.
-
-Quickest way, run this in a terminal:
+## Install
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/srounce/linux-simracing-utils/master/install.sh | bash
 ```
 
-It asks where to install (default `~/linux-simracing-utils`) and puts a copy of `install.sh` there for re-runs and updates. Then skip to step 4.
+This downloads the `lsu` binary to `~/.local/bin`, checks it against the release's `SHA256SUMS` and runs `lsu install`. It depends on a tagged release, and none has been published yet. Until one is, build from source or use the flake.
 
-To pick the programs up front instead of from the menu, pass `--modules` through to the installer:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/srounce/linux-simracing-utils/master/install.sh | bash -s -- --modules simhub,crewchief
-```
-
-To install from a clone instead:
-
-1. Open a terminal and download the installer:
-
-   ```bash
-   git clone https://github.com/srounce/linux-simracing-utils
-   ```
-
-   If you don't have `git`, you can also download a ZIP from GitHub and extract it.
-
-2. Move into the folder:
-
-   ```bash
-   cd linux-simracing-utils
-   ```
-
-3. Run the installer:
-
-   ```bash
-   bash install.sh
-   ```
-
-4. Follow the prompts. The installer asks which Wine channel to use (press Enter for the default, see [Wine channel](#wine-channel)), then shows a menu of programs to install:
-
-   ```
-   Programs to install or update:
-      1) [ ] SimHub                   not installed
-              Dashboards, overlays, bass shakers and motion
-      2) [ ] CrewChief                not installed
-              Spotter and virtual race engineer
-      3) [ ] MOZA Pit House           not installed
-              Settings and firmware for MOZA wheelbases, wheels and pedals
-   Numbers to toggle (e.g. 1 3), a for all, n for none, Enter to continue:
-   ```
-
-   Type the numbers of the programs you want, then press Enter. Programs that are already installed start out ticked.
-
-The installer always sets up its own Wine build, a dedicated Wine environment (so these programs don't interfere with any other Wine applications you might have) and Winecarte. Each program is then installed by its own small script, a *module*, which the installer downloads the first time you pick it.
-
----
-
-## Setting up your games
-
-Winecarte injection is automatic, so games need no setup. Launch them from Steam as normal.
-
-If you previously added `winecarte-run %command%` to a game's Steam launch options, you can remove it. `winecarte-run` is now optional.
-
----
-
-## Using SimHub and CrewChief
-
-Once installation is complete, SimHub and CrewChief will appear in your application menu (the same place you launch other apps). Launch them from there as normal.
-
-Winehub starts automatically in the background when you open either app, bridging the game's shared memory into Wine so SimHub and CrewChief can read the telemetry. It shuts down cleanly when you close the apps. You don't need to do anything special to make it work.
-
-The application menu and desktop entries always start this project's Wine by its full path, never whichever `wine` comes first on your `PATH`. Wine's own launcher writer can't do that, so it is switched off in the Wine environment, and the launchers are written by `install.sh` instead. When an app saves a new shortcut while it runs, for example during an update, its launcher appears once every program in the Wine environment has closed, if one of them was started through winehub. You can also write them straight away with `bin/lsu-update-launchers`. After a session it logs to `log/launchers.log`.
-
----
-
-## Updating
-
-Re-run the installer at any time to update to the latest versions:
+With nix:
 
 ```bash
-bash install.sh
+nix run github:srounce/linux-simracing-utils -- install
 ```
 
-Wine, the Wine environment and Winecarte are always brought up to date. In the program menu, installed programs start out ticked and show whether an update is available. A ticked program that is already up to date is offered as a reinstall/repair instead, and pressing Enter skips it, so a re-run costs nothing if you only need the launchers fixing up. Untick a program to leave it alone this run. Unticking does not uninstall it.
-
-To run without any prompts, set `UNATTENDED=1`. That installs what `--modules` names, or, without `--modules`, updates the programs that are already installed:
+From source, with nix providing the toolchain:
 
 ```bash
-UNATTENDED=1 bash install.sh
-UNATTENDED=1 bash install.sh --modules simhub,crewchief
+git clone https://github.com/srounce/linux-simracing-utils
+cd linux-simracing-utils
+nix develop -c cargo build --release
+./target/release/lsu install
 ```
 
-To follow Winecarte prereleases, or to pin a specific release:
+`lsu install` sets up Wine, the prefix and Winecarte. It asks which Wine channel to follow (see [Wine channel](#wine-channel)). Programs are added afterwards:
 
 ```bash
-LSU_WINECARTE_PRERELEASE=1 bash install.sh
-LSU_WINECARTE_VERSION=v0.4.0 bash install.sh
+lsu plugin list
+lsu plugin add simhub
+lsu plugin add crewchief
 ```
 
-To have the installer, and the modules it downloads, update from a branch other than master:
+## Using the programs
+
+Installed programs appear in your application menu. Their launchers call `lsu run`, which starts the program in the prefix together with winehub. Winehub detects running games and maps their telemetry into the prefix, and stops when the last program in the prefix exits.
+
+Games need no setup. Launch them from Steam as normal. If a game's launch options still contain `winecarte-run %command%`, you can remove it.
+
+## Commands
 
 ```bash
-LSU_BRANCH=my-feature bash install.sh
+lsu install                      # install or update Wine, the prefix and Winecarte, then update installed plugins
+lsu plugin list                  # published plugins and what is installed
+lsu plugin add <id|source>       # fetch a plugin and run its install step
+lsu plugin update [id...]        # fetch again and rerun the install step, all plugins when none is named
+lsu plugin remove <id>           # run the plugin's remove step, then delete the plugin
+lsu do <id> [action] [args]      # status, fixup or an action the plugin declares. Lists them when none is named
+lsu run <program> [args]         # start a Windows program in the prefix with winehub
+lsu wine <args>                  # the bundled Wine in the prefix, without winehub: lsu wine winecfg
+lsu wineserver <args>            # the bundled wineserver: lsu wineserver -k stops every program in the prefix
+lsu hidraw add <vid> <pid>       # expose a USB device to Wine through hidraw instead of SDL
+lsu hidraw remove <vid> <pid>
+lsu fix launchers                # write missing launchers and repoint all of this install's launchers
+lsu fix migrate                  # move a portable install into the XDG directories
+lsu self-update [--check]        # replace lsu with the newest release
 ```
 
-The installed copy of `install.sh` keeps that branch as its default, so later runs follow it without setting `LSU_BRANCH` again. `LSU_REPO=owner/linux-simracing-utils` does the same for a fork.
+Every command takes `--target-dir DIR` to work on a portable install, and `--tui` (or `LSU_UI=tui`) for a full-screen interface. `--tui` needs a terminal.
+
+`lsu install` and a bare `lsu plugin update` skip a plugin whose installed version already matches the available one. Naming the plugin always reruns its install step.
+
+`lsu plugin remove` refuses while another installed plugin depends on the one named. `--force` deletes a plugin whose remove step fails.
+
+`lsu hidraw` takes 4-digit hex IDs with or without `0x`, as `lsusb` prints them. The change applies when the wineserver next starts. If one is running, `lsu` asks before restarting it, and `NO_RESTART=1` never restarts it.
+
+`lsu self-update` refuses when `lsu` is in the nix store or in a folder you cannot write to.
+
+### Plugin sources
+
+`lsu plugin add` takes an id from `lsu plugin list` or a source outside that list:
+
+```bash
+lsu plugin add https://example.org/group/some-plugin#v2    # git URL, with an optional branch or tag
+lsu plugin add https://example.org/some-plugin.tar.gz      # .tar.gz, .tgz, .tar.xz or .zip, by URL or path
+lsu plugin add /path/to/plugin                             # a folder, copied
+lsu plugin add --link /path/to/plugin                      # a folder, linked
+```
+
+A plugin runs its own code as your user, so `lsu` shows a source outside the list and asks first. `--yes` skips the question and is required with `UNATTENDED=1`.
+
+`lsu plugin update <id>#<ref>` moves a plugin from a git repository to another branch or tag.
+
+### Launchers
+
+Launchers start this install's Wine through `lsu run`. Wine's own launcher writer is switched off in the prefix, because it would point them at whichever `wine` is first on `PATH`.
+
+When a program saves a new shortcut, for example during an update, its launcher is written once every program in the prefix has closed. `lsu fix launchers` writes them straight away. It also repairs launchers after `lsu` or a portable install folder has moved.
+
+## Where things live
+
+When `lsu` is on `PATH`:
+
+```
+~/.local/share/linux-simracing-utils/    bin/, var/ (Wine), pfx/ (the prefix), plugins/
+~/.local/state/linux-simracing-utils/    logs
+~/.config/linux-simracing-utils/lsu.conf settings
+```
+
+`XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` are honoured.
+
+When `lsu` is not on `PATH`, or with `--target-dir` or `TARGET_DIR`, the install is portable: one folder holding `bin/`, `var/` (with `lsu.conf`), `pfx/`, `plugins/` and `log/`. The default folder is `~/linux-simracing-utils`, and `lsu install` asks for it. Launchers then name the folder, and `lsu` by absolute path when it is not on `PATH`.
+
+### Coming from install.sh
+
+An install made by the old `install.sh` is a portable install in `~/linux-simracing-utils`, and `lsu` keeps using it in place. The first `lsu install` finds the programs already in the prefix and records their plugins, repoints the launchers at `lsu run` and removes the old helper scripts.
+
+With `lsu` on `PATH`, `lsu install` offers once to move that install into the XDG directories. `lsu fix migrate` does it later, and `lsu --target-dir DIR fix migrate` moves any portable install. It refuses while programs are running in the prefix.
+
+## Settings
+
+| Variable | Effect |
+| --- | --- |
+| `UNATTENDED=1` | No questions. Defaults are used |
+| `DEBUG=1` | Verbose Wine output |
+| `TARGET_DIR` | Same as `--target-dir` |
+| `LSU_UI=tui` | Same as `--tui` |
+| `NO_RESTART=1` | `lsu hidraw` never restarts a running wineserver |
+| `LSU_WINE_CHANNEL` | `prerelease` or `release` |
+| `LSU_WINE_VERSION` | A sangria release tag to pin, or `latest` to follow the channel |
+| `LSU_WINE_REPO` | GitHub repository to take Wine releases from. Default `srounce/wine` |
+| `LSU_WINECARTE_VERSION` | A Winecarte release tag to pin, for this run |
+| `LSU_WINECARTE_PRERELEASE=1` | Take the newest Winecarte release of any kind, for this run |
+| `LSU_REPO`, `LSU_BRANCH` | Where the plugin list and releases come from. Default `srounce/linux-simracing-utils`, `master` |
+| `LSU_PLUGIN_INDEX` | Same as `--plugin-index`: read the plugin list from a local file |
+
+The `LSU_WINE_*` settings are saved in `lsu.conf` and apply to later runs.
 
 ### Wine channel
 
-The installer uses its own Wine build, [sangria](https://github.com/srounce/wine). It asks which channel to follow on every interactive run, with your last choice as the default:
+`lsu install` asks which channel to follow, with your last choice as the default:
 
 - **prerelease** (default): the newest build, prereleases included.
-- **release**: full releases only. These change less often, but some programs need a newer Wine than the latest full release (see [MOZA Pit House](#moza-pit-house)).
+- **release**: full releases only.
 
-Switching to an older Wine than the one installed asks before downgrading, because programs in the Wine environment may not work with an older Wine.
-
-To choose without being asked:
+Moving to an older Wine than the one installed asks first, because the prefix may not work with it.
 
 ```bash
-LSU_WINE_CHANNEL=release bash install.sh
+LSU_WINE_CHANNEL=release lsu install
+LSU_WINE_VERSION=sangria-11.18-pre3 lsu install
+LSU_WINE_VERSION=latest lsu install
 ```
 
-To pin a specific Wine release instead of following a channel:
+## NixOS
+
+The Wine release is a generic build. On NixOS `lsu` fetches its libraries, glibc and patchelf from a pinned nixpkgs revision, sets the loader of Wine's executables and writes wrappers in `bin/` that add the libraries. This needs `nix` with network access during `lsu install`. No nix-ld or system Wine is used.
+
+## Writing a plugin
+
+A plugin is a folder with a `plugin.toml` and the program it names, in any language. `lsu` runs that program with a verb (`status`, `install`, `fixup`, `remove`, or an action the manifest declares) and talks to it over a JSON protocol.
+
+[`plugins/example/`](plugins/example/) is a working template, and the header of `example.sh` documents the contract. Bash plugins use the [lsu-bash library](https://github.com/SimRacingOnLinux/lsu-lib-bash).
 
 ```bash
-LSU_WINE_VERSION=sangria-11.18-pre3 bash install.sh
+cp -r plugins/example ~/my-plugin        # then change id in its plugin.toml
+lsu plugin add --link ~/my-plugin
+lsu do <id> status
 ```
 
-`LSU_WINE_VERSION=latest` removes the pin and returns to the channel.
+`plugin.toml` fields beyond `id`, `name`, `description` and `exec`:
 
-`LSU_WINE_REPO=owner/repo` takes Wine releases from another GitHub repository. The default is `srounce/wine`.
+- `kind`: `"program"` (the default) installs something into the prefix. `"library"` is code for other plugins. It has no steps, and several versions can be installed side by side.
+- `depends`: plugins to install first. An id means a published plugin. A source, such as `"https://github.com/SimRacingOnLinux/lsu-lib-bash#v1"`, means that exact one. `lsu helper dep <id>` prints the folder of the copy the calling plugin named.
+- `min_wine`: the oldest Wine it runs on.
+- `[actions.<name>]`: extra things it can do, run as `lsu do <id> <name>`.
 
-These settings are kept in `var/lsu.conf` and apply to later runs too. Pins kept in `install.sh` by older versions of the installer are moved there automatically.
+`lsu` tells plugins with the same id apart by where they came from. The full name is `<id>@<origin>#<ref>`, for example `simhub@github.com/SimRacingOnLinux/lsu-plugin-simhub#v1`. The short id works wherever it is unambiguous.
 
----
-
-## If you move the folder
-
-Re-run the installer from the new location:
-
-```bash
-bash install.sh
-```
-
-This will also fix up the desktop launchers for the installed programs to point to the new location.
-
----
-
-## Directory layout
-
-```
-install.sh       # the installer
-lib/             # code shared by the installer and the modules
-modules/         # one install script per program, downloaded when first picked
-modules/local/   # your own modules (see below)
-bin/             # helper scripts and tools (created by the installer)
-pfx/             # the Wine environment (created by the installer)
-var/             # Wine, settings (lsu.conf) and other installer state
-log/             # install and runtime logs (created by the installer)
-```
-
----
-
-## Writing a module
-
-Each program the installer offers is a module: a bash script in `modules/` that the installer runs as `<id>.sh status`, `<id>.sh install` and so on, and that reports back through its exit status and a few `key=value` results. [`modules/example.sh`](modules/example.sh) is a working template, and its header describes the whole contract.
-
-To add your own:
-
-1. Copy `modules/example.sh` to `modules/local/<id>.sh` in your install folder, where `<id>` is a short lower-case name.
-2. Set `LSU_MODULE_ID` to the same `<id>`, give it a name and description, and fill in the `module_status` and `module_install` functions.
-3. Re-run `install.sh`. Your module appears in the menu, marked `(local)`.
-
-The installer never touches `modules/local/`, so updates won't overwrite your module. A local module with the same id as a published one replaces it. Modules also run on their own, which is handy while writing one:
-
-```bash
-bash modules/local/<id>.sh status
-bash modules/local/<id>.sh install
-```
-
-To share a module with everyone, open a pull request that adds it to `modules/` and gives it a line in `modules/index`.
-
----
+To publish a plugin, open a pull request that adds a line to [`plugins/index`](plugins/index).
 
 ## Troubleshooting
 
-Not receiving telemetry after an update? Re-run `install.sh` to repair the desktop launcher entries in the prefix.
+Not receiving telemetry after an update? Run `lsu install`, which repairs the launchers.
 
-Install logs are saved to the `log/` folder inside the project directory. The installer ends with a summary of what each program's module did. If something goes wrong during installation, check the relevant log file there for details.
-
-If you need to debug runtime issues, you can enable verbose output by setting `DEBUG=1` before running any of the scripts:
-
-```bash
-DEBUG=1 bash install.sh
-```
-
----
+Logs are in `log/` of a portable install, or in `~/.local/state/linux-simracing-utils/`: `install.log`, `prefix_setup.log`, `winehub.log`, `launchers.log` and the plugins' own. `DEBUG=1` adds Wine debug output.
 
 ## Related projects
 
-- **[SimHub_on_Linux](https://github.com/srlemke/SimHub_on_Linux)** by [@srlemke](https://github.com/srlemke) — Provided initial inspiration for this project and was a helpful reference for various aspects of the processes involved. Big shoutout to @srlemke for his work on this.
+[SimHub_on_Linux](https://github.com/srlemke/SimHub_on_Linux) by [@srlemke](https://github.com/srlemke) provided the initial inspiration for this project and was a helpful reference.
