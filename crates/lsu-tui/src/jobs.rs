@@ -316,12 +316,14 @@ pub fn facts(env: &Env) -> Facts {
     let Ok((layout, _)) = layout::resolve(env.target().as_deref()) else {
         return Facts {
             lsu: lsu.is_some(),
-            location: "the install folder cannot be read".to_owned(),
             ..Facts::default()
         };
     };
     let installed = layout.is_install();
     let folder = layout.target.display().to_string();
+    let wine = version_file(&layout.wine_dir().join(".wine-version"));
+    let winecarte = version_file(&layout.bin.join(".winecarte-version"));
+    let on_path = lsu.is_some() && layout::on_path();
 
     let mut details = vec![
         (
@@ -341,18 +343,12 @@ pub fn facts(env: &Env) -> Facts {
             .to_owned(),
         ),
         ("Settings".to_owned(), layout.conf().display().to_string()),
-        (
-            "Wine".to_owned(),
-            version_file(&layout.wine_dir().join(".wine-version")),
-        ),
-        (
-            "Winecarte".to_owned(),
-            version_file(&layout.bin.join(".winecarte-version")),
-        ),
+        ("Wine".to_owned(), wine.clone()),
+        ("Winecarte".to_owned(), winecarte.clone()),
         (
             "lsu".to_owned(),
             match &lsu {
-                Some(exe) if layout::on_path() => format!("{}, on PATH", exe.display()),
+                Some(exe) if on_path => format!("{}, on PATH", exe.display()),
                 Some(exe) => format!("{}, not on PATH", exe.display()),
                 None => "not found".to_owned(),
             },
@@ -366,11 +362,15 @@ pub fn facts(env: &Env) -> Facts {
     Facts {
         installed,
         lsu: lsu.is_some(),
-        location: if installed {
-            folder
-        } else {
-            "no install yet".to_owned()
-        },
+        lsu_on_path: on_path,
+        folder,
+        layout: match layout.kind {
+            Kind::Xdg => "XDG directories",
+            Kind::Portable => "portable folder",
+        }
+        .to_owned(),
+        wine,
+        winecarte,
         details,
     }
 }
