@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/lsu-core", "crates/lsu"]
+members = ["crates/lsu-core", "crates/lsu", "crates/lsu-tui"]
 
 [workspace.package]
 version = "0.1.0"

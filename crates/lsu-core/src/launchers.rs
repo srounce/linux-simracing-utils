@@ -117,8 +117,8 @@ fn exec_quote(text: &str) -> String {
 /// and for a portable one `lsu --target-dir "<dir>"`. An lsu that is not on
 /// PATH is named by its full path.
 fn lsu_command(layout: &Layout) -> String {
-    let lsu = match std::env::current_exe() {
-        Ok(exe) if !layout::on_path() => exec_quote(&exe.display().to_string()),
+    let lsu = match layout::lsu_exe() {
+        Some(exe) if !layout::on_path() => exec_quote(&exe.display().to_string()),
         _ => "lsu".to_owned(),
     };
     match layout.kind {

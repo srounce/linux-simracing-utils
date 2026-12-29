@@ -1,11 +1,12 @@
-//! `lsu self-update`: replaces the running executable with the newest release.
+//! `lsu self-update`: replaces the running executable, and the release's
+//! other program when it sits next to it, with the newest release.
 
 use std::cmp::Ordering;
 use std::ffi::CString;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context as _, Result};
 
@@ -14,6 +15,8 @@ use crate::{net, version};
 
 /// The release asset for the one platform the bundled Wine supports.
 pub const ASSET: &str = "lsu-x86_64-linux";
+/// Each program a release ships, with its asset.
+const PROGRAMS: [(&str, &str); 2] = [("lsu", ASSET), ("lsu-tui", "lsu-tui-x86_64-linux")];
 const SUMS: &str = "SHA256SUMS";
 const DEFAULT_REPO: &str = "srounce/linux-simracing-utils";
 
@@ -63,6 +66,16 @@ fn replace(new: &Path, sums: &str, exe: &Path) -> Result<()> {
     fs::rename(new, exe).with_context(|| format!("replacing {}", exe.display()))
 }
 
+/// The release's programs that sit in `dir`, each with its asset. Whichever
+/// one runs the update, lsu and lsu-tui stay the same version.
+fn programs_in(dir: &Path) -> Vec<(PathBuf, &'static str)> {
+    PROGRAMS
+        .iter()
+        .map(|(name, asset)| (dir.join(name), *asset))
+        .filter(|(installed, _)| installed.is_file())
+        .collect()
+}
+
 /// `Ok(false)` only with `check`, when a newer release exists.
 pub fn run(ui: &dyn Frontend, check: bool) -> Result<bool> {
     let repo = repo();
@@ -95,11 +108,23 @@ pub fn run(ui: &dyn Frontend, check: bool) -> Result<bool> {
     let staging = tempfile::Builder::new()
         .prefix(".lsu-update.")
         .tempdir_in(dir)?;
-    let new = staging.path().join(ASSET);
-    net::download(&format!("{base}/{ASSET}"), &new)?;
     let sums = net::get_string(&format!("{base}/{SUMS}"))
         .with_context(|| format!("downloading {base}/{SUMS}"))?;
-    replace(&new, &sums, &exe)?;
+
+    // All are fetched before any is replaced.
+    let mut fetched = Vec::new();
+    for (installed, asset) in programs_in(dir) {
+        let new = staging.path().join(asset);
+        net::download(&format!("{base}/{asset}"), &new)?;
+        net::verify_checksum(&new, &sums)?;
+        fetched.push((new, installed));
+    }
+    if fetched.is_empty() {
+        bail!("Neither lsu nor lsu-tui is in {}.", dir.display());
+    }
+    for (new, installed) in &fetched {
+        replace(new, &sums, installed)?;
+    }
 
     ui.message(Level::Success, &format!("lsu is now {latest}."));
     Ok(true)
@@ -118,6 +143,19 @@ mod tests {
         assert!(!is_newer("v0.1.0", "0.2.0"));
         assert!(!is_newer("v0.2.0-pre1", "0.2.0"));
         assert!(!is_newer("nightly", "0.1.0"));
+    }
+
+    #[test]
+    fn updates_the_programs_that_are_installed_together() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(programs_in(dir.path()).is_empty());
+
+        fs::write(dir.path().join("lsu"), "").unwrap();
+        assert_eq!(programs_in(dir.path()), [(dir.path().join("lsu"), ASSET)]);
+
+        fs::write(dir.path().join("lsu-tui"), "").unwrap();
+        let assets: Vec<_> = programs_in(dir.path()).into_iter().map(|p| p.1).collect();
+        assert_eq!(assets, [ASSET, "lsu-tui-x86_64-linux"]);
     }
 
     #[test]

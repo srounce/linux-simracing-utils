@@ -1,4 +1,5 @@
-//! What the screen shows and how keys change it. Nothing here touches a
+//! The view of a running action: its log, progress, summary and prompts,
+//! and how keys change it. Nothing here touches a
 //! real terminal, so it is tested against ratatui's in-memory backend.
 
 use std::collections::VecDeque;
@@ -76,6 +77,8 @@ struct Progress {
 
 #[derive(Default)]
 pub struct State {
+    /// What is running, shown in the title bar.
+    title: String,
     log: VecDeque<LogLine>,
     /// Screen lines between the bottom of the log and the bottom of the
     /// view. Zero follows new output.
@@ -93,7 +96,7 @@ pub struct State {
 /// Text made safe to draw: escape sequences and control characters would
 /// otherwise reach the terminal. A carriage return keeps what follows it,
 /// as a terminal would show.
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     let text = text.rsplit('\r').next().unwrap_or_default();
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -161,11 +164,11 @@ fn level_style(level: Option<Level>) -> Style {
     }
 }
 
-fn highlight() -> Style {
+pub(crate) fn highlight() -> Style {
     Style::new().add_modifier(Modifier::REVERSED)
 }
 
-fn centred(area: Rect, width: u16, height: u16) -> Rect {
+pub(crate) fn centred(area: Rect, width: u16, height: u16) -> Rect {
     let width = width.min(area.width);
     let height = height.min(area.height);
     Rect {
@@ -177,7 +180,7 @@ fn centred(area: Rect, width: u16, height: u16) -> Rect {
 }
 
 /// The first row to show so that `cursor` is inside a window of `height`.
-fn window_start(cursor: usize, len: usize, height: usize) -> usize {
+pub(crate) fn window_start(cursor: usize, len: usize, height: usize) -> usize {
     if len <= height {
         0
     } else {
@@ -188,9 +191,18 @@ fn window_start(cursor: usize, len: usize, height: usize) -> usize {
 }
 
 impl State {
+    /// An empty view for the action called `title`.
+    pub fn titled(title: &str) -> Self {
+        Self {
+            title: title.to_owned(),
+            ..Self::default()
+        }
+    }
+
     pub fn push(&mut self, level: Option<Level>, text: &str) {
         if level == Some(Level::Heading) {
-            self.heading = clean(text.trim());
+            // Plugins draw their headings as `== Name ==`.
+            self.heading = clean(text.trim().trim_matches('=').trim());
             self.progress = None;
             self.push_line(None, String::new());
         }
@@ -225,14 +237,6 @@ impl State {
 
     pub fn set_prompt(&mut self, prompt: Prompt) {
         self.prompt = Some(prompt);
-    }
-
-    pub fn summary(&self) -> &[SummaryRow] {
-        &self.summary
-    }
-
-    pub fn log(&self) -> impl Iterator<Item = &LogLine> {
-        self.log.iter()
     }
 
     fn scroll_by(&mut self, lines: isize) {
@@ -389,7 +393,7 @@ impl State {
 
     fn hints(&self) -> &'static str {
         match &self.prompt {
-            None => "PgUp/PgDn scroll  End follow  Ctrl-C stop",
+            None => "PgUp/PgDn scroll  End follow  Ctrl-C stop and quit",
             Some(Prompt::Confirm { .. }) => {
                 "y yes  n no  Enter accept  Esc default  PgUp/PgDn scroll"
             }
@@ -402,7 +406,7 @@ impl State {
             Some(Prompt::Select { .. }) => {
                 "Up/Down move  Space toggle  a all  n none  Enter accept  Esc keep"
             }
-            Some(Prompt::Finished) => "Finished.  Enter or q close  PgUp/PgDn scroll",
+            Some(Prompt::Finished) => "Finished.  Enter or q back  PgUp/PgDn scroll",
         }
     }
 
@@ -631,11 +635,10 @@ impl State {
         .areas(area);
 
         let bar = Style::new().add_modifier(Modifier::REVERSED);
-        let heading = if self.heading.is_empty() {
-            " lsu".to_owned()
-        } else {
-            format!(" lsu  {}", self.heading)
-        };
+        let heading = [self.title.as_str(), self.heading.as_str()]
+            .iter()
+            .filter(|part| !part.is_empty())
+            .fold(" lsu-tui".to_owned(), |bar, part| format!("{bar}  {part}"));
         frame.render_widget(Paragraph::new(heading).style(bar), title);
 
         self.draw_log(frame, log);
@@ -777,7 +780,7 @@ mod tests {
 
         state.push(Some(Level::Heading), "SimHub");
         let rows = screen(&mut state, 40, 6);
-        assert_eq!(rows[0], " lsu  SimHub");
+        assert_eq!(rows[0], " lsu-tui  SimHub");
         assert!(!rows.iter().any(|row| row.contains("downloading")));
 
         state.set_progress("step", Some(2), None);

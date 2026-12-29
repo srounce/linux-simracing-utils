@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Downloads lsu into ~/.local/bin and runs `lsu install` with the arguments
-# given:
+# Downloads lsu and lsu-tui into ~/.local/bin and runs `lsu install` with the
+# arguments given:
 #   curl -fsSL https://raw.githubusercontent.com/srounce/linux-simracing-utils/master/install.sh | bash
 set -euo pipefail
 
 repo="${LSU_REPO:-srounce/linux-simracing-utils}"
 base="${LSU_RELEASE_URL:-https://github.com/${repo}/releases/latest/download}"
-asset="lsu-x86_64-linux"
 bindir="${HOME}/.local/bin"
 
 if [[ "$(uname -m)" != "x86_64" ]]; then
@@ -18,12 +17,21 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 echo "Downloading lsu..."
-curl -fsSL -o "${tmp}/${asset}" "${base}/${asset}"
 curl -fsSL -o "${tmp}/SHA256SUMS" "${base}/SHA256SUMS"
-(cd "$tmp" && sha256sum --check --ignore-missing --quiet SHA256SUMS)
+for program in lsu lsu-tui; do
+  curl -fsSL -o "${tmp}/${program}-x86_64-linux" "${base}/${program}-x86_64-linux"
+  # A file the list does not name would pass the check below unverified.
+  grep -q " [ *]${program}-x86_64-linux\$" "${tmp}/SHA256SUMS" || {
+    echo "The release has no checksum for ${program}." >&2
+    exit 1
+  }
+done
+(cd "$tmp" && sha256sum --check --quiet SHA256SUMS)
 
-install -Dm755 "${tmp}/${asset}" "${bindir}/lsu"
-echo "Installed ${bindir}/lsu"
+for program in lsu lsu-tui; do
+  install -Dm755 "${tmp}/${program}-x86_64-linux" "${bindir}/${program}"
+  echo "Installed ${bindir}/${program}"
+done
 
 case ":${PATH}:" in
   *":${bindir}:"*) ;;

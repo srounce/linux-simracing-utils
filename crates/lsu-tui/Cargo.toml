@@ -1,0 +1,15 @@
+[package]
+name = "lsu-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+libc = "0.2"
+lsu-core = { path = "../lsu-core" }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+tempfile = "3"
+unicode-width = "0.2"

@@ -228,6 +228,15 @@ fn rebuild(to: &Layout, ui: &dyn Frontend, unattended: bool) -> Result<()> {
     Ok(())
 }
 
+/// The portable install to move: the folder that was named, else the default
+/// one.
+pub fn source(target_dir: Option<&Path>) -> Result<Layout> {
+    Ok(Layout::portable(match target_dir {
+        Some(dir) => layout::normalise_target(dir)?,
+        None => layout::default_portable(),
+    }))
+}
+
 /// Moves the portable install `from` into the XDG directories and returns
 /// its new layout. An error means nothing was moved.
 pub fn run(from: Layout, ui: &dyn Frontend, unattended: bool) -> Result<Layout> {

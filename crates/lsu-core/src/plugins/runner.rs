@@ -68,9 +68,7 @@ pub fn parse_results(text: &str) -> HashMap<String, String> {
 fn base_command(ctx: &Ctx, program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut cmd = ctx.cmd(program);
     // Plugins call back into lsu, which need not be on the user's PATH.
-    if let Some(dir) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+    if let Some(dir) = crate::layout::lsu_exe().and_then(|exe| exe.parent().map(Path::to_path_buf))
     {
         cmd.env("PATH", format!("{}:{}", ctx.path_env(), dir.display()));
     }

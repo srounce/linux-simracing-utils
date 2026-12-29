@@ -68,6 +68,12 @@ fn read_list(ctx: &Ctx) -> Result<Option<Vec<String>>> {
     Ok(if ok { parse_list(&output) } else { None })
 }
 
+/// The devices in the list now, as `vid:pid`.
+pub fn list(ctx: &Ctx) -> Result<Vec<String>> {
+    prefix::settle_registry(ctx);
+    Ok(read_list(ctx)?.unwrap_or_default())
+}
+
 fn has_entry(list: &[String], entry: &str) -> bool {
     list.iter().any(|e| e.eq_ignore_ascii_case(entry))
 }

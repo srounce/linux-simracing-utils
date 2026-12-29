@@ -20,7 +20,6 @@ macro_rules! eprintln {
 }
 
 mod cli;
-mod tui;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -29,7 +28,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use lsu_core::frontend::{Frontend, Level};
 use lsu_core::install::{self, Options};
-use lsu_core::{action, hidraw, launchers, layout, migrate, run, session};
+use lsu_core::{action, hidraw, layout, migrate, run, session};
 
 #[derive(Parser)]
 #[command(name = "lsu", version, about = "Sim racing utilities for Linux")]
@@ -43,11 +42,6 @@ struct Args {
     /// fetching it, for working on the list
     #[arg(long, global = true, env = "LSU_PLUGIN_INDEX", value_name = "FILE")]
     plugin_index: Option<PathBuf>,
-
-    /// Use the full-screen interface, as does LSU_UI=tui. Needs a terminal
-    #[arg(long, global = true)]
-    tui: bool,
-
     #[command(subcommand)]
     command: Command,
 }
@@ -223,19 +217,11 @@ fn shell_quote(text: &str) -> String {
 
 fn print_env(target_dir: Option<&Path>) -> anyhow::Result<bool> {
     let (layout, _) = layout::resolve(target_dir)?;
-    let path = |p: &Path| shell_quote(&p.display().to_string());
-    println!("LSU_TARGET_DIR={}", path(&layout.target));
-    println!("LSU_BINDIR={}", path(&layout.bin));
-    println!("LSU_VARDIR={}", path(&layout.var));
-    println!("LSU_LOGDIR={}", path(&layout.log));
-    println!("WINEPREFIX={}", path(&layout.pfx));
-    println!(
-        "LSU_LAUNCH={}",
-        shell_quote(&launchers::launch_command(&layout))
-    );
+    for (name, value) in session::env(&layout) {
+        println!("{name}={}", shell_quote(&value));
+    }
     Ok(true)
 }
-
 fn print_dep(target_dir: Option<&Path>, id: &str, from: Option<&Path>) -> anyhow::Result<bool> {
     let (layout, _) = layout::resolve(target_dir)?;
     let identity = std::env::var(lsu_core::plugins::runner::IDENTITY_ENV).ok();
@@ -244,42 +230,14 @@ fn print_dep(target_dir: Option<&Path>, id: &str, from: Option<&Path>) -> anyhow
     Ok(true)
 }
 
-fn migrate_from(target_dir: Option<&Path>) -> anyhow::Result<layout::Layout> {
-    Ok(layout::Layout::portable(match target_dir {
-        Some(dir) => layout::normalise_target(dir)?,
-        None => layout::default_portable(),
-    }))
-}
-
 fn flag(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| v == "1")
 }
 
-/// The full-screen frontend when it was asked for and can run, else the
-/// plain one. Commands that hand the terminal to Wine or print for a script
-/// to read always get the plain one.
-fn frontend(args: &Args) -> Box<dyn Frontend> {
-    let wanted = args.tui || std::env::var("LSU_UI").is_ok_and(|v| v == "tui");
-    let owns_terminal = matches!(
-        args.command,
-        Command::Run { .. }
-            | Command::Wine { .. }
-            | Command::Wineserver { .. }
-            | Command::WinehubManager
-            | Command::Helper { .. }
-    );
-    if wanted && !owns_terminal {
-        if let Some(tui) = tui::Tui::start(!flag("UNATTENDED")) {
-            return Box::new(tui);
-        }
-    }
-    Box::new(cli::Cli::new())
-}
-
 fn main() -> ExitCode {
     let args = Args::parse();
-    let frontend = frontend(&args);
-    let ui: &dyn Frontend = &*frontend;
+    let frontend = cli::Cli::new();
+    let ui: &dyn Frontend = &frontend;
     let target_dir = args.target_dir;
     let plugin_index = args.plugin_index;
     let plugins = |target_dir, plugin_index, command| {
@@ -354,7 +312,7 @@ fn main() -> ExitCode {
             .map(|()| true),
         Command::Fix {
             command: Fix::Migrate,
-        } => migrate_from(target_dir.as_deref())
+        } => migrate::source(target_dir.as_deref())
             .and_then(|from| migrate::run(from, ui, flag("UNATTENDED")))
             .map(|_| true),
         Command::Helper {

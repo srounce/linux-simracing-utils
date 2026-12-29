@@ -27,6 +27,20 @@ pub fn installed(target_dir: Option<&Path>) -> Result<Layout> {
     Ok(layout)
 }
 
+/// An install's paths under the names plugins know them by, as `lsu helper
+/// env` prints them.
+pub fn env(layout: &Layout) -> Vec<(&'static str, String)> {
+    let path = |p: &Path| p.display().to_string();
+    vec![
+        ("LSU_TARGET_DIR", path(&layout.target)),
+        ("LSU_BINDIR", path(&layout.bin)),
+        ("LSU_VARDIR", path(&layout.var)),
+        ("LSU_LOGDIR", path(&layout.log)),
+        ("WINEPREFIX", path(&layout.pfx)),
+        ("LSU_LAUNCH", crate::launchers::launch_command(layout)),
+    ]
+}
+
 pub fn open<'a>(
     layout: Layout,
     ui: &'a dyn Frontend,

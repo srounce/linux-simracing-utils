@@ -103,7 +103,20 @@ pub fn default_portable() -> PathBuf {
     home().join(APP)
 }
 
-/// True when the `lsu` a shell or a desktop launcher would find is this one.
+/// The `lsu` program that launchers and plugins call: this executable when
+/// it is lsu, else the lsu next to it, else the one on PATH. Other programs
+/// built on the core, such as lsu-tui, are never named in a launcher.
+pub fn lsu_exe() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    if exe.file_name().is_some_and(|name| name == "lsu") {
+        return Some(exe);
+    }
+    let dir = exe.parent()?.display().to_string();
+    which_in("lsu", &dir).or_else(|| which_in("lsu", &std::env::var("PATH").unwrap_or_default()))
+}
+
+/// True when the `lsu` a shell or a desktop launcher would find is the one
+/// `lsu_exe` gives.
 pub fn on_path() -> bool {
     // A plugin finds lsu through a PATH its host extended, so the host's own
     // answer is passed down.
@@ -113,8 +126,8 @@ pub fn on_path() -> bool {
         _ => {}
     }
     let path = std::env::var("PATH").unwrap_or_default();
-    match (which_in("lsu", &path), std::env::current_exe()) {
-        (Some(found), Ok(exe)) => same_file(&found, &exe),
+    match (which_in("lsu", &path), lsu_exe()) {
+        (Some(found), Some(exe)) => same_file(&found, &exe),
         _ => false,
     }
 }

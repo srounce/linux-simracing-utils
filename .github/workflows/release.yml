@@ -28,8 +28,9 @@ jobs:
         run: |
           mkdir dist
           cp result/bin/lsu dist/lsu-x86_64-linux
+          cp result/bin/lsu-tui dist/lsu-tui-x86_64-linux
           cd dist
-          sha256sum lsu-x86_64-linux > SHA256SUMS
+          sha256sum lsu-x86_64-linux lsu-tui-x86_64-linux > SHA256SUMS
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -38,5 +39,6 @@ jobs:
           case "$GITHUB_REF_NAME" in
             *-*) flags+=(--prerelease) ;;
           esac
-          gh release create "$GITHUB_REF_NAME" dist/lsu-x86_64-linux dist/SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" \
+            dist/lsu-x86_64-linux dist/lsu-tui-x86_64-linux dist/SHA256SUMS \
             --title "$GITHUB_REF_NAME" --generate-notes "${flags[@]}"

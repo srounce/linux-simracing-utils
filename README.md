@@ -19,7 +19,7 @@ No system Wine is needed.
 curl -fsSL https://raw.githubusercontent.com/srounce/linux-simracing-utils/master/install.sh | bash
 ```
 
-This downloads the `lsu` binary to `~/.local/bin`, checks it against the release's `SHA256SUMS` and runs `lsu install`. It depends on a tagged release, and none has been published yet. Until one is, build from source or use the flake.
+This downloads `lsu` and `lsu-tui` to `~/.local/bin`, checks them against the release's `SHA256SUMS` and runs `lsu install`. It depends on a tagged release, and none has been published yet. Until one is, build from source or use the flake.
 
 With nix:
 
@@ -36,6 +36,8 @@ nix develop -c cargo build --release
 ./target/release/lsu install
 ```
 
+All three give you both `lsu` and `lsu-tui`.
+
 `lsu install` sets up Wine, the prefix and Winecarte. It asks which Wine channel to follow (see [Wine channel](#wine-channel)). Programs are added afterwards:
 
 ```bash
@@ -43,6 +45,16 @@ lsu plugin list
 lsu plugin add simhub
 lsu plugin add crewchief
 ```
+
+## lsu-tui
+
+```bash
+lsu-tui
+```
+
+`lsu-tui` is the same thing behind full-screen menus, with no arguments to remember. Every command below is reachable from it: the install, the plugin list with add, update, remove and each plugin's actions, and under Tools the Wine programs, the wineserver, hidraw devices, launcher repair, migration and updating itself. It is keyboard only. The bottom line shows the keys of the screen you are on and `?` lists them all.
+
+It needs a terminal, and the `lsu` program next to it or on PATH, because launchers and plugins call `lsu`. It takes `--target-dir` and `--plugin-index` like `lsu`. For scripts, use `lsu`.
 
 ## Using the programs
 
@@ -66,10 +78,10 @@ lsu hidraw add <vid> <pid>       # expose a USB device to Wine through hidraw in
 lsu hidraw remove <vid> <pid>
 lsu fix launchers                # write missing launchers and repoint all of this install's launchers
 lsu fix migrate                  # move a portable install into the XDG directories
-lsu self-update [--check]        # replace lsu with the newest release
+lsu self-update [--check]        # replace lsu, and lsu-tui next to it, with the newest release
 ```
 
-Every command takes `--target-dir DIR` to work on a portable install, and `--tui` (or `LSU_UI=tui`) for a full-screen interface. `--tui` needs a terminal.
+Every command takes `--target-dir DIR` to work on a portable install.
 
 `lsu install` and a bare `lsu plugin update` skip a plugin whose installed version already matches the available one. Naming the plugin always reruns its install step.
 
@@ -127,7 +139,6 @@ With `lsu` on `PATH`, `lsu install` offers once to move that install into the XD
 | `UNATTENDED=1` | No questions. Defaults are used |
 | `DEBUG=1` | Verbose Wine output |
 | `TARGET_DIR` | Same as `--target-dir` |
-| `LSU_UI=tui` | Same as `--tui` |
 | `NO_RESTART=1` | `lsu hidraw` never restarts a running wineserver |
 | `LSU_WINE_CHANNEL` | `prerelease` or `release` |
 | `LSU_WINE_VERSION` | A sangria release tag to pin, or `latest` to follow the channel |

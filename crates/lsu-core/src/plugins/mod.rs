@@ -44,6 +44,26 @@ const BUILTIN_ACTIONS: &[(&str, &str)] = &[
     ("fixup", "Repair the install without updating it"),
 ];
 
+pub const LIBRARIES_HEADING: &str = "Libraries, the code plugins share:";
+
+/// One line of the plugin list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub id: String,
+    /// The plugin's name, or for a library its branch or tag.
+    pub label: String,
+    pub state: String,
+    /// What names it in a command: the short id for a published plugin,
+    /// else its full identity.
+    pub name: String,
+    /// `name` without a branch or tag.
+    pub base: String,
+    pub installed: bool,
+    pub library: bool,
+    /// What `lsu do` runs for it, each with what it does.
+    pub actions: Vec<(String, String)>,
+}
+
 /// When to fetch the plugin list before reading it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refresh {
@@ -1226,27 +1246,28 @@ impl<'a> Plugins<'a> {
         Ok(())
     }
 
-    /// `lsu plugin list`: the published plugins, then the installed ones the
-    /// list does not name.
-    pub fn list(&self) -> Result<()> {
+    /// The plugin list as data: the published programs, then the installed
+    /// ones the list does not name, then the libraries.
+    pub fn rows(&self) -> Vec<Row> {
         let ctx = self.ctx;
         prefix::settle_registry(ctx);
 
-        let mut lines = Vec::new();
+        let mut rows = Vec::new();
         let mut shown = vec![false; self.record.plugins.len()];
-        let describe = |installed: &Installed, listed: bool| -> String {
+        let describe = |installed: &Installed, listed: bool| -> (String, Vec<(String, String)>) {
             let identity = installed.identity();
-            let status = match self.program(&identity) {
+            let (status, actions) = match self.program(&identity) {
                 Ok(program) => {
                     let status = runner::run(ctx, &program, &identity, "status", &[], true);
-                    match status.get("installed") {
+                    let text = match status.get("installed") {
                         Some(version) => {
                             status_text(Some(&version), status.get("available").as_deref())
                         }
                         None => "added, nothing installed".to_owned(),
-                    }
+                    };
+                    (text, Self::actions(&program))
                 }
-                Err(_) => "its fetched copy is missing".to_owned(),
+                Err(_) => ("its fetched copy is missing".to_owned(), Vec::new()),
             };
             let mut notes = Vec::new();
             if !installed.reference.is_empty() {
@@ -1262,9 +1283,9 @@ impl<'a> Plugins<'a> {
                 notes.push("dependency".to_owned());
             }
             if notes.is_empty() {
-                status
+                (status, actions)
             } else {
-                format!("{status} ({})", notes.join(", "))
+                (format!("{status} ({})", notes.join(", ")), actions)
             }
         };
 
@@ -1277,37 +1298,51 @@ impl<'a> Plugins<'a> {
                 self.record.plugins.iter().position(|p| {
                     p.id == entry.id && p.origin == origin && p.kind == Kind::Program
                 });
-            let state = match installed {
+            let (state, actions) = match installed {
                 Some(i) => {
                     shown[i] = true;
                     describe(&self.record.plugins[i], true)
                 }
-                None => "not installed".to_owned(),
+                None => ("not installed".to_owned(), Vec::new()),
             };
-            lines.push(format!("  {:<12} {:<26} {state}", entry.id, entry.name));
+            rows.push(Row {
+                id: entry.id.clone(),
+                label: entry.name.clone(),
+                state,
+                name: entry.id.clone(),
+                base: entry.id.clone(),
+                installed: installed.is_some(),
+                library: false,
+                actions,
+            });
         }
 
         for (i, installed) in self.record.plugins.iter().enumerate() {
             if shown[i] {
                 continue;
             }
-            let name = self
+            let label = self
                 .program(&installed.identity())
                 .map_or_else(|_| installed.id.clone(), |program| program.manifest.name);
-            let state = describe(installed, false);
-            lines.push(format!("  {:<12} {:<26} {state}", installed.id, name));
+            let (state, actions) = describe(installed, false);
+            rows.push(Row {
+                id: installed.id.clone(),
+                label,
+                state,
+                name: installed.identity().to_string(),
+                base: format!("{}@{}", installed.id, installed.origin),
+                installed: true,
+                library: false,
+                actions,
+            });
         }
 
-        let libraries: Vec<&Installed> = self
+        for library in self
             .record
             .plugins
             .iter()
             .filter(|p| p.kind == Kind::Library)
-            .collect();
-        if !libraries.is_empty() {
-            lines.push("\nLibraries, the code plugins share:".to_owned());
-        }
-        for library in libraries {
+        {
             let mut needed_by: Vec<&str> = self
                 .record
                 .dependents(&library.identity())
@@ -1322,20 +1357,40 @@ impl<'a> Plugins<'a> {
             } else {
                 &library.reference
             };
-            lines.push(format!(
-                "  {:<12} {:<26} for {} (from {})",
-                library.id,
-                reference,
-                if needed_by.is_empty() {
-                    "nothing".to_owned()
-                } else {
-                    needed_by.join(", ")
-                },
-                library.origin
-            ));
+            rows.push(Row {
+                id: library.id.clone(),
+                label: reference.to_owned(),
+                state: format!(
+                    "for {} (from {})",
+                    if needed_by.is_empty() {
+                        "nothing".to_owned()
+                    } else {
+                        needed_by.join(", ")
+                    },
+                    library.origin
+                ),
+                name: library.identity().to_string(),
+                base: format!("{}@{}", library.id, library.origin),
+                installed: true,
+                library: true,
+                actions: Vec::new(),
+            });
+        }
+        rows
+    }
+
+    /// `lsu plugin list`.
+    pub fn list(&self) -> Result<()> {
+        let rows = self.rows();
+        let line = |row: &Row| format!("  {:<12} {:<26} {}", row.id, row.label, row.state);
+
+        let mut lines: Vec<String> = rows.iter().filter(|r| !r.library).map(line).collect();
+        if rows.iter().any(|r| r.library) {
+            lines.push(format!("\n{LIBRARIES_HEADING}"));
+            lines.extend(rows.iter().filter(|r| r.library).map(line));
         }
 
-        ctx.ui.message(
+        self.ctx.ui.message(
             Level::Plain,
             &if lines.is_empty() {
                 "No plugins are known. Add one by its source with `lsu plugin add`.".to_owned()

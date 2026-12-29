@@ -51,6 +51,39 @@ pub fn exec(target_dir: Option<&Path>, tool: &str, args: &[OsString]) -> Result<
     bail!("unable to start {}: {err}", program.display());
 }
 
+/// Starts Wine with `args` and returns at once, for a caller that keeps the
+/// terminal. The program's output goes to the log file returned, and it is
+/// in a process group of its own so a Ctrl-C for the caller does not end it.
+pub fn spawn_detached(layout: &Layout, args: &[OsString]) -> Result<PathBuf> {
+    fs::create_dir_all(&layout.log)?;
+    let path = layout.log.join("wine-program.log");
+    let log = File::create(&path)?;
+    let wine = layout.bin.join("wine");
+    let mut child = command(layout, &wine)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .process_group(0)
+        .spawn()
+        .with_context(|| format!("starting {}", wine.display()))?;
+    thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(path)
+}
+
+/// Stops the prefix's wineserver, and with it every program in the prefix.
+pub fn stop_wineserver(layout: &Layout) -> Result<()> {
+    let wineserver = layout.bin.join("wineserver");
+    command(layout, &wineserver)
+        .arg("-k")
+        .stdin(Stdio::null())
+        .status()
+        .with_context(|| format!("starting {}", wineserver.display()))?;
+    Ok(())
+}
+
 /// Runs Wine with `args` and returns its exit status. The first program in
 /// the prefix also starts the winehub manager, which outlives it.
 pub fn run(target_dir: Option<&Path>, args: &[OsString]) -> Result<i32> {
@@ -69,7 +102,8 @@ pub fn run(target_dir: Option<&Path>, args: &[OsString]) -> Result<i32> {
         .spawn()
         .with_context(|| format!("starting {}", wine.display()))?;
 
-    let mut manager = Command::new(std::env::current_exe()?);
+    let lsu = crate::layout::lsu_exe().context("the lsu program was not found")?;
+    let mut manager = Command::new(lsu);
     if layout.kind == Kind::Portable {
         manager.arg("--target-dir").arg(&layout.target);
     }
