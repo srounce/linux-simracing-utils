@@ -15,6 +15,7 @@ pub mod plugins;
 pub mod prefix;
 pub mod run;
 pub mod scripts;
+pub mod self_update;
 pub mod session;
 pub mod settings;
 pub mod tools;

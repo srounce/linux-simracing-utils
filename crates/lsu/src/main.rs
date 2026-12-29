@@ -107,6 +107,13 @@ enum Command {
         command: Hidraw,
     },
 
+    /// Replace this lsu with the newest release
+    SelfUpdate {
+        /// Only report whether a newer release exists
+        #[arg(long)]
+        check: bool,
+    },
+
     #[command(hide = true)]
     WinehubManager,
 
@@ -235,6 +242,7 @@ fn main() -> ExitCode {
         Command::Wineserver { args } => {
             run::exec(target_dir.as_deref(), "wineserver", &args).map(|()| true)
         }
+        Command::SelfUpdate { check } => lsu_core::self_update::run(&ui, check),
         Command::WinehubManager => run::winehub_manager(target_dir.as_deref()).map(|()| true),
         Command::Fix {
             command: Fix::Launchers { new },

@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      # lsu self-update compares the tag with the version built into the binary.
+      - name: Check the tag matches the crate version
+        run: |
+          version="$(nix eval --raw .#lsu-static.version)"
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match version ${version} in Cargo.toml"
+            exit 1
+          fi
+      - name: Build
+        run: nix build .#lsu-static --print-build-logs
+      - name: Package
+        run: |
+          mkdir dist
+          cp result/bin/lsu dist/lsu-x86_64-linux
+          cd dist
+          sha256sum lsu-x86_64-linux > SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          case "$GITHUB_REF_NAME" in
+            *-*) flags+=(--prerelease) ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" dist/lsu-x86_64-linux dist/SHA256SUMS \
+            --title "$GITHUB_REF_NAME" --generate-notes "${flags[@]}"
