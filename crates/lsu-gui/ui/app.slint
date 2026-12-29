@@ -1,0 +1,1046 @@
+import { Button, CheckBox, GroupBox, HorizontalBox, LineEdit, ListView, Palette, ProgressIndicator, ScrollView, Spinner, StandardListView, VerticalBox } from "std-widgets.slint";
+
+export struct Fact {
+    name: string,
+    value: string,
+}
+
+export struct PluginAction {
+    name: string,
+    description: string,
+}
+
+// A plugin, or with `header` a heading over a group of them.
+export struct PluginRow {
+    label: string,
+    state: string,
+    id: string,
+    installed: bool,
+    library: bool,
+    header: bool,
+    // 0 muted, 1 good, 2 attention, 3 problem
+    tone: int,
+    actions: [PluginAction],
+}
+
+export struct LogLine {
+    text: string,
+    // 0 plain, 1 info, 2 success, 3 warning, 4 error, 5 heading, 6 plugin output
+    kind: int,
+}
+
+export struct SummaryLine {
+    name: string,
+    text: string,
+    kind: int,
+}
+
+export struct SelectRow {
+    label: string,
+    status: string,
+    description: string,
+    checked: bool,
+}
+
+global Tones {
+    out property <brush> muted: Palette.foreground.transparentize(45%);
+    out property <brush> good: #6ccb5f;
+    out property <brush> attention: #f2c94c;
+    out property <brush> problem: #ff8a8a;
+    out property <brush> info: #7cc4ff;
+
+    pure public function of-state(tone: int) -> brush {
+        tone == 1 ? self.good : tone == 2 ? self.attention : tone == 3 ? self.problem : self.muted
+    }
+
+    pure public function of-line(kind: int) -> brush {
+        kind == 1 ? self.info
+            : kind == 2 ? self.good
+            : kind == 3 ? self.attention
+            : kind == 4 ? self.problem
+            : kind == 6 ? self.muted
+            : Palette.foreground
+    }
+}
+
+component Field inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+
+    spacing: 12px;
+    Text {
+        text: root.name;
+        color: Tones.muted;
+        width: 165px;
+    }
+
+    Text {
+        text: root.value;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+}
+
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> current;
+    callback clicked();
+
+    height: 38px;
+    border-radius: 4px;
+    background: root.current ? Palette.selection-background : touch.has-hover ? Palette.control-background : transparent;
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    Text {
+        x: 12px;
+        width: parent.width - 24px;
+        text: root.text;
+        font-weight: root.current ? 600 : 400;
+        horizontal-alignment: left;
+        vertical-alignment: center;
+    }
+}
+
+// A thing to do, with what it does next to the button that does it.
+component Task inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> detail;
+    in property <string> button: "Run";
+    in property <bool> enabled: true;
+    callback run();
+
+    spacing: 12px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        Text {
+            text: root.title;
+            font-weight: 600;
+        }
+
+        Text {
+            text: root.detail;
+            color: Tones.muted;
+            wrap: word-wrap;
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        Button {
+            text: root.button;
+            enabled: root.enabled;
+            min-width: 120px;
+            clicked => {
+                root.run();
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "linux-simracing-utils";
+    preferred-width: 1000px;
+    preferred-height: 680px;
+    min-width: 760px;
+    min-height: 480px;
+
+    // 0 overview, 1 plugins, 2 tools, 3 activity
+    in-out property <int> page;
+
+    in property <bool> installed;
+    in property <bool> has-lsu;
+    in property <string> folder;
+    in property <string> layout-kind;
+    in property <string> wine;
+    in property <string> winecarte;
+    in property <[Fact]> details;
+    // Something the user has to know, shown above everything.
+    in property <string> notice;
+
+    in property <bool> busy;
+    in property <string> job-title;
+    // 0 none yet, 1 running, 2 done, 3 done with a failure, 4 failed, 5 nothing was done
+    in property <int> job-state;
+    in property <string> progress-text;
+    in property <float> progress;
+    in property <bool> progress-known;
+    in property <[LogLine]> log;
+    in property <[SummaryLine]> summary;
+    in-out property <bool> follow: true;
+
+    in property <[PluginRow]> plugins;
+    // 0 not read, 1 reading, 2 read, 3 could not be read
+    in property <int> plugins-state;
+    in property <string> plugins-problem;
+    in-out property <int> selected: -1;
+
+    // 0 none, 1 confirm, 2 choose, 3 input, 4 select
+    in property <int> prompt-kind;
+    in property <string> prompt-title;
+    // What the job said just before asking, which the question often needs.
+    in property <string> prompt-context;
+    in property <bool> prompt-default-yes;
+    in property <[StandardListViewItem]> prompt-options;
+    in property <int> prompt-default-index;
+    in property <string> prompt-default-text;
+    in property <[SelectRow]> prompt-items;
+
+    callback install();
+    callback reload-plugins();
+    callback plugin-add(row: int);
+    callback plugin-add-source();
+    // Every installed plugin for row -1.
+    callback plugin-update(row: int);
+    callback plugin-move(row: int);
+    callback plugin-remove(row: int);
+    callback plugin-do(row: int, action: string, ask-arguments: bool);
+    callback tool(id: string);
+    callback stop();
+    callback answer-bool(yes: bool);
+    callback answer-index(index: int);
+    callback answer-text(text: string);
+    callback answer-flags();
+    callback answer-default();
+    callback select-toggled(index: int, checked: bool);
+
+    public function log-appended() {
+        if root.follow {
+            root.scrolls-left = 3;
+        }
+    }
+
+    // The list only knows its new height once it has been laid out again,
+    // so following the end takes a few passes after lines arrive.
+    property <int> scrolls-left;
+    Timer {
+        interval: 40ms;
+        running: root.scrolls-left > 0;
+        triggered => {
+            root.scrolls-left -= 1;
+            log-view.content-y = min(0px, log-view.visible-height - log-view.content-height);
+        }
+    }
+
+    property <PluginRow> current: root.selected >= 0 && root.selected < root.plugins.length ? root.plugins[root.selected] : { };
+    property <bool> ready: root.installed && !root.busy;
+    property <string> job-result: root.job-state == 1 ? "Running"
+        : root.job-state == 2 ? "Done"
+        : root.job-state == 3 ? "Finished, with a failure"
+        : root.job-state == 4 ? "Failed"
+        : root.job-state == 5 ? "Nothing was done"
+        : "";
+    property <brush> job-colour: root.job-state == 2 ? Tones.good
+        : root.job-state == 3 ? Tones.attention
+        : root.job-state == 4 ? Tones.problem
+        : Tones.muted;
+
+    VerticalLayout {
+        if root.notice != "": Rectangle {
+            background: #5c4a00;
+            HorizontalBox {
+                Text {
+                    text: root.notice;
+                    wrap: word-wrap;
+                    color: #fff4ce;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            Rectangle {
+                width: 170px;
+                background: Palette.alternate-background;
+                VerticalLayout {
+                    alignment: start;
+                    padding: 8px;
+                    spacing: 4px;
+                    NavItem {
+                        text: "Overview";
+                        current: root.page == 0;
+                        clicked => {
+                            root.page = 0;
+                        }
+                    }
+
+                    NavItem {
+                        text: "Plugins";
+                        current: root.page == 1;
+                        clicked => {
+                            root.page = 1;
+                        }
+                    }
+
+                    NavItem {
+                        text: "Tools";
+                        current: root.page == 2;
+                        clicked => {
+                            root.page = 2;
+                        }
+                    }
+
+                    NavItem {
+                        text: "Activity";
+                        current: root.page == 3;
+                        clicked => {
+                            root.page = 3;
+                        }
+                    }
+                }
+            }
+
+            // Every page stays alive, so the log keeps its place.
+            Rectangle {
+            horizontal-stretch: 1;
+
+            Rectangle {
+                visible: root.page == 0;
+                VerticalBox {
+                    alignment: start;
+                    spacing: 16px;
+                    Text {
+                        text: root.installed ? "Installed" : "Nothing is installed yet";
+                        font-size: 22px;
+                        font-weight: 600;
+                    }
+
+                    Text {
+                        text: root.installed ? "Wine, the Wine prefix and Winecarte are set up. Programs are added on the Plugins page." : "Install sets up Wine, the Wine prefix and Winecarte. Programs are added afterwards on the Plugins page.";
+                        color: Tones.muted;
+                        wrap: word-wrap;
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        Field {
+                            name: "Folder";
+                            value: root.folder;
+                        }
+
+                        Field {
+                            name: "Layout";
+                            value: root.layout-kind;
+                        }
+
+                        Field {
+                            name: "Wine";
+                            value: root.wine;
+                        }
+
+                        Field {
+                            name: "Winecarte";
+                            value: root.winecarte;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            text: root.installed ? "Update" : "Install";
+                            primary: true;
+                            enabled: !root.busy && root.has-lsu;
+                            min-width: 140px;
+                            clicked => {
+                                root.install();
+                            }
+                        }
+                    }
+
+                    GroupBox {
+                        title: "Details";
+                        VerticalLayout {
+                            spacing: 6px;
+                            for fact in root.details: Field {
+                                name: fact.name;
+                                value: fact.value;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: root.page == 1;
+                HorizontalBox {
+                    VerticalBox {
+                        padding: 0;
+                        horizontal-stretch: 1;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Button {
+                                text: "Add from a source...";
+                                enabled: root.ready && root.has-lsu;
+                                clicked => {
+                                    root.plugin-add-source();
+                                }
+                            }
+
+                            Button {
+                                text: "Update all";
+                                enabled: root.ready && root.has-lsu;
+                                clicked => {
+                                    root.plugin-update(-1);
+                                }
+                            }
+
+                            Button {
+                                text: "Reload";
+                                enabled: root.ready;
+                                clicked => {
+                                    root.reload-plugins();
+                                }
+                            }
+                        }
+
+                        if !root.installed: Text {
+                            text: "Nothing is installed yet. Start on the Overview page.";
+                            color: Tones.muted;
+                            vertical-stretch: 1;
+                            vertical-alignment: top;
+                        }
+                        if root.installed && root.plugins-state == 1: HorizontalLayout {
+                            vertical-stretch: 1;
+                            alignment: start;
+                            spacing: 10px;
+                            VerticalLayout {
+                                alignment: start;
+                                Spinner {
+                                    indeterminate: true;
+                                    width: 24px;
+                                    height: 24px;
+                                }
+                            }
+
+                            Text {
+                                text: "Reading the plugin list and asking each plugin for its status...";
+                                color: Tones.muted;
+                                vertical-alignment: top;
+                            }
+                        }
+                        if root.installed && root.plugins-state == 3: Text {
+                            text: root.plugins-problem;
+                            color: Tones.problem;
+                            wrap: word-wrap;
+                            vertical-stretch: 1;
+                            vertical-alignment: top;
+                        }
+                        if root.installed && root.plugins-state == 2 && root.plugins-problem != "": Text {
+                            text: root.plugins-problem;
+                            color: Tones.attention;
+                            wrap: word-wrap;
+                        }
+                        if root.installed && (root.plugins-state == 2 || root.plugins-state == 0): ListView {
+                            vertical-stretch: 1;
+                            for row[i] in root.plugins: Rectangle {
+                                height: row.header ? 34px : 40px;
+                                background: i == root.selected ? Palette.selection-background : touch.has-hover && !row.header ? Palette.control-background : transparent;
+                                border-radius: 4px;
+                                touch := TouchArea {
+                                    enabled: !row.header;
+                                    clicked => {
+                                        root.selected = i;
+                                    }
+                                }
+
+                                if row.header: Text {
+                                    x: 8px;
+                                    text: row.label;
+                                    color: Tones.muted;
+                                    font-weight: 600;
+                                    vertical-alignment: bottom;
+                                    height: parent.height - 6px;
+                                }
+                                if !row.header: HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 10px;
+                                            height: 10px;
+                                            border-radius: 5px;
+                                            background: Tones.of-state(row.tone);
+                                        }
+                                    }
+
+                                    Text {
+                                        text: row.label;
+                                        width: 250px;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: row.state;
+                                        color: Tones.muted;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: 330px;
+                        background: Palette.alternate-background;
+                        border-radius: 6px;
+                        if root.selected < 0: Text {
+                            text: "Pick a plugin to see what can be done with it.";
+                            color: Tones.muted;
+                            wrap: word-wrap;
+                            width: parent.width - 32px;
+                        }
+                        if root.selected >= 0: VerticalBox {
+                            alignment: start;
+                            spacing: 10px;
+                            Text {
+                                text: root.current.label;
+                                font-size: 18px;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+
+                            Text {
+                                text: root.current.id;
+                                color: Tones.muted;
+                                wrap: char-wrap;
+                            }
+
+                            Text {
+                                text: root.current.state;
+                                color: Tones.of-state(root.current.tone);
+                                wrap: word-wrap;
+                            }
+
+                            if !root.current.installed: Button {
+                                text: "Add";
+                                primary: true;
+                                enabled: root.ready && root.has-lsu;
+                                clicked => {
+                                    root.plugin-add(root.selected);
+                                }
+                            }
+                            if root.current.installed: Button {
+                                text: "Update";
+                                enabled: root.ready && root.has-lsu;
+                                clicked => {
+                                    root.plugin-update(root.selected);
+                                }
+                            }
+                            if root.current.installed && !root.current.library: Button {
+                                text: "Move to another branch or tag...";
+                                enabled: root.ready && root.has-lsu;
+                                clicked => {
+                                    root.plugin-move(root.selected);
+                                }
+                            }
+                            if root.current.installed: Button {
+                                text: "Remove...";
+                                enabled: root.ready && root.has-lsu;
+                                clicked => {
+                                    root.plugin-remove(root.selected);
+                                }
+                            }
+                            if root.current.actions.length > 0: Text {
+                                text: "Actions";
+                                color: Tones.muted;
+                                font-weight: 600;
+                            }
+                            for action in root.current.actions: VerticalLayout {
+                                spacing: 4px;
+                                Text {
+                                    text: action.name;
+                                    font-weight: 600;
+                                }
+
+                                Text {
+                                    text: action.description;
+                                    color: Tones.muted;
+                                    wrap: word-wrap;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Button {
+                                        text: "Run";
+                                        enabled: root.ready && root.has-lsu;
+                                        clicked => {
+                                            root.plugin-do(root.selected, action.name, false);
+                                        }
+                                    }
+
+                                    Button {
+                                        text: "With arguments...";
+                                        enabled: root.ready && root.has-lsu;
+                                        clicked => {
+                                            root.plugin-do(root.selected, action.name, true);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: root.page == 2;
+                ScrollView {
+                    VerticalBox {
+                        alignment: start;
+                        GroupBox {
+                            title: "Wine";
+                            VerticalLayout {
+                                spacing: 12px;
+                                Task {
+                                    title: "Wine configuration";
+                                    detail: "Starts winecfg in the prefix.";
+                                    button: "Open";
+                                    enabled: root.ready;
+                                    run => {
+                                        root.tool("winecfg");
+                                    }
+                                }
+
+                                Task {
+                                    title: "Registry editor";
+                                    detail: "Starts regedit in the prefix.";
+                                    button: "Open";
+                                    enabled: root.ready;
+                                    run => {
+                                        root.tool("regedit");
+                                    }
+                                }
+
+                                Task {
+                                    title: "Run a Wine program";
+                                    detail: "Asks for a command line and starts it with the bundled Wine.";
+                                    button: "Run...";
+                                    enabled: root.ready;
+                                    run => {
+                                        root.tool("wine-command");
+                                    }
+                                }
+
+                                Task {
+                                    title: "Stop the wineserver";
+                                    detail: "Ends every program running in the prefix.";
+                                    button: "Stop...";
+                                    enabled: root.ready;
+                                    run => {
+                                        root.tool("stop-wineserver");
+                                    }
+                                }
+                            }
+                        }
+
+                        GroupBox {
+                            title: "Hidraw devices";
+                            VerticalLayout {
+                                spacing: 12px;
+                                Task {
+                                    title: "List";
+                                    detail: "The USB devices Wine reads through hidraw instead of SDL.";
+                                    button: "List";
+                                    enabled: root.ready;
+                                    run => {
+                                        root.tool("hidraw-list");
+                                    }
+                                }
+
+                                Task {
+                                    title: "Add a device";
+                                    detail: "Asks for the vendor and product ID. Applies when the wineserver next starts.";
+                                    button: "Add...";
+                                    enabled: root.ready;
+                                    run => {
+                                        root.tool("hidraw-add");
+                                    }
+                                }
+
+                                Task {
+                                    title: "Remove a device";
+                                    detail: "Picks one from the current list.";
+                                    button: "Remove...";
+                                    enabled: root.ready;
+                                    run => {
+                                        root.tool("hidraw-remove");
+                                    }
+                                }
+                            }
+                        }
+
+                        GroupBox {
+                            title: "Maintenance";
+                            VerticalLayout {
+                                spacing: 12px;
+                                Task {
+                                    title: "Repair desktop launchers";
+                                    detail: "Writes launchers for new shortcuts and points every launcher for this install at its Wine.";
+                                    button: "Repair";
+                                    enabled: root.ready && root.has-lsu;
+                                    run => {
+                                        root.tool("fix-launchers");
+                                    }
+                                }
+
+                                Task {
+                                    title: "Move the install into the XDG directories";
+                                    detail: "For a portable install, when lsu is on PATH.";
+                                    button: "Move...";
+                                    enabled: root.ready && root.has-lsu;
+                                    run => {
+                                        root.tool("migrate");
+                                    }
+                                }
+
+                                Task {
+                                    title: "Check for a newer lsu";
+                                    detail: "Compares this version with the newest release.";
+                                    button: "Check";
+                                    enabled: !root.busy;
+                                    run => {
+                                        root.tool("self-update-check");
+                                    }
+                                }
+
+                                Task {
+                                    title: "Update lsu";
+                                    detail: "Replaces lsu and lsu-tui with the newest release.";
+                                    button: "Update";
+                                    enabled: !root.busy;
+                                    run => {
+                                        root.tool("self-update");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: root.page == 3;
+                VerticalBox {
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: root.job-state == 0 ? "Nothing has run yet" : root.job-title;
+                            font-size: 18px;
+                            font-weight: 600;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: root.job-result;
+                            color: root.job-colour;
+                            vertical-alignment: center;
+                        }
+
+                        if root.busy: Button {
+                            text: "Stop...";
+                            clicked => {
+                                root.stop();
+                            }
+                        }
+                    }
+
+                    if root.busy: HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: root.progress-text == "" ? "Working..." : root.progress-text;
+                            color: Tones.muted;
+                            overflow: elide;
+                            width: 45%;
+                            vertical-alignment: center;
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            ProgressIndicator {
+                                indeterminate: !root.progress-known;
+                                progress: root.progress;
+                            }
+                        }
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: Palette.alternate-background;
+                        border-radius: 6px;
+                        clip: true;
+                        log-view := ListView {
+                            width: parent.width - 16px;
+                            height: parent.height - 12px;
+                            for line in root.log: Text {
+                                text: line.text;
+                                color: Tones.of-line(line.kind);
+                                font-family: "monospace";
+                                font-weight: line.kind == 5 ? 700 : 400;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if root.summary.length > 0: GroupBox {
+                        title: "Summary";
+                        vertical-stretch: 0;
+                        VerticalLayout {
+                            spacing: 4px;
+                            for row in root.summary: HorizontalLayout {
+                                spacing: 12px;
+                                Text {
+                                    text: row.name;
+                                    width: 220px;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: row.text;
+                                    color: Tones.of-line(row.kind);
+                                    wrap: word-wrap;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        CheckBox {
+                            text: "Follow new lines";
+                            checked <=> root.follow;
+                        }
+                    }
+                }
+            }
+            }
+        }
+
+        Rectangle {
+            height: 36px;
+            background: Palette.alternate-background;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+                if root.busy: VerticalLayout {
+                    alignment: center;
+                    Spinner {
+                        indeterminate: true;
+                        width: 18px;
+                        height: 18px;
+                    }
+                }
+                Text {
+                    text: root.job-state == 0 ? (root.has-lsu ? "Ready" : "The lsu program was not found") : root.job-title + ": " + root.job-result;
+                    color: root.job-state == 0 ? Tones.muted : root.job-colour;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+
+                if root.job-state != 0 && root.page != 3: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: "Show activity";
+                        clicked => {
+                            root.page = 3;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // A question from the running job. It covers the window, so nothing
+    // behind it can be clicked until it is answered.
+    if root.prompt-kind != 0: Rectangle {
+        background: #000000b0;
+        TouchArea { }
+
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: min(600px, root.width - 64px);
+                    background: Palette.background;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    VerticalBox {
+                        padding: 20px;
+                        spacing: 16px;
+                        if root.prompt-context != "": Text {
+                            text: root.prompt-context;
+                            color: Tones.muted;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: root.prompt-title;
+                            wrap: word-wrap;
+                            font-size: 15px;
+                        }
+
+                        if root.prompt-kind == 1: HorizontalLayout {
+                            alignment: end;
+                            spacing: 8px;
+                            Button {
+                                text: "No";
+                                primary: !root.prompt-default-yes;
+                                min-width: 90px;
+                                // Enter then takes the default.
+                                init => {
+                                    if !root.prompt-default-yes {
+                                        self.focus();
+                                    }
+                                }
+                                clicked => {
+                                    root.answer-bool(false);
+                                }
+                            }
+
+                            Button {
+                                text: "Yes";
+                                primary: root.prompt-default-yes;
+                                min-width: 90px;
+                                init => {
+                                    if root.prompt-default-yes {
+                                        self.focus();
+                                    }
+                                }
+                                clicked => {
+                                    root.answer-bool(true);
+                                }
+                            }
+                        }
+                        if root.prompt-kind == 2: VerticalLayout {
+                            spacing: 16px;
+                            options := StandardListView {
+                                model: root.prompt-options;
+                                height: min(280px, root.prompt-options.length * 40px + 12px);
+                                init => {
+                                    self.set-current-item(root.prompt-default-index);
+                                }
+                            }
+
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                Button {
+                                    text: "Keep the default";
+                                    clicked => {
+                                        root.answer-default();
+                                    }
+                                }
+
+                                Button {
+                                    text: "OK";
+                                    primary: true;
+                                    min-width: 90px;
+                                    clicked => {
+                                        root.answer-index(options.current-item);
+                                    }
+                                }
+                            }
+                        }
+                        if root.prompt-kind == 3: VerticalLayout {
+                            spacing: 16px;
+                            field := LineEdit {
+                                placeholder-text: root.prompt-default-text;
+                                init => {
+                                    self.focus();
+                                }
+                                accepted(text) => {
+                                    root.answer-text(text);
+                                }
+                            }
+
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                Button {
+                                    text: root.prompt-default-text == "" ? "Cancel" : "Use the default";
+                                    clicked => {
+                                        root.answer-default();
+                                    }
+                                }
+
+                                Button {
+                                    text: "OK";
+                                    primary: true;
+                                    min-width: 90px;
+                                    clicked => {
+                                        root.answer-text(field.text);
+                                    }
+                                }
+                            }
+                        }
+                        if root.prompt-kind == 4: VerticalLayout {
+                            spacing: 16px;
+                            ListView {
+                                height: min(320px, root.prompt-items.length * 40px + 12px);
+                                for item[i] in root.prompt-items: HorizontalLayout {
+                                    spacing: 12px;
+                                    height: 38px;
+                                    CheckBox {
+                                        text: item.label;
+                                        checked: item.checked;
+                                        toggled => {
+                                            root.select-toggled(i, self.checked);
+                                        }
+                                    }
+
+                                    Text {
+                                        text: item.status;
+                                        color: Tones.muted;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: item.description;
+                                        color: Tones.muted;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                Button {
+                                    text: "Keep as it was";
+                                    clicked => {
+                                        root.answer-default();
+                                    }
+                                }
+
+                                Button {
+                                    text: "OK";
+                                    primary: true;
+                                    min-width: 90px;
+                                    clicked => {
+                                        root.answer-flags();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

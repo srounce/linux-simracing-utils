@@ -43,17 +43,61 @@
       # Linked against musl with no dynamic loader, so one file runs on any
       # distribution. This is what releases ship.
       lsu-static = mkLsu pkgs.pkgsStatic.rustPlatform;
+
+      # What the GUI toolkit opens at run time, without linking against it.
+      guiRuntimeLibs = lib.makeLibraryPath (
+        with pkgs;
+        [
+          fontconfig
+          libxkbcommon
+          wayland
+          libx11
+          libxcursor
+          libxi
+          libxcb
+        ]
+      );
+      # Kept out of the other packages, which must not pull in a GUI toolkit.
+      lsu-gui = lsu.overrideAttrs (old: {
+        pname = "lsu-gui";
+        # With lsu next to it, which launchers and plugins call.
+        cargoBuildFlags = [
+          "-p"
+          "lsu-gui"
+          "-p"
+          "lsu"
+        ];
+        cargoTestFlags = [
+          "-p"
+          "lsu-gui"
+        ];
+        nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.pkg-config ];
+        buildInputs = (old.buildInputs or [ ]) ++ [ pkgs.fontconfig ];
+        # A search path in the binary, not LD_LIBRARY_PATH, which the Wine
+        # it starts would inherit.
+        postFixup = ''
+          patchelf --add-rpath ${guiRuntimeLibs} $out/bin/lsu-gui
+        '';
+        meta = old.meta // {
+          mainProgram = "lsu-gui";
+        };
+      });
     in
     {
       packages.${system} = {
-        inherit lsu lsu-static;
+        inherit lsu lsu-static lsu-gui;
         default = lsu;
       };
 
       checks.${system}.lsu = lsu;
 
       devShells.${system}.default = pkgs.mkShell {
-        inputsFrom = [ lsu ];
+        inputsFrom = [
+          lsu
+          lsu-gui
+        ];
+        # For running a development build of lsu-gui.
+        LD_LIBRARY_PATH = guiRuntimeLibs;
         packages = with pkgs; [
           clippy
           rustfmt
