@@ -85,6 +85,14 @@ enum Command {
         args: Vec<OsString>,
     },
 
+    /// Run the bundled wineserver for the prefix, e.g. lsu wineserver -k to
+    /// stop every program in it
+    Wineserver {
+        /// Arguments for wineserver
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
+
     /// Repair parts of an install
     Fix {
         #[command(subcommand)]
@@ -223,7 +231,10 @@ fn main() -> ExitCode {
                 .and_then(|session| hidraw::run(&session.ctx, action, &vid, &pid))
                 .map(|()| true)
         }
-        Command::Wine { args } => run::wine(target_dir.as_deref(), &args).map(|()| true),
+        Command::Wine { args } => run::exec(target_dir.as_deref(), "wine", &args).map(|()| true),
+        Command::Wineserver { args } => {
+            run::exec(target_dir.as_deref(), "wineserver", &args).map(|()| true)
+        }
         Command::WinehubManager => run::winehub_manager(target_dir.as_deref()).map(|()| true),
         Command::Fix {
             command: Fix::Launchers { new },

@@ -42,13 +42,13 @@ fn command(layout: &Layout, program: &Path) -> Command {
     cmd
 }
 
-/// `lsu wine`: replaces this process with the bundled Wine in the prefix, and
-/// starts nothing else.
-pub fn wine(target_dir: Option<&Path>, args: &[OsString]) -> Result<()> {
+/// `lsu wine` and `lsu wineserver`: replaces this process with one of the
+/// bundled Wine's programs, run against the prefix, and starts nothing else.
+pub fn exec(target_dir: Option<&Path>, tool: &str, args: &[OsString]) -> Result<()> {
     let layout = session::installed(target_dir)?;
-    let wine = layout.bin.join("wine");
-    let err = command(&layout, &wine).args(args).exec();
-    bail!("unable to start {}: {err}", wine.display());
+    let program = layout.bin.join(tool);
+    let err = command(&layout, &program).args(args).exec();
+    bail!("unable to start {}: {err}", program.display());
 }
 
 /// Runs Wine with `args` and returns its exit status. The first program in
