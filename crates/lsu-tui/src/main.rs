@@ -141,9 +141,14 @@ impl Tui {
                         "The action crashed. Its message is above.".to_owned(),
                     ),
                 };
+                let worked = match level {
+                    Level::Success => Some(true),
+                    Level::Info => None,
+                    _ => Some(false),
+                };
                 self.shared.update(|view| {
                     view.push(Some(level), &text);
-                    view.set_prompt(Prompt::Finished);
+                    view.finish(worked);
                 });
                 self.app.facts = jobs::facts(&self.env);
                 if backed_out {

@@ -1,6 +1,8 @@
 //! The menus: which screen is up, where the cursor is, and what a key asks
 //! for. Nothing here does the work or touches a real terminal.
 
+use std::cell::Cell;
+
 use lsu_core::plugins::Row;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
@@ -8,7 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
-use crate::theme::{self, Role};
+use crate::theme::{self, Role, Status};
 use crate::view::{centred, clean, window_start, wrap};
 
 /// The sidebar shows from this many columns up, and is this wide.
@@ -377,6 +379,10 @@ pub struct App {
     help: bool,
     /// An action has run, so there is a log to show again.
     pub has_log: bool,
+    /// Rows the details screen is scrolled down by, and the most it can be,
+    /// which is only known once it has been drawn.
+    details: usize,
+    details_most: Cell<usize>,
 }
 
 impl App {
@@ -392,6 +398,8 @@ impl App {
             notice: None,
             help: false,
             has_log: false,
+            details: 0,
+            details_most: Cell::new(0),
         }
     }
 
@@ -603,7 +611,10 @@ impl App {
                     HomeItem::Install => return self.gate(Action::Install),
                     HomeItem::Plugins => self.stack.push(Screen::Plugins),
                     HomeItem::Tools => self.stack.push(Screen::Tools),
-                    HomeItem::Details => self.stack.push(Screen::Details),
+                    HomeItem::Details => {
+                        self.details = 0;
+                        self.stack.push(Screen::Details);
+                    }
                     HomeItem::Log => return Some(Request::OpenLog),
                     HomeItem::Quit => return Some(Request::Quit),
                 }
@@ -632,7 +643,21 @@ impl App {
                 let (_, action) = tools.swap_remove(self.tool);
                 self.gate(action)
             }
-            Screen::Details | Screen::Log => None,
+            Screen::Details => {
+                let page = 8;
+                self.details = match key.code {
+                    KeyCode::Up | KeyCode::Char('k') => self.details.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') => self.details + 1,
+                    KeyCode::PageUp => self.details.saturating_sub(page),
+                    KeyCode::PageDown => self.details + page,
+                    KeyCode::Home => 0,
+                    KeyCode::End => usize::MAX,
+                    _ => self.details,
+                }
+                .min(self.details_most.get());
+                None
+            }
+            Screen::Log => None,
         }
     }
 
@@ -671,7 +696,8 @@ impl App {
                 ("enter", "run"),
                 ("e", "run with arguments"),
             ],
-            Screen::Details | Screen::Log => Vec::new(),
+            Screen::Details => vec![("↑/↓", "scroll")],
+            Screen::Log => Vec::new(),
         };
         let back = if self.stack.len() > 1 { "back" } else { "quit" };
         keys.extend([("q/esc", back), ("l", "last log"), ("?", "keys")]);
@@ -736,27 +762,27 @@ impl App {
             })
     }
 
-    /// The dot that sums up a plugin's state.
+    /// The mark that sums up a plugin's state.
     fn row_dot(row: &Row) -> Span<'static> {
         let state = row.state.to_lowercase();
-        if !row.installed {
-            theme::dot(Role::Faint, false)
+        theme::status(if !row.installed {
+            Status::Off
         } else if row.library {
-            theme::dot(Role::Accent, true)
+            Status::Library
         } else if state.contains("fail") || state.contains("missing") {
-            theme::dot(Role::Error, true)
+            Status::Failed
         } else if state.contains("available") {
-            theme::dot(Role::Warn, true)
+            Status::Attention
         } else {
-            theme::dot(Role::Success, true)
-        }
+            Status::Good
+        })
     }
 
     fn draw_plugins(&self, frame: &mut Frame, area: Rect) {
         let width = area.width as usize;
         let message = match &self.plugins {
             Plugins::Unloaded | Plugins::Loading => Some(vec![
-                Span::styled(format!("{} ", theme::spinner()), theme::fg(Role::Pink)),
+                Span::styled(format!("{} ", theme::spinner()), theme::fg(Role::Accent)),
                 Span::styled(
                     "Loading the plugin list and asking each plugin for its status...",
                     theme::fg(Role::Muted),
@@ -868,7 +894,18 @@ impl App {
                 ]));
             }
         }
-        frame.render_widget(Paragraph::new(lines), area);
+        // The last row says there is more when the list runs past the area.
+        let height = area.height as usize;
+        let most = lines.len().saturating_sub(height);
+        self.details_most.set(most);
+        let start = self.details.min(most);
+        let mut shown: Vec<Line> = lines.into_iter().skip(start).take(height).collect();
+        if start < most {
+            if let Some(last) = shown.last_mut() {
+                *last = Line::styled("↓ more", theme::fg(Role::Faint));
+            }
+        }
+        frame.render_widget(Paragraph::new(shown), area);
     }
 
     fn draw_help(&self, frame: &mut Frame, area: Rect) {
@@ -889,6 +926,7 @@ impl App {
         let popup = centred(area, 46, lines.len() as u16 + 3);
         frame.render_widget(Clear, popup);
         frame.render_widget(Paragraph::new(lines).block(theme::dialog("Keys")), popup);
+        theme::tint_border(frame, popup);
     }
 
     /// The install at a glance, beside whatever the main pane shows.
@@ -919,7 +957,7 @@ impl App {
             lines.push(Line::styled(facts.layout.clone(), theme::fg(Role::Muted)));
         } else {
             lines.push(Line::from(vec![
-                theme::dot(Role::Warn, false),
+                theme::status(Status::Off),
                 Span::styled(" Nothing installed yet", theme::fg(Role::Text)),
             ]));
             if !folder.is_empty() {
@@ -942,13 +980,13 @@ impl App {
         lines.push(Line::default());
         lines.push(theme::section("lsu", width));
         lines.push(Line::default());
-        let (role, text) = match (facts.lsu, facts.lsu_on_path) {
-            (true, true) => (Role::Success, "found, on PATH"),
-            (true, false) => (Role::Success, "found, not on PATH"),
-            (false, _) => (Role::Error, "not found"),
+        let (mark, text) = match (facts.lsu, facts.lsu_on_path) {
+            (true, true) => (Status::Good, "found, on PATH"),
+            (true, false) => (Status::Good, "found, not on PATH"),
+            (false, _) => (Status::Failed, "not found"),
         };
         lines.push(Line::from(vec![
-            theme::dot(role, true),
+            theme::status(mark),
             Span::styled(format!(" {text}"), theme::fg(Role::Text)),
         ]));
 
@@ -1204,7 +1242,7 @@ mod tests {
             ..Facts::default()
         });
         let rows = screen(&app, 80, 24);
-        assert!(rows[0].contains("lsu-tui ╱╱") && rows[0].ends_with("╱ Home"));
+        assert!(rows[0].contains("lsu-tui ▚▚") && rows[0].ends_with("┄ Home"));
         assert!(find(&rows, &["▌ Install", "Start here"]).is_some());
         assert!(rows[23].contains("q/esc quit") && rows[23].contains("? keys"));
 
@@ -1285,7 +1323,7 @@ mod tests {
         let simhub = at(&["▌ ● simhub", "Name", "1.0, up to date"]);
         let crewchief = at(&["  ○ crewchief", "Name", "not installed"]);
         let libraries = at(&["Libraries ─"]);
-        let library = at(&["● lsu-bash", "v1"]);
+        let library = at(&["▪ lsu-bash", "v1"]);
         assert!(programs < simhub && simhub < crewchief);
         assert!(crewchief < libraries && libraries < library);
         assert!(find(&rows, &["simhub: 1.0, up to date"]).is_some());
@@ -1454,7 +1492,7 @@ mod tests {
         assert!(find(&wide, &["● found, on PATH"]).is_some());
         assert!(find(&wide, &["1 of 2 installed"]).is_some());
         // The folder is in the sidebar, so the header leaves it out.
-        assert!(wide[0].ends_with("╱ Plugins"));
+        assert!(wide[0].ends_with("┄ Plugins"));
 
         let narrow = screen(&app, 80, 24);
         assert!(find(&narrow, &["Versions"]).is_none());
@@ -1470,7 +1508,7 @@ mod tests {
         assert!(find(&wide, &["It will go in"]).is_some());
         assert!(find(&wide, &["/opt/new"]).is_some());
         assert!(find(&wide, &["Wine", "not installed"]).is_some());
-        assert!(find(&wide, &["● not found"]).is_some());
+        assert!(find(&wide, &["✗ not found"]).is_some());
     }
 
     #[test]
@@ -1508,17 +1546,17 @@ mod tests {
 
         theme::set_test_mode(Mode::True);
         let seen = colours(&buffer(&app, 110, 30));
-        assert!(seen.contains(&Color::Rgb(0xFF, 0x60, 0xFF)));
+        assert!(seen.contains(&Color::Rgb(0xF5, 0x3D, 0xD0)));
         assert!(seen.iter().all(|c| matches!(c, Color::Rgb(..))));
 
         theme::set_test_mode(Mode::Indexed);
         let seen = colours(&buffer(&app, 110, 30));
-        assert!(seen.contains(&Color::Indexed(207)));
+        assert!(seen.contains(&Color::Indexed(200)));
         assert!(seen.iter().all(|c| matches!(c, Color::Indexed(_))));
 
         theme::set_test_mode(Mode::Basic);
         let seen = colours(&buffer(&app, 110, 30));
-        assert!(seen.contains(&Color::LightMagenta));
+        assert!(seen.contains(&Color::Magenta) && seen.contains(&Color::Cyan));
         assert!(!seen
             .iter()
             .any(|c| matches!(c, Color::Rgb(..) | Color::Indexed(_))));
@@ -1554,5 +1592,37 @@ mod tests {
         for (w, h) in [(1, 1), (3, 2), (10, 3), (200, 4)] {
             screen(&app, w, h);
         }
+    }
+
+    #[test]
+    fn install_details_scroll_when_they_do_not_fit() {
+        let mut app = installed();
+        app.facts.details = (0..30)
+            .map(|i| (format!("NAME_{i}"), format!("value {i}")))
+            .collect();
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Down);
+        }
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.screen(), &Screen::Details);
+
+        let rows = screen(&app, 80, 16);
+        assert!(find(&rows, &["NAME_0", "value 0"]).is_some());
+        assert!(find(&rows, &["NAME_29"]).is_none());
+        assert!(find(&rows, &["↓ more"]).is_some());
+        assert!(rows[15].contains("↑/↓ scroll"));
+
+        press(&mut app, KeyCode::End);
+        let rows = screen(&app, 80, 16);
+        assert!(find(&rows, &["NAME_29", "value 29"]).is_some());
+        assert!(find(&rows, &["NAME_0 "]).is_none());
+        assert!(find(&rows, &["↓ more"]).is_none());
+
+        // Scrolling stops at both ends.
+        press(&mut app, KeyCode::Down);
+        assert_eq!(screen(&app, 80, 16), rows);
+        press(&mut app, KeyCode::Home);
+        press(&mut app, KeyCode::Up);
+        assert!(find(&screen(&app, 80, 16), &["NAME_0", "value 0"]).is_some());
     }
 }

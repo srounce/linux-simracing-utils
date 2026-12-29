@@ -24,15 +24,19 @@ pub enum Mode {
     Plain,
 }
 
-/// What a colour is for. Screens name roles, never colours.
+/// What a colour is for. Screens name roles, never colours. The palette has
+/// four families: cyan, magenta, light grey and dark grey.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
-    /// Primary accent: borders of dialogs, focused buttons.
+    /// Cyan, the calm accent: the spinner, section markers, titles.
     Accent,
-    /// Highlight: the cursor bar, section markers, the spinner.
-    Pink,
+    /// Magenta, the accent that asks for attention: the cursor, a question.
+    Hot,
+    /// Cyan. Told from the accent by its mark.
     Success,
+    /// Magenta. Told from an error by its mark and weight.
     Warn,
+    /// Magenta and always bold.
     Error,
     Text,
     /// Keys in the help footer.
@@ -43,26 +47,53 @@ pub enum Role {
     Faint,
     /// Rules and quiet borders.
     Border,
-    /// The slashes of the header.
-    Slash,
+}
+
+/// What a status mark in a list says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Good,
+    /// Something for the user to act on, such as an update.
+    Attention,
+    Failed,
+    /// Not there: nothing installed.
+    Off,
+    /// A library, which has no state of its own.
+    Library,
 }
 
 type Rgb = (u8, u8, u8);
 
-const ACCENT: Rgb = (0x6B, 0x50, 0xFF);
-const PINK: Rgb = (0xFF, 0x60, 0xFF);
-const ON_ACCENT: Rgb = (0xFF, 0xFA, 0xF1);
+const CYAN: Rgb = (0x1F, 0xE0, 0xF5);
+const MAGENTA: Rgb = (0xF5, 0x3D, 0xD0);
+const LIGHT: Rgb = (0xD9, 0xDC, 0xE1);
+const LIGHT_SOFT: Rgb = (0xB3, 0xB8, 0xC0);
+const DARK: Rgb = (0x7B, 0x81, 0x8A);
+const DARK_FAINT: Rgb = (0x5B, 0x60, 0x68);
+const DARK_RULE: Rgb = (0x3B, 0x3F, 0x46);
+/// Text on a filled accent, darker than any of the greys above.
+const ON_ACCENT: Rgb = (0x12, 0x14, 0x18);
+
+/// The accent ramp in the 256 colour palette, cyan to magenta.
+const RAMP_INDEXED: [u8; 6] = [45, 75, 105, 135, 171, 200];
 
 pub const BAR: &str = "▌";
 pub const DOT: &str = "●";
 pub const RING: &str = "○";
+pub const SQUARE: &str = "▪";
+pub const CROSS: &str = "✗";
+pub const TICK: &str = "✓";
 pub const CRUMB: &str = " › ";
 /// The space left free at the left and right edge of every screen.
 pub const MARGIN: &str = "  ";
-const SLASH: &str = "╱";
 const RULE: &str = "─";
 const SEPARATOR: &str = " • ";
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// The part of the progress bar still to go.
+const REMAINING: &str = "┄";
+/// The header's strip: a chequered run that thins out into speed lines.
+pub const CHEQUER: &str = "▚";
+const STREAK: [&str; 3] = ["━", "╍", "┄"];
 
 static MODE: OnceLock<Mode> = OnceLock::new();
 
@@ -111,24 +142,24 @@ pub fn set_test_mode(mode: Mode) {
 
 fn palette(role: Role) -> (Rgb, u8, Color) {
     match role {
-        Role::Accent => (ACCENT, 99, Color::Magenta),
-        Role::Pink => (PINK, 207, Color::LightMagenta),
-        Role::Success => ((0x00, 0xFF, 0xB2), 49, Color::Green),
-        Role::Warn => ((0xE8, 0xFE, 0x96), 228, Color::Yellow),
-        Role::Error => ((0xFF, 0x6B, 0x8B), 204, Color::Red),
-        Role::Text => ((0xDF, 0xDB, 0xDD), 253, Color::Reset),
-        Role::Soft => ((0xBF, 0xBC, 0xC8), 250, Color::Gray),
-        Role::Muted => ((0x85, 0x83, 0x92), 245, Color::DarkGray),
-        Role::Faint => ((0x60, 0x5F, 0x6B), 241, Color::DarkGray),
-        Role::Border => ((0x3A, 0x39, 0x43), 238, Color::DarkGray),
-        Role::Slash => ((0x4D, 0x3D, 0xBD), 61, Color::Magenta),
+        Role::Accent | Role::Success => (CYAN, 45, Color::Cyan),
+        Role::Hot | Role::Warn | Role::Error => (MAGENTA, 200, Color::Magenta),
+        Role::Text => (LIGHT, 253, Color::Reset),
+        Role::Soft => (LIGHT_SOFT, 250, Color::Gray),
+        Role::Muted => (DARK, 244, Color::DarkGray),
+        Role::Faint => (DARK_FAINT, 241, Color::DarkGray),
+        Role::Border => (DARK_RULE, 238, Color::DarkGray),
     }
 }
 
+fn rgb(colour: Rgb) -> Color {
+    Color::Rgb(colour.0, colour.1, colour.2)
+}
+
 fn colour(role: Role) -> Option<Color> {
-    let (rgb, indexed, basic) = palette(role);
+    let (true_colour, indexed, basic) = palette(role);
     match mode() {
-        Mode::True => Some(Color::Rgb(rgb.0, rgb.1, rgb.2)),
+        Mode::True => Some(rgb(true_colour)),
         Mode::Indexed => Some(Color::Indexed(indexed)),
         Mode::Basic => Some(basic),
         Mode::Plain => None,
@@ -136,13 +167,19 @@ fn colour(role: Role) -> Option<Color> {
 }
 
 /// Text in the colour of `role`. Without colour, secondary roles are dim.
+/// An error is bold in every mode, which is what tells it from a warning.
 pub fn fg(role: Role) -> Style {
-    match colour(role) {
+    let style = match colour(role) {
         Some(colour) => Style::new().fg(colour),
-        None if matches!(role, Role::Muted | Role::Faint | Role::Border | Role::Slash) => {
+        None if matches!(role, Role::Muted | Role::Faint | Role::Border) => {
             Style::new().add_modifier(Modifier::DIM)
         }
         None => Style::new(),
+    };
+    if role == Role::Error {
+        style.add_modifier(Modifier::BOLD)
+    } else {
+        style
     }
 }
 
@@ -158,68 +195,91 @@ pub fn selected() -> Style {
 /// The two columns at the left of a list row: a bar on the cursor's row.
 pub fn cursor(on: bool) -> Span<'static> {
     if on {
-        Span::styled(format!("{BAR} "), fg(Role::Pink))
+        Span::styled(format!("{BAR} "), fg(Role::Hot))
     } else {
         Span::raw("  ")
     }
 }
 
-/// A button. The focused one is filled with the accent colour, and without
-/// colour it is the one in brackets.
-pub fn pill(label: &str, focused: bool) -> Span<'static> {
-    let background = |role: Role| colour(role).map(|c| Style::new().bg(c));
-    match (focused, background(Role::Accent), background(Role::Border)) {
-        (true, Some(style), _) => {
-            let on = match mode() {
-                Mode::True => Color::Rgb(ON_ACCENT.0, ON_ACCENT.1, ON_ACCENT.2),
-                _ => Color::White,
-            };
-            Span::styled(
-                format!("  {label}  "),
-                style.fg(on).add_modifier(Modifier::BOLD),
-            )
-        }
-        (false, _, Some(style)) => Span::styled(
-            format!("  {label}  "),
-            style.patch(match mode() {
-                Mode::Basic => Style::new().fg(Color::White),
-                _ => fg(Role::Text),
-            }),
-        ),
-        (true, None, _) => Span::styled(
-            format!("[ {label} ]"),
-            Style::new().add_modifier(Modifier::BOLD),
-        ),
-        (false, _, None) => Span::raw(format!("  {label}  ")),
-    }
-}
-
-fn mix(from: Rgb, to: Rgb, at: f64) -> Color {
+fn mix(from: Rgb, to: Rgb, at: f64) -> Rgb {
+    let at = at.clamp(0.0, 1.0);
     let part = |a: u8, b: u8| (f64::from(a) + (f64::from(b) - f64::from(a)) * at).round() as u8;
-    Color::Rgb(part(from.0, to.0), part(from.1, to.1), part(from.2, to.2))
+    (part(from.0, to.0), part(from.1, to.1), part(from.2, to.2))
 }
 
-/// `text` running from the accent to the highlight colour, where the
-/// terminal can show the steps between them.
-pub fn gradient(text: &str, modifier: Modifier) -> Vec<Span<'static>> {
-    if mode() != Mode::True {
-        return vec![Span::styled(
-            text.to_owned(),
-            fg(Role::Accent).add_modifier(modifier),
-        )];
+/// The accent at `at` of the way from cyan to magenta. A terminal without
+/// 24-bit colour gets the run in a few even steps, or as its two halves.
+fn ramp(at: f64) -> Option<Color> {
+    let at = at.clamp(0.0, 1.0);
+    match mode() {
+        Mode::True => Some(rgb(mix(CYAN, MAGENTA, at))),
+        Mode::Indexed => {
+            let last = (RAMP_INDEXED.len() - 1) as f64;
+            Some(Color::Indexed(RAMP_INDEXED[(at * last).round() as usize]))
+        }
+        Mode::Basic if at < 0.5 => Some(Color::Cyan),
+        Mode::Basic => Some(Color::Magenta),
+        Mode::Plain => None,
     }
-    let last = text.chars().count().saturating_sub(1).max(1) as f64;
-    text.chars()
-        .enumerate()
-        .map(|(i, c)| {
+}
+
+/// How far along cell `i` of `count` is.
+fn along(i: usize, count: usize) -> f64 {
+    i as f64 / count.saturating_sub(1).max(1) as f64
+}
+
+/// Adds `c` to `spans`, joining the last span when the style is the same.
+fn push_cell(spans: &mut Vec<Span<'static>>, c: &str, style: Style) {
+    match spans.last_mut() {
+        Some(last) if last.style == style => last.content.to_mut().push_str(c),
+        _ => spans.push(Span::styled(c.to_owned(), style)),
+    }
+}
+
+/// `text` running from cyan to magenta.
+pub fn gradient(text: &str, modifier: Modifier) -> Vec<Span<'static>> {
+    let count = text.chars().count();
+    let mut spans = Vec::new();
+    for (i, c) in text.chars().enumerate() {
+        let style = ramp(along(i, count)).map_or(Style::new(), |colour| Style::new().fg(colour));
+        push_cell(&mut spans, &c.to_string(), style.add_modifier(modifier));
+    }
+    spans
+}
+
+/// A button. The focused one is filled with the accent ramp, and without
+/// colour it is the one in brackets.
+pub fn pill(label: &str, focused: bool) -> Vec<Span<'static>> {
+    let text = format!("  {label}  ");
+    if mode() == Mode::Plain {
+        return vec![if focused {
             Span::styled(
-                c.to_string(),
-                Style::new()
-                    .fg(mix(ACCENT, PINK, i as f64 / last))
-                    .add_modifier(modifier),
+                format!("[ {label} ]"),
+                Style::new().add_modifier(Modifier::BOLD),
             )
-        })
-        .collect()
+        } else {
+            Span::raw(text)
+        }];
+    }
+    if !focused {
+        let style = match (mode(), colour(Role::Border)) {
+            (Mode::Basic, _) | (_, None) => Style::new().fg(Color::Gray),
+            (_, Some(fill)) => fg(Role::Soft).bg(fill),
+        };
+        return vec![Span::styled(text, style)];
+    }
+    let on = match mode() {
+        Mode::True => rgb(ON_ACCENT),
+        _ => Color::Black,
+    };
+    let count = text.chars().count();
+    let mut spans = Vec::new();
+    for (i, c) in text.chars().enumerate() {
+        let fill = ramp(along(i, count)).unwrap_or(Color::Reset);
+        let style = Style::new().fg(on).bg(fill).add_modifier(Modifier::BOLD);
+        push_cell(&mut spans, &c.to_string(), style);
+    }
+    spans
 }
 
 pub fn width(text: &str) -> usize {
@@ -298,15 +358,36 @@ pub fn path_rows(path: &str, width: usize) -> Vec<String> {
     }
 }
 
+/// A rule `width` columns long that fades from the secondary grey into the
+/// rule grey, so it trails off instead of ending.
+fn fading_rule(width: usize) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    for i in 0..width {
+        let style = match mode() {
+            Mode::True => Style::new().fg(rgb(mix(DARK_FAINT, DARK_RULE, along(i, width.min(24))))),
+            _ => fg(Role::Border),
+        };
+        push_cell(&mut spans, RULE, style);
+    }
+    spans
+}
+
 /// A section title followed by a thin rule to the edge.
 pub fn section(title: &str, width: usize) -> Line<'static> {
     let title = ellipsis(title, width);
     let rule = width.saturating_sub(self::width(&title) + 1);
-    Line::from(vec![
-        Span::styled(title, fg(Role::Muted)),
-        Span::raw(" "),
-        Span::styled(RULE.repeat(rule), fg(Role::Border)),
-    ])
+    let mut spans = vec![Span::styled(title, fg(Role::Muted)), Span::raw(" ")];
+    spans.extend(fading_rule(rule));
+    Line::from(spans)
+}
+
+/// A heading inside the log: a marker, the title, and a rule to the edge.
+pub fn heading(title: &str, width: usize) -> Vec<Span<'static>> {
+    let title = ellipsis(title, width);
+    let rule = width.saturating_sub(self::width(&title) + 1);
+    let mut spans = vec![Span::styled(title, bold(Role::Text)), Span::raw(" ")];
+    spans.extend(fading_rule(rule));
+    spans
 }
 
 /// The frame of the spinner to show now.
@@ -316,24 +397,59 @@ pub fn spinner() -> &'static str {
     SPINNER[(elapsed / 80) as usize % SPINNER.len()]
 }
 
-/// A bar `width` columns wide, filled to `ratio`.
+/// A chequered strip `width` columns wide, laid out to `ratio`. Each cell keeps
+/// its place on the ramp, so the strip turns magenta as it fills.
 pub fn progress_bar(width: usize, ratio: f64) -> Vec<Span<'static>> {
-    let filled = ((width as f64) * ratio.clamp(0.0, 1.0)).round() as usize;
-    let mut spans = gradient(&"━".repeat(filled), Modifier::empty());
-    spans.push(Span::styled(
-        RULE.repeat(width - filled.min(width)),
-        fg(Role::Border),
-    ));
+    let lit = ((width as f64) * ratio.clamp(0.0, 1.0)).round() as usize;
+    let mut spans = Vec::new();
+    for i in 0..width {
+        if i < lit {
+            let style = ramp(along(i, width)).map_or(Style::new(), |c| Style::new().fg(c));
+            push_cell(&mut spans, CHEQUER, style);
+        } else {
+            push_cell(&mut spans, REMAINING, fg(Role::Border));
+        }
+    }
     spans
 }
 
-/// A status dot for a list row.
-pub fn dot(role: Role, filled: bool) -> Span<'static> {
-    Span::styled(if filled { DOT } else { RING }, fg(role))
+/// The mark in front of a list row.
+pub fn status(status: Status) -> Span<'static> {
+    match status {
+        Status::Good => Span::styled(DOT, fg(Role::Success)),
+        Status::Attention => Span::styled(DOT, fg(Role::Warn)),
+        Status::Failed => Span::styled(CROSS, fg(Role::Error)),
+        Status::Off => Span::styled(RING, fg(Role::Faint)),
+        Status::Library => Span::styled(SQUARE, fg(Role::Muted)),
+    }
 }
 
-/// The top line: the program's name, a run of slashes, and where the user
-/// is, the last crumb being the current place.
+/// The strip between the program's name and the place: a chequered flag's
+/// edge in the accent ramp that thins out into speed lines and grey.
+fn strip(width: usize) -> Vec<Span<'static>> {
+    let flag = (width / 3).clamp(width.min(4), 14);
+    let rest = width - flag;
+    let mut spans = Vec::new();
+    for i in 0..flag {
+        let style = ramp(along(i, flag)).map_or(fg(Role::Border), |c| Style::new().fg(c));
+        push_cell(&mut spans, CHEQUER, style);
+    }
+    for i in 0..rest {
+        let at = along(i, rest);
+        // Three weights of line, each a third of the way.
+        let line = STREAK[((at * 3.0) as usize).min(2)];
+        let style = match mode() {
+            Mode::True => Style::new().fg(rgb(mix(MAGENTA, DARK_RULE, (at * 2.5).min(1.0)))),
+            Mode::Indexed if at < 0.15 => Style::new().fg(Color::Indexed(133)),
+            _ => fg(Role::Border),
+        };
+        push_cell(&mut spans, line, style);
+    }
+    spans
+}
+
+/// The top line: the program's name, the strip, and where the user is, the
+/// last crumb being the current place.
 pub fn header(frame: &mut Frame, area: Rect, crumbs: &[String], note: &str) {
     let width = area.width as usize;
     let name = "lsu-tui";
@@ -358,9 +474,10 @@ pub fn header(frame: &mut Frame, area: Rect, crumbs: &[String], note: &str) {
     }
 
     let right_width: usize = right.iter().map(|span| self::width(&span.content)).sum();
-    // The margins at both edges, and a space each side of the slashes.
-    let slashes = width.saturating_sub(self::width(name) + right_width + 6);
-    spans.push(Span::styled(SLASH.repeat(slashes), fg(Role::Slash)));
+    // The margins at both edges, and a space each side of the strip.
+    spans.extend(strip(
+        width.saturating_sub(self::width(name) + right_width + 6),
+    ));
     spans.push(Span::raw(" "));
     spans.extend(right);
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -404,13 +521,43 @@ pub fn footer(
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-/// The frame of a dialog: a rounded border in the accent colour.
+/// The frame of a dialog. Draw it, then `tint_border` over the same area.
 pub fn dialog(title: &str) -> Block<'static> {
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(fg(Role::Accent))
-        .title(Span::styled(format!(" {title} "), bold(Role::Pink)))
+        .title(Span::styled(format!(" {title} "), bold(Role::Text)))
         .padding(Padding::horizontal(1))
+}
+
+/// Runs the accent ramp over the border drawn around `area`, cyan at the
+/// top left corner to magenta at the bottom right.
+pub fn tint_border(frame: &mut Frame, area: Rect) {
+    if area.width < 2 || area.height < 2 {
+        return;
+    }
+    let area = area.intersection(frame.area());
+    // A terminal cell is about twice as tall as wide.
+    let span = f64::from(area.width - 1) + 2.0 * f64::from(area.height - 1);
+    let buffer = frame.buffer_mut();
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            let edge = x == area.left()
+                || x + 1 == area.right()
+                || y == area.top()
+                || y + 1 == area.bottom();
+            let Some(cell) = buffer.cell_mut((x, y)) else {
+                continue;
+            };
+            if !edge || !matches!(cell.symbol(), "─" | "│" | "╭" | "╮" | "╰" | "╯") {
+                continue;
+            }
+            let at = (f64::from(x - area.left()) + 2.0 * f64::from(y - area.top())) / span.max(1.0);
+            if let Some(colour) = ramp(at) {
+                cell.set_fg(colour);
+            }
+        }
+    }
 }
 
 /// A quiet rounded frame, for a panel that is part of the page.
@@ -434,6 +581,10 @@ mod tests {
         }
     }
 
+    fn text(spans: &[Span]) -> String {
+        spans.iter().map(|span| span.content.as_ref()).collect()
+    }
+
     #[test]
     fn the_environment_picks_the_colour_mode() {
         assert_eq!(detect(env(&[("COLORTERM", "truecolor")])), Mode::True);
@@ -454,25 +605,116 @@ mod tests {
     #[test]
     fn each_mode_maps_a_role_to_its_kind_of_colour() {
         set_test_mode(Mode::True);
-        assert_eq!(fg(Role::Accent).fg, Some(Color::Rgb(0x6B, 0x50, 0xFF)));
-        assert_eq!(gradient("abc", Modifier::BOLD).len(), 3);
+        assert_eq!(fg(Role::Accent).fg, Some(Color::Rgb(0x1F, 0xE0, 0xF5)));
+        assert_eq!(fg(Role::Hot).fg, Some(Color::Rgb(0xF5, 0x3D, 0xD0)));
 
         set_test_mode(Mode::Indexed);
-        assert_eq!(fg(Role::Accent).fg, Some(Color::Indexed(99)));
-        assert_eq!(gradient("abc", Modifier::BOLD).len(), 1);
+        assert_eq!(fg(Role::Accent).fg, Some(Color::Indexed(45)));
 
         set_test_mode(Mode::Basic);
-        assert_eq!(fg(Role::Success).fg, Some(Color::Green));
+        assert_eq!(fg(Role::Success).fg, Some(Color::Cyan));
+        assert_eq!(fg(Role::Warn).fg, Some(Color::Magenta));
 
         set_test_mode(Mode::Plain);
-        for role in [Role::Accent, Role::Pink, Role::Muted, Role::Error] {
+        for role in [Role::Accent, Role::Hot, Role::Muted, Role::Error] {
             assert_eq!(fg(role).fg, None);
             assert_eq!(fg(role).bg, None);
         }
         assert!(fg(Role::Muted).add_modifier.contains(Modifier::DIM));
-        assert_eq!(pill("Yes", true).content, "[ Yes ]");
-        assert_eq!(pill("No", false).content, "  No  ");
-        assert_eq!(pill("Yes", true).style.bg, None);
+        assert_eq!(text(&pill("Yes", true)), "[ Yes ]");
+        assert_eq!(text(&pill("No", false)), "  No  ");
+        assert!(pill("Yes", true).iter().all(|span| span.style.bg.is_none()));
+    }
+
+    #[test]
+    fn the_palette_holds_only_cyan_magenta_and_greys() {
+        set_test_mode(Mode::True);
+        let grey = |c: Color| match c {
+            // The greys lean a little blue, never more than this.
+            Color::Rgb(r, g, b) => r.abs_diff(g) <= 8 && g.abs_diff(b) <= 10,
+            _ => false,
+        };
+        for role in [Role::Accent, Role::Success] {
+            assert_eq!(fg(role).fg, Some(rgb(CYAN)));
+        }
+        for role in [Role::Hot, Role::Warn, Role::Error] {
+            assert_eq!(fg(role).fg, Some(rgb(MAGENTA)));
+        }
+        for role in [
+            Role::Text,
+            Role::Soft,
+            Role::Muted,
+            Role::Faint,
+            Role::Border,
+        ] {
+            assert!(grey(fg(role).fg.unwrap()), "{role:?}");
+        }
+    }
+
+    #[test]
+    fn an_error_differs_from_a_warning_by_more_than_colour() {
+        for mode in [Mode::True, Mode::Indexed, Mode::Basic, Mode::Plain] {
+            set_test_mode(mode);
+            assert!(fg(Role::Error).add_modifier.contains(Modifier::BOLD));
+            assert!(!fg(Role::Warn).add_modifier.contains(Modifier::BOLD));
+            // No two marks of a list look the same once colour is gone.
+            let marks: Vec<String> = [Status::Good, Status::Failed, Status::Off, Status::Library]
+                .iter()
+                .map(|s| status(*s).content.into_owned())
+                .collect();
+            for (i, mark) in marks.iter().enumerate() {
+                assert!(!marks[..i].contains(mark), "{mark}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_accent_ramp_runs_from_cyan_to_magenta_in_every_mode() {
+        set_test_mode(Mode::True);
+        let run = gradient("abcdefg", Modifier::BOLD);
+        assert_eq!(run.len(), 7);
+        assert_eq!(run[0].style.fg, Some(rgb(CYAN)));
+        assert_eq!(run[6].style.fg, Some(rgb(MAGENTA)));
+
+        set_test_mode(Mode::Indexed);
+        let run = gradient("abcdefghijkl", Modifier::empty());
+        assert_eq!(run.len(), RAMP_INDEXED.len());
+        assert_eq!(run[0].style.fg, Some(Color::Indexed(45)));
+        assert_eq!(run.last().unwrap().style.fg, Some(Color::Indexed(200)));
+
+        set_test_mode(Mode::Basic);
+        let run = gradient("abcdef", Modifier::empty());
+        assert_eq!(run.len(), 2);
+        assert_eq!(run[0].style.fg, Some(Color::Cyan));
+        assert_eq!(run[1].style.fg, Some(Color::Magenta));
+
+        set_test_mode(Mode::Plain);
+        let run = gradient("abcdef", Modifier::BOLD);
+        assert_eq!(run.len(), 1);
+        assert_eq!(run[0].style.fg, None);
+    }
+
+    #[test]
+    fn the_progress_strip_keeps_its_place_on_the_ramp() {
+        set_test_mode(Mode::True);
+        let half = progress_bar(10, 0.5);
+        assert_eq!(text(&half), "▚▚▚▚▚┄┄┄┄┄");
+        assert_eq!(half[0].style.fg, Some(rgb(CYAN)));
+        // Half lit stops short of magenta, which only a full row reaches.
+        assert_ne!(half[4].style.fg, Some(rgb(MAGENTA)));
+        let full = progress_bar(10, 1.0);
+        assert_eq!(full.last().unwrap().style.fg, Some(rgb(MAGENTA)));
+        assert_eq!(text(&progress_bar(4, 0.0)), "┄┄┄┄");
+    }
+
+    #[test]
+    fn the_strip_fills_its_width() {
+        for mode in [Mode::True, Mode::Indexed, Mode::Basic, Mode::Plain] {
+            set_test_mode(mode);
+            for cells in [0, 1, 3, 10, 57, 90] {
+                assert_eq!(width(&text(&strip(cells))), cells, "{mode:?} {cells}");
+            }
+        }
     }
 
     #[test]
@@ -504,12 +746,12 @@ mod tests {
     #[test]
     fn every_symbol_is_one_column_wide() {
         for symbol in [
-            BAR, DOT, RING, SLASH, RULE, "━", "›", "•", "…", "✓", "✗", "◆",
+            BAR, DOT, RING, SQUARE, CROSS, TICK, RULE, REMAINING, CHEQUER, "›", "•", "…",
         ] {
             assert_eq!(width(symbol), 1, "{symbol}");
         }
-        for frame in SPINNER {
-            assert_eq!(width(frame), 1);
+        for symbol in SPINNER.iter().chain(&STREAK) {
+            assert_eq!(width(symbol), 1, "{symbol}");
         }
     }
 }
