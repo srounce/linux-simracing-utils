@@ -14,7 +14,7 @@ use anyhow::{bail, Context as _, Result};
 
 use self::manifest::Manifest;
 use self::runner::{Outcome, Program, EXIT_SKIP, EXIT_UNMET, EXIT_UNSUPPORTED};
-use self::source::Repo;
+use self::source::PluginSource;
 use crate::context::Ctx;
 use crate::frontend::{Level, SelectItem, SummaryRow};
 use crate::layout::same_file;
@@ -188,8 +188,8 @@ impl<'a> Plugins<'a> {
             }
         }
 
-        let checked = Repo::parse(repo)
-            .fetch(self.ctx, &staging)
+        let checked = PluginSource::parse(repo)
+            .and_then(|source| source.fetch(self.ctx, &staging, false))
             .and_then(|()| Manifest::load(&staging))
             .and_then(|manifest| {
                 if manifest.id != id {

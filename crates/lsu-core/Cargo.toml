@@ -17,3 +17,4 @@ tempfile = "3"
 toml = "0.8"
 ureq = "2"
 xz2 = { version = "0.1", features = ["static"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
