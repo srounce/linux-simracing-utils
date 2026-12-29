@@ -10,7 +10,7 @@ use crate::frontend::{Frontend, Level, SummaryRow};
 use crate::layout::{self, normalise_target, Choice, Layout};
 use crate::plugins::{Plugins, Source};
 use crate::wine::Wine;
-use crate::{launchers, prefix, scripts, settings, tools, winecarte};
+use crate::{launchers, migrate, prefix, scripts, settings, tools, winecarte};
 
 #[derive(Debug, Default)]
 pub struct Options {
@@ -45,6 +45,12 @@ fn env(key: &str) -> Option<String> {
 /// Runs the whole install. `Ok(false)` means it finished but a plugin failed.
 pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     let (mut layout, choice) = layout::resolve(opts.target_dir.as_deref())?;
+
+    if choice == Choice::LegacyPortable {
+        if let Some(moved) = migrate::offer(&layout, ui, opts.unattended) {
+            layout = moved;
+        }
+    }
 
     // Without lsu on PATH there is one folder to pick, as with install.sh.
     if choice == Choice::DefaultPortable && !opts.unattended {

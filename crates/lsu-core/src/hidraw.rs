@@ -2,8 +2,6 @@
 //! through hidraw instead of SDL.
 
 use std::fs::{self, File};
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use anyhow::{bail, Context as _, Result};
@@ -28,30 +26,6 @@ pub fn normalise_id(id: &str) -> Result<String> {
         bail!("'{id}' is not a 4-digit hex ID");
     }
     Ok(digits.to_owned())
-}
-
-/// A wineserver changes into a directory named after its prefix, which is
-/// how one for this prefix is told from any other.
-fn server_running(pfx: &Path) -> bool {
-    let Ok(meta) = fs::metadata(pfx) else {
-        return false;
-    };
-    // SAFETY: getuid cannot fail.
-    let uid = unsafe { libc::getuid() };
-    let dir = PathBuf::from(format!(
-        "/tmp/.wine-{uid}/server-{:x}-{:x}",
-        meta.dev(),
-        meta.ino()
-    ));
-
-    fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|proc| {
-            fs::read_to_string(proc.join("comm")).is_ok_and(|comm| comm.trim() == "wineserver")
-        })
-        .any(|proc| fs::read_link(proc.join("cwd")).is_ok_and(|cwd| cwd == dir))
 }
 
 /// Runs `wine reg` with its output in a file. Wine's background processes
@@ -113,7 +87,7 @@ pub fn run(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
     // A server an earlier command left behind is given the time to exit, so
     // what is on disk is current and a server still there has programs in it.
     prefix::settle_registry(ctx);
-    let server_was_running = server_running(pfx);
+    let server_was_running = prefix::server_running(pfx);
     let on_disk_before = fs::read(&system_reg)
         .is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains("\"EnableHidraw\""));
 

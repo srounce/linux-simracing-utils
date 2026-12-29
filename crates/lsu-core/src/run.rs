@@ -20,12 +20,17 @@ fn pidfile(layout: &Layout) -> PathBuf {
 }
 
 /// Whether the manager a pidfile names is still running.
-fn manager_running(pidfile: &Path) -> bool {
+fn pid_running(pidfile: &Path) -> bool {
     let pid = fs::read_to_string(pidfile)
         .ok()
         .and_then(|text| text.trim().parse::<libc::pid_t>().ok());
     // SAFETY: signal 0 only checks that the process exists.
     pid.is_some_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0)
+}
+
+/// Whether a session started by `lsu run` is still going.
+pub fn manager_running(layout: &Layout) -> bool {
+    pid_running(&pidfile(layout))
 }
 
 fn command(layout: &Layout, program: &Path) -> Command {
@@ -53,7 +58,7 @@ pub fn run(target_dir: Option<&Path>, args: &[OsString]) -> Result<i32> {
     let wine = layout.bin.join("wine");
     let pidfile = pidfile(&layout);
 
-    if manager_running(&pidfile) {
+    if pid_running(&pidfile) {
         let err = command(&layout, &wine).args(args).exec();
         bail!("unable to start {}: {err}", wine.display());
     }

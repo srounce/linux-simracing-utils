@@ -1,6 +1,8 @@
 //! The Wine prefix shared by every program this installs.
 
 use std::fs::{self, File, OpenOptions};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -169,4 +171,28 @@ pub fn check(ctx: &Ctx) -> Result<()> {
     }
     set_registry_entries(ctx)?;
     winetricks::require_corefonts(ctx)
+}
+
+/// A wineserver changes into a directory named after its prefix, which is
+/// how one for this prefix is told from any other.
+pub fn server_running(pfx: &Path) -> bool {
+    let Ok(meta) = fs::metadata(pfx) else {
+        return false;
+    };
+    // SAFETY: getuid cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let dir = PathBuf::from(format!(
+        "/tmp/.wine-{uid}/server-{:x}-{:x}",
+        meta.dev(),
+        meta.ino()
+    ));
+
+    fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|proc| {
+            fs::read_to_string(proc.join("comm")).is_ok_and(|comm| comm.trim() == "wineserver")
+        })
+        .any(|proc| fs::read_link(proc.join("cwd")).is_ok_and(|cwd| cwd == dir))
 }

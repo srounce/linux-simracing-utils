@@ -28,7 +28,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use lsu_core::frontend::{Frontend, Level};
 use lsu_core::install::{self, Options};
-use lsu_core::{action, hidraw, launchers, layout, run, session};
+use lsu_core::{action, hidraw, launchers, layout, migrate, run, session};
 
 #[derive(Parser)]
 #[command(name = "lsu", version, about = "Sim racing utilities for Linux")]
@@ -139,6 +139,10 @@ enum Fix {
         #[arg(long)]
         new: bool,
     },
+
+    /// Move the install in ~/linux-simracing-utils, or the one --target-dir
+    /// names, into the XDG directories
+    Migrate,
 }
 
 /// `text` as one shell word.
@@ -159,6 +163,13 @@ fn print_env(target_dir: Option<&Path>) -> anyhow::Result<bool> {
         shell_quote(&launchers::launch_command(&layout))
     );
     Ok(true)
+}
+
+fn migrate_from(target_dir: Option<&Path>) -> anyhow::Result<layout::Layout> {
+    Ok(layout::Layout::portable(match target_dir {
+        Some(dir) => layout::normalise_target(dir)?,
+        None => layout::default_portable(),
+    }))
 }
 
 fn flag(name: &str) -> bool {
@@ -219,6 +230,11 @@ fn main() -> ExitCode {
         } => session::installed(target_dir.as_deref())
             .and_then(|layout| run::update_launchers(layout, &ui, new))
             .map(|()| true),
+        Command::Fix {
+            command: Fix::Migrate,
+        } => migrate_from(target_dir.as_deref())
+            .and_then(|from| migrate::run(from, &ui, flag("UNATTENDED")))
+            .map(|_| true),
         Command::Helper {
             helper: Helper::Env,
         } => print_env(target_dir.as_deref()),

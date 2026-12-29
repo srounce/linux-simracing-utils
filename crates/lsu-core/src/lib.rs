@@ -8,6 +8,7 @@ pub mod hidraw;
 pub mod install;
 pub mod launchers;
 pub mod layout;
+pub mod migrate;
 pub mod net;
 pub mod nix;
 pub mod plugins;

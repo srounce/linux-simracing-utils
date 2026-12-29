@@ -241,7 +241,7 @@ impl<'a> Wine<'a> {
     }
 
     /// Plain symlinks, or on NixOS wrappers that add the pinned library set.
-    fn install_bin_entries(&self) -> Result<()> {
+    pub fn install_bin_entries(&self) -> Result<()> {
         let ctx = self.ctx;
         let wine_bin = ctx.layout.wine_dir().join("bin");
 

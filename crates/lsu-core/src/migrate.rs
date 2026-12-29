@@ -1,0 +1,380 @@
+//! Moving a portable install into the XDG directories.
+
+use std::ffi::CString;
+use std::fs;
+use std::mem::MaybeUninit;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::{bail, Context as _, Result};
+
+use crate::frontend::{Frontend, Level};
+use crate::layout::{self, Kind, Layout};
+use crate::settings::{self, conf_get, conf_set};
+use crate::wine::Wine;
+use crate::{launchers, prefix, run, scripts, session};
+
+/// Set in the user's settings once the offer has been answered.
+const OFFER_KEY: &str = "LSU_MIGRATE_OFFER";
+
+/// What an install keeps in its folder. A git clone that was used as the
+/// install folder also holds `lib` and `modules`, as part of the checkout.
+const STATE: &[&str] = &["bin", "var", "pfx", "plugins"];
+const STATE_OUTSIDE_CLONE: &[&str] = &["lib", "modules"];
+
+fn is_clone(dir: &Path) -> bool {
+    dir.join(".git").exists()
+}
+
+fn exists(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
+fn is_empty_dir(path: &Path) -> bool {
+    fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+/// Source and destination of everything that moves.
+fn moves(from: &Layout, to: &Layout) -> Vec<(PathBuf, PathBuf)> {
+    let mut names = STATE.to_vec();
+    if !is_clone(&from.target) {
+        names.extend(STATE_OUTSIDE_CLONE);
+    }
+    let mut list: Vec<_> = names
+        .iter()
+        .map(|name| (from.target.join(name), to.target.join(name)))
+        .collect();
+    list.push((from.log.clone(), to.log.clone()));
+    list.retain(|(src, _)| exists(src));
+    list
+}
+
+fn nearest_existing(path: &Path) -> &Path {
+    path.ancestors().find(|p| p.exists()).unwrap_or(path)
+}
+
+fn device(path: &Path) -> Option<u64> {
+    nearest_existing(path).metadata().ok().map(|m| m.dev())
+}
+
+fn free_bytes(path: &Path) -> Option<u64> {
+    let path = CString::new(nearest_existing(path).as_os_str().as_bytes()).ok()?;
+    let mut stat = MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `path` is a valid C string and `stat` is only read on success.
+    let stat = unsafe {
+        if libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) != 0 {
+            return None;
+        }
+        stat.assume_init()
+    };
+    Some(stat.f_bavail as u64 * stat.f_frsize as u64)
+}
+
+/// Bytes on disk under `path`, without following symlinks.
+fn tree_size(path: &Path) -> u64 {
+    let Ok(meta) = path.symlink_metadata() else {
+        return 0;
+    };
+    let own = meta.blocks() * 512;
+    if !meta.is_dir() {
+        return own;
+    }
+    own + fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| tree_size(&entry.path()))
+        .sum::<u64>()
+}
+
+fn gib(bytes: u64) -> String {
+    format!("{:.1} GiB", bytes as f64 / (1u64 << 30) as f64)
+}
+
+fn remove(path: &Path) -> std::io::Result<()> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(_) => Ok(()),
+    }
+}
+
+/// A rename, or across filesystems a copy that is removed from the source
+/// only once it is complete.
+fn move_entry(src: &Path, dest: &Path) -> Result<()> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    // An empty directory in the way would have `cp` nest the copy inside it.
+    let _ = fs::remove_dir(dest);
+
+    match fs::rename(src, dest) {
+        Ok(()) => Ok(()),
+        Err(err) if err.raw_os_error() == Some(libc::EXDEV) => {
+            let status = Command::new("cp")
+                .arg("-a")
+                .arg("--")
+                .arg(src)
+                .arg(dest)
+                .status()
+                .context("running cp")?;
+            if !status.success() {
+                let _ = remove(dest);
+                bail!("copying {} failed", src.display());
+            }
+            remove(src).with_context(|| format!("removing {}", src.display()))
+        }
+        Err(err) => Err(err).with_context(|| format!("moving {}", src.display())),
+    }
+}
+
+/// Fails unless the install can be moved now.
+fn preflight(from: &Layout, to: &Layout, list: &[(PathBuf, PathBuf)]) -> Result<()> {
+    if from.kind != Kind::Portable || !from.is_install() {
+        bail!("No install found at {}.", from.target.display());
+    }
+    if !layout::on_path() {
+        bail!("lsu is not on PATH, and only an lsu on PATH uses the XDG directories. Put lsu on PATH first.");
+    }
+    if to.is_install() {
+        bail!("There is already an install at {}.", to.target.display());
+    }
+    if let Some((_, dest)) = list
+        .iter()
+        .find(|(_, dest)| exists(dest) && !is_empty_dir(dest))
+    {
+        bail!("{} is in the way.", dest.display());
+    }
+    Ok(())
+}
+
+/// Waits out a session that is ending. Fails when programs are running.
+fn require_idle(from: &Layout, ui: &dyn Frontend, unattended: bool) -> Result<()> {
+    let session = session::open(from.clone(), ui, unattended, false)?;
+    prefix::settle_registry(&session.ctx);
+
+    // The manager writes launchers for a moment after the wineserver exits.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while run::manager_running(from) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(200));
+    }
+    if prefix::server_running(&from.pfx) || run::manager_running(from) {
+        bail!("Programs are running in the Wine prefix. Close them and try again.");
+    }
+    Ok(())
+}
+
+/// Warns before a move that has to copy, and fails when it cannot fit.
+fn check_copies(list: &[(PathBuf, PathBuf)], ui: &dyn Frontend, unattended: bool) -> Result<()> {
+    let copied: Vec<_> = list
+        .iter()
+        .filter(|(src, dest)| device(src) != device(dest))
+        .collect();
+    let Some((_, first_dest)) = copied.first() else {
+        return Ok(());
+    };
+
+    let size: u64 = copied.iter().map(|(src, _)| tree_size(src)).sum();
+    if let Some(free) = free_bytes(first_dest) {
+        if size > free {
+            bail!(
+                "The new location is on another filesystem with {} free, and the install needs {}.",
+                gib(free),
+                gib(size)
+            );
+        }
+    }
+    ui.message(
+        Level::Warn,
+        &format!(
+            "The new location is on another filesystem, so {} will be copied. This can take a while.",
+            gib(size)
+        ),
+    );
+    if !unattended && !ui.confirm("Continue?", true) {
+        bail!("Cancelled.");
+    }
+    Ok(())
+}
+
+/// Folds the portable install's settings into the user's, which an XDG
+/// install reads.
+fn merge_conf(old: &Path, conf: &Path) -> Result<()> {
+    let Ok(text) = fs::read_to_string(old) else {
+        return Ok(());
+    };
+    for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
+        conf_set(conf, key, value)?;
+    }
+    fs::remove_file(old)?;
+    Ok(())
+}
+
+/// Everything in the install that names its own location is written again.
+fn rebuild(to: &Layout, ui: &dyn Frontend, unattended: bool) -> Result<()> {
+    merge_conf(&to.var.join("lsu.conf"), &to.conf())?;
+
+    let session = session::open(to.clone(), ui, unattended, false)?;
+    let ctx = &session.ctx;
+    let env = |key: &str| std::env::var(key).ok();
+    Wine::new(ctx, settings::load(&to.conf(), env)?).install_bin_entries()?;
+
+    launchers::update(ctx, false);
+    scripts::remove_retired_scripts(to);
+    Ok(())
+}
+
+/// Moves the portable install `from` into the XDG directories and returns
+/// its new layout. An error means nothing was moved.
+pub fn run(from: Layout, ui: &dyn Frontend, unattended: bool) -> Result<Layout> {
+    let to = Layout::xdg();
+    let list = moves(&from, &to);
+
+    preflight(&from, &to, &list)?;
+    require_idle(&from, ui, unattended)?;
+    check_copies(&list, ui, unattended)?;
+
+    ui.message(
+        Level::Info,
+        &format!(
+            "Moving {} to {}...",
+            from.target.display(),
+            to.target.display()
+        ),
+    );
+    for (done, (src, dest)) in list.iter().enumerate() {
+        if let Err(err) = move_entry(src, dest) {
+            for (src, dest) in list[..done].iter().rev() {
+                let _ = move_entry(dest, src);
+            }
+            return Err(err);
+        }
+    }
+
+    // The copy of the installer install.sh kept would set up a new install.
+    if !is_clone(&from.target) {
+        let _ = fs::remove_file(from.target.join("install.sh"));
+    }
+    if fs::remove_dir(&from.target).is_err() && from.target.exists() {
+        ui.message(
+            Level::Info,
+            &format!(
+                "{} holds other files and was left in place.",
+                from.target.display()
+            ),
+        );
+    }
+
+    match rebuild(&to, ui, unattended) {
+        Ok(()) => ui.message(
+            Level::Success,
+            &format!("The install is now at {}.", to.target.display()),
+        ),
+        Err(err) => ui.message(
+            Level::Warn,
+            &format!(
+                "The install was moved to {}, but setting it up there failed: {err:#}. Run `lsu install` to finish.",
+                to.target.display()
+            ),
+        ),
+    }
+    Ok(to)
+}
+
+/// Asks once whether to move the install `from`. Returns the new layout if
+/// it was moved.
+pub fn offer(from: &Layout, ui: &dyn Frontend, unattended: bool) -> Option<Layout> {
+    let conf = layout::user_conf();
+    if unattended || conf_get(&conf, OFFER_KEY).is_some() {
+        return None;
+    }
+
+    ui.message(
+        Level::Info,
+        &format!(
+            "Your install is in {}. With lsu on PATH, installs go in the XDG directories ({}).",
+            from.target.display(),
+            Layout::xdg().target.display()
+        ),
+    );
+    if !ui.confirm("Move this install there?", false) {
+        let _ = conf_set(&conf, OFFER_KEY, "declined");
+        ui.message(
+            Level::Info,
+            "Keeping it where it is. `lsu fix migrate` moves it later.",
+        );
+        return None;
+    }
+
+    match run(from.clone(), ui, unattended) {
+        Ok(to) => Some(to),
+        Err(err) => {
+            ui.message(Level::Warn, &format!("Not moved: {err:#}"));
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(path: &Path, text: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn a_clone_keeps_its_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = Layout::portable(dir.path().join("old"));
+        let to = Layout::portable(dir.path().join("new"));
+        for name in ["bin/wine", "pfx/system.reg", "lib/lsu-common.sh", "log/a"] {
+            write(&from.target.join(name), "");
+        }
+
+        let names = |list: Vec<(PathBuf, PathBuf)>| -> Vec<String> {
+            list.iter()
+                .map(|(src, _)| src.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(names(moves(&from, &to)), ["bin", "pfx", "lib", "log"]);
+
+        fs::create_dir(from.target.join(".git")).unwrap();
+        assert_eq!(names(moves(&from, &to)), ["bin", "pfx", "log"]);
+    }
+
+    #[test]
+    fn moves_onto_an_empty_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, dest) = (dir.path().join("a"), dir.path().join("b/c"));
+        write(&src.join("f"), "x");
+        fs::create_dir_all(&dest).unwrap();
+
+        move_entry(&src, &dest).unwrap();
+        assert_eq!(fs::read_to_string(dest.join("f")).unwrap(), "x");
+        assert!(!src.exists());
+    }
+
+    #[test]
+    fn portable_settings_become_the_users() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, conf) = (dir.path().join("var/lsu.conf"), dir.path().join("lsu.conf"));
+        write(&old, "LSU_WINE_CHANNEL=release\nA=b=c\n");
+        write(
+            &conf,
+            "LSU_MIGRATE_OFFER=declined\nLSU_WINE_CHANNEL=prerelease\n",
+        );
+
+        merge_conf(&old, &conf).unwrap();
+        assert!(!old.exists());
+        assert_eq!(
+            fs::read_to_string(&conf).unwrap(),
+            "LSU_MIGRATE_OFFER=declined\nLSU_WINE_CHANNEL=release\nA=b=c\n"
+        );
+    }
+}
