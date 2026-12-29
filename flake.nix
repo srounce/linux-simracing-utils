@@ -17,14 +17,13 @@
           pname = "lsu";
           version = (lib.importTOML ./Cargo.toml).workspace.package.version;
 
-          # lib/ is embedded in the binary and plugins/ is read by the tests.
+          # plugins/ is read by the tests.
           src = lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.unions [
               ./Cargo.toml
               ./Cargo.lock
               ./crates
-              ./lib
               ./plugins
             ];
           };

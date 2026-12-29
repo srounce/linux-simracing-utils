@@ -1,12 +1,9 @@
-//! The bash library plugins source, and what earlier versions left behind in
-//! an install.
+//! What earlier versions left behind in an install.
 
 use std::fs;
 use std::path::PathBuf;
 
 use crate::layout::Layout;
-
-const COMMON_LIB: &str = include_str!("../../../lib/lsu-common.sh");
 
 /// Scripts install.sh and earlier versions wrote, which the `run`, `fix` and
 /// `hidraw` commands replace.
@@ -53,10 +50,6 @@ pub fn old_local_modules(layout: &Layout) -> Vec<PathBuf> {
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|e| e == "sh"))
         .collect()
-}
-
-pub fn common_lib() -> &'static str {
-    COMMON_LIB
 }
 
 #[cfg(test)]

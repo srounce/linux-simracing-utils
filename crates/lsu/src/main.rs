@@ -182,8 +182,6 @@ enum Hidraw {
 
 #[derive(Subcommand)]
 enum Helper {
-    /// Print the bash library for plugins, used as `source <(lsu helper common)`
-    Common,
     /// Print the install's paths as shell assignments, for a plugin run by hand
     Env,
     /// Print the folder of a plugin the calling plugin depends on, in the
@@ -338,12 +336,6 @@ fn main() -> ExitCode {
         Command::Helper {
             helper: Helper::Dep { id, from },
         } => print_dep(target_dir.as_deref(), &id, from.as_deref()),
-        Command::Helper {
-            helper: Helper::Common,
-        } => {
-            print!("{}", lsu_core::scripts::common_lib());
-            return ExitCode::SUCCESS;
-        }
     };
 
     match result {
