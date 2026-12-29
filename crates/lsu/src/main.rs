@@ -20,6 +20,7 @@ macro_rules! eprintln {
 }
 
 mod cli;
+mod tui;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -42,6 +43,10 @@ struct Args {
     /// fetching it, for working on the list
     #[arg(long, global = true, env = "LSU_PLUGIN_INDEX", value_name = "FILE")]
     plugin_index: Option<PathBuf>,
+
+    /// Use the full-screen interface, as does LSU_UI=tui. Needs a terminal
+    #[arg(long, global = true)]
+    tui: bool,
 
     #[command(subcommand)]
     command: Command,
@@ -252,9 +257,31 @@ fn flag(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| v == "1")
 }
 
+/// The full-screen frontend when it was asked for and can run, else the
+/// plain one. Commands that hand the terminal to Wine or print for a script
+/// to read always get the plain one.
+fn frontend(args: &Args) -> Box<dyn Frontend> {
+    let wanted = args.tui || std::env::var("LSU_UI").is_ok_and(|v| v == "tui");
+    let owns_terminal = matches!(
+        args.command,
+        Command::Run { .. }
+            | Command::Wine { .. }
+            | Command::Wineserver { .. }
+            | Command::WinehubManager
+            | Command::Helper { .. }
+    );
+    if wanted && !owns_terminal {
+        if let Some(tui) = tui::Tui::start(!flag("UNATTENDED")) {
+            return Box::new(tui);
+        }
+    }
+    Box::new(cli::Cli::new())
+}
+
 fn main() -> ExitCode {
     let args = Args::parse();
-    let ui = cli::Cli::new();
+    let frontend = frontend(&args);
+    let ui: &dyn Frontend = &*frontend;
     let target_dir = args.target_dir;
     let plugin_index = args.plugin_index;
     let plugins = |target_dir, plugin_index, command| {
@@ -266,7 +293,7 @@ fn main() -> ExitCode {
                 debug: flag("DEBUG"),
             },
             command,
-            &ui,
+            ui,
         )
     };
     let result = match args.command {
@@ -277,7 +304,7 @@ fn main() -> ExitCode {
                 unattended: flag("UNATTENDED"),
                 debug: flag("DEBUG"),
             },
-            &ui,
+            ui,
         ),
         Command::Do {
             plugin,
@@ -312,7 +339,7 @@ fn main() -> ExitCode {
                 Hidraw::Remove { vid, pid } => (hidraw::Action::Remove, vid, pid),
             };
             session::installed(target_dir.as_deref())
-                .and_then(|layout| session::open(layout, &ui, flag("UNATTENDED"), false))
+                .and_then(|layout| session::open(layout, ui, flag("UNATTENDED"), false))
                 .and_then(|session| hidraw::run(&session.ctx, action, &vid, &pid))
                 .map(|()| true)
         }
@@ -320,17 +347,17 @@ fn main() -> ExitCode {
         Command::Wineserver { args } => {
             run::exec(target_dir.as_deref(), "wineserver", &args).map(|()| true)
         }
-        Command::SelfUpdate { check } => lsu_core::self_update::run(&ui, check),
+        Command::SelfUpdate { check } => lsu_core::self_update::run(ui, check),
         Command::WinehubManager => run::winehub_manager(target_dir.as_deref()).map(|()| true),
         Command::Fix {
             command: Fix::Launchers { new },
         } => session::installed(target_dir.as_deref())
-            .and_then(|layout| run::update_launchers(layout, &ui, new))
+            .and_then(|layout| run::update_launchers(layout, ui, new))
             .map(|()| true),
         Command::Fix {
             command: Fix::Migrate,
         } => migrate_from(target_dir.as_deref())
-            .and_then(|from| migrate::run(from, &ui, flag("UNATTENDED")))
+            .and_then(|from| migrate::run(from, ui, flag("UNATTENDED")))
             .map(|_| true),
         Command::Helper {
             helper: Helper::Env,
