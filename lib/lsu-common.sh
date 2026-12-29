@@ -530,7 +530,7 @@ is_lsu_launcher() {
 # lsu does itself once all the plugins have run. With --new, only the ones it
 # writes.
 lsu_update_launchers() {
-  lsu launchers update "$@" >> "${LSU_LOGDIR}/launchers.log" 2>&1
+  lsu fix launchers "$@" >> "${LSU_LOGDIR}/launchers.log" 2>&1
 }
 
 # ---------------------------------------------------------------------------

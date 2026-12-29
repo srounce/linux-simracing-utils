@@ -85,10 +85,10 @@ enum Command {
         args: Vec<OsString>,
     },
 
-    /// Desktop launchers for the programs in the prefix
-    Launchers {
+    /// Repair parts of an install
+    Fix {
         #[command(subcommand)]
-        command: Launchers,
+        command: Fix,
     },
 
     /// Make Wine expose a USB device through hidraw instead of SDL. The
@@ -131,10 +131,10 @@ enum Helper {
 }
 
 #[derive(Subcommand)]
-enum Launchers {
+enum Fix {
     /// Write launchers for new shortcuts and point every launcher for this
     /// install at its Wine
-    Update {
+    Launchers {
         /// Only patch the launchers this run writes
         #[arg(long)]
         new: bool,
@@ -214,8 +214,8 @@ fn main() -> ExitCode {
         }
         Command::Wine { args } => run::wine(target_dir.as_deref(), &args).map(|()| true),
         Command::WinehubManager => run::winehub_manager(target_dir.as_deref()).map(|()| true),
-        Command::Launchers {
-            command: Launchers::Update { new },
+        Command::Fix {
+            command: Fix::Launchers { new },
         } => session::installed(target_dir.as_deref())
             .and_then(|layout| run::update_launchers(layout, &ui, new))
             .map(|()| true),

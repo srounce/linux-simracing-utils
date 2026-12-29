@@ -119,7 +119,7 @@ pub fn winehub_manager(target_dir: Option<&Path>) -> Result<()> {
     update_launchers(layout, &ui, true)
 }
 
-/// `lsu launchers update`.
+/// `lsu fix launchers`.
 pub fn update_launchers(layout: Layout, ui: &dyn Frontend, only_new: bool) -> Result<()> {
     let session = session::open(layout, ui, true, false)?;
     launchers::update(&session.ctx, only_new);
