@@ -310,7 +310,7 @@ fn download_and_unpack(ctx: &Ctx, url: &str, format: Format, dest: &Path) -> Res
     let archive = tempfile::Builder::new()
         .prefix("plugin.")
         .tempfile_in(&ctx.tmp)?;
-    net::download(url, archive.path()).with_context(|| format!("downloading {url}"))?;
+    net::download(url, archive.path())?;
     unpack(archive.path(), format, dest)
 }
 

@@ -1,14 +1,16 @@
-# The manifest lsu reads to list a plugin without running it.
+# The manifest lsu reads to learn about a plugin without running it.
 
 api = 2
-# Must match the directory name.
+# Lower case letters, digits, - and _. lsu tells plugins with the same id
+# apart by where they were fetched from.
 id = "example"
 name = "Example"
 description = "Template for new plugins, installs nothing"
 # The program to run, relative to this file.
 exec = "example.sh"
 
-# Optional: other plugin ids to install first, and the oldest Wine it runs on.
+# Optional: ids of published plugins to install first, and the oldest Wine it
+# runs on.
 # depends = ["simhub"]
 # min_wine = "sangria-11.18-pre3"
 

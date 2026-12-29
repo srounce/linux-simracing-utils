@@ -3,10 +3,19 @@
 # Example plugin for linux-simracing-utils. It installs nothing real: it
 # writes a marker file under var/, so it is safe to try out.
 #
-# To write your own, copy this directory to <install dir>/plugins/local/<id>/,
-# set id in plugin.toml to the same <id>, and fill in the plugin_* functions.
-# lsu lists it in its menu on the next run, marked (local), and never
-# overwrites it. A local plugin with the id of a published one replaces it.
+# To write your own, copy this directory anywhere, set id in plugin.toml and
+# fill in the plugin_* functions. Then add it to an install:
+#
+#   lsu plugin add --link file:///path/to/your/plugin
+#
+# With --link lsu runs the folder in place, so edits take effect at once.
+# Without it the folder is copied, and `lsu plugin update <id>` copies it
+# again. A plugin can also be added from a git URL or an archive.
+#
+#   lsu plugin list             what is published and what is installed
+#   lsu plugin update [<id>]    fetch again and rerun the install step
+#   lsu plugin remove <id>      run the remove step, then delete the plugin
+#   lsu do <id> [<action>]      run status, fixup or one of its own actions
 #
 # Contract (API 2)
 # ----------------
@@ -15,15 +24,20 @@
 #
 #   status   Reports `installed` (empty when not installed) and `available`
 #            (empty when unknown). Must be quick and must not start Wine: it
-#            runs for every downloaded plugin before anything is installed,
+#            runs for every installed plugin before anything is updated,
 #            possibly before Wine itself is.
-#   install  Installs, updates or repairs the program. Report the version
-#            that ended up installed.
-#   fixup    Optional. Runs on every lsu run for every downloaded plugin,
-#            installed or not, after the desktop launchers have been patched.
+#   install  Optional. Installs, updates or repairs the program. Report the
+#            version that ended up installed. Run by `lsu plugin add` and
+#            `lsu plugin update <id>`. `lsu install` and a bare
+#            `lsu plugin update` run it only when status reports an
+#            installed version that differs from the available one.
+#   fixup    Optional. Runs for every installed plugin after any plugin was
+#            added or updated, once the desktop launchers have been patched.
 #            For repairs that cannot wait for an update. Must do nothing when
 #            the program is not installed.
-#   remove   Optional. Uninstalls the program.
+#   remove   Optional. Uninstalls the program: its files, registry entries
+#            and launchers. Run by `lsu plugin remove`, which afterwards
+#            deletes the plugin itself.
 #   <action> Optional. Anything declared under [actions.<action>] in
 #            plugin.toml, run by `lsu do <id> <action> [ARGS...]`. In a bash
 #            plugin it is the function plugin_<action>, with - as _.

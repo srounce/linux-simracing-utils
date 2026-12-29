@@ -38,31 +38,34 @@ struct Args {
     #[arg(long, global = true, env = "TARGET_DIR", value_name = "DIR")]
     target_dir: Option<PathBuf>,
 
+    /// Read the list of published plugins from this file instead of
+    /// fetching it, for working on the list
+    #[arg(long, global = true, env = "LSU_PLUGIN_INDEX", value_name = "FILE")]
+    plugin_index: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Install or update Wine, the Wine prefix and Winecarte, then the
-    /// programs (plugins) picked from a menu
-    Install {
-        /// Install or update these plugins instead of asking, e.g.
-        /// simhub,crewchief. "none" does only the base install
-        #[arg(long, alias = "modules", value_name = "IDS")]
-        plugins: Option<String>,
+    /// Install or update Wine, the Wine prefix and Winecarte, then update
+    /// the installed plugins. Programs are added with `lsu plugin add`
+    Install,
 
-        /// Read the plugin list from this file, for working on the list
-        #[arg(long, env = "LSU_PLUGIN_INDEX", value_name = "FILE")]
-        plugin_index: Option<PathBuf>,
+    /// Add, update, remove and list plugins, each of which installs a program
+    Plugin {
+        #[command(subcommand)]
+        command: Plugin,
     },
 
-    /// Run one action of a plugin, or list its actions when none is named
+    /// Run one action of an installed plugin, or list its actions when none
+    /// is named
     Do {
         /// The plugin's id, e.g. simhub
         plugin: String,
 
-        /// status, fixup, remove, or an action the plugin declares
+        /// status, fixup, or an action the plugin declares
         action: Option<String>,
 
         /// Passed on to the action
@@ -121,6 +124,46 @@ enum Command {
     Helper {
         #[command(subcommand)]
         helper: Helper,
+    },
+}
+
+#[derive(Subcommand)]
+enum Plugin {
+    /// Show the published plugins and the installed ones
+    List,
+
+    /// Fetch a plugin and run its install step
+    Add {
+        /// An id from `lsu plugin list`, or a source that is not in the
+        /// list: a git URL (with #branch-or-tag if wanted), the URL or path
+        /// of a .tar.gz, .tar.xz or .zip, or the path of a folder
+        plugin: String,
+
+        /// Link a folder instead of copying it, so edits to it take effect
+        /// without an update
+        #[arg(long)]
+        link: bool,
+
+        /// Add a source that is not in the list without being asked
+        #[arg(long, short)]
+        yes: bool,
+    },
+
+    /// Fetch installed plugins again and rerun their install step
+    Update {
+        /// Ids of the plugins to update, all of them when none is given.
+        /// id#ref moves a plugin from a git repository to that branch or tag
+        plugins: Vec<String>,
+    },
+
+    /// Run a plugin's remove step, then delete the plugin
+    Remove {
+        /// The plugin's id
+        plugin: String,
+
+        /// Delete the plugin even when its remove step fails
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -195,15 +238,24 @@ fn main() -> ExitCode {
     let args = Args::parse();
     let ui = cli::Cli::new();
     let target_dir = args.target_dir;
+    let plugin_index = args.plugin_index;
+    let plugins = |target_dir, plugin_index, command| {
+        action::run(
+            action::Options {
+                target_dir,
+                plugin_index,
+                unattended: flag("UNATTENDED"),
+                debug: flag("DEBUG"),
+            },
+            command,
+            &ui,
+        )
+    };
     let result = match args.command {
-        Command::Install {
-            plugins,
-            plugin_index,
-        } => install::run(
+        Command::Install => install::run(
             Options {
                 target_dir,
                 plugin_index,
-                plugins,
                 unattended: flag("UNATTENDED"),
                 debug: flag("DEBUG"),
             },
@@ -213,16 +265,24 @@ fn main() -> ExitCode {
             plugin,
             action,
             args,
-        } => action::run(
-            action::Options {
-                target_dir,
+        } => plugins(
+            target_dir,
+            plugin_index,
+            action::Command::Do {
                 plugin,
                 action,
                 args,
-                unattended: flag("UNATTENDED"),
-                debug: flag("DEBUG"),
             },
-            &ui,
+        ),
+        Command::Plugin { command } => plugins(
+            target_dir,
+            plugin_index,
+            match command {
+                Plugin::List => action::Command::List,
+                Plugin::Add { plugin, link, yes } => action::Command::Add { plugin, link, yes },
+                Plugin::Update { plugins } => action::Command::Update { plugins },
+                Plugin::Remove { plugin, force } => action::Command::Remove { plugin, force },
+            },
         ),
         Command::Run { args } => match run::run(target_dir.as_deref(), &args) {
             Ok(code) => return ExitCode::from(code.clamp(0, 255) as u8),

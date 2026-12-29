@@ -667,8 +667,8 @@ lsu_installed_wine_version() {
   cat "${LSU_VARDIR}/wine/.wine-version" 2> /dev/null || true
 }
 
-# lsu install checks this before it installs anything, and can offer to switch
-# channel. This is the backstop for standalone runs and declined downgrades.
+# lsu checks this before it runs the install step. This is the backstop for
+# standalone runs.
 lsu_check_min_wine() {
   local installed rc=0
 
@@ -685,8 +685,8 @@ lsu_check_min_wine() {
 }
 
 # Whether module_install should go ahead, from what is installed against what
-# is available. Under lsu install the module was picked in a menu that already
-# showed both, so only a reinstall of something current asks again. Run
+# is available. Under lsu the user asked for the plugin by name, or lsu saw
+# that it is outdated, so only a reinstall of something current asks. Run
 # standalone, every case asks, as install.sh used to. Unattended runs install
 # what is missing and update what is outdated.
 lsu_should_install() {
@@ -755,7 +755,7 @@ lsu_module_dispatch() {
 
   "$fn" "${@:2}"
 
-  # lsu install does this once all the modules have run.
+  # lsu does this itself once the plugins have run.
   if [[ "$verb" == "install" ]] && [[ "$LSU_STANDALONE" == "1" ]]; then
     lsu_update_launchers
   fi

@@ -54,6 +54,12 @@ pub fn marked_version(binary: &Path, marker: &Path) -> Option<String> {
     )
 }
 
+/// The Wine release in the install, if there is one.
+pub fn installed_version(ctx: &Ctx) -> Option<String> {
+    let dir = ctx.layout.wine_dir();
+    marked_version(&dir.join("bin/wine"), &dir.join(".wine-version"))
+}
+
 impl<'a> Wine<'a> {
     pub fn new(ctx: &'a Ctx<'a>, settings: Settings) -> Self {
         Self {
@@ -64,8 +70,7 @@ impl<'a> Wine<'a> {
     }
 
     pub fn installed_version(&self) -> Option<String> {
-        let dir = self.ctx.layout.wine_dir();
-        marked_version(&dir.join("bin/wine"), &dir.join(".wine-version"))
+        installed_version(self.ctx)
     }
 
     fn tags(&mut self) -> &Tags {

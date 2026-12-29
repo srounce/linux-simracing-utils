@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, Context as _, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::source::PluginSource;
 
@@ -14,7 +14,7 @@ pub const FILE_NAME: &str = "plugin.toml";
 /// Verbs lsu itself gives a meaning, which an action cannot take over.
 pub const RESERVED_VERBS: &[&str] = &["status", "install", "fixup", "remove", "meta", "help"];
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     /// Installs something into the prefix, so an install holds one copy.

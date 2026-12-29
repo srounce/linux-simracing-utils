@@ -8,7 +8,7 @@ use anyhow::{Context as _, Result};
 use crate::context::{winedebug, Ctx};
 use crate::frontend::{Frontend, Level, SummaryRow};
 use crate::layout::{self, normalise_target, Choice, Layout};
-use crate::plugins::{Plugins, Source};
+use crate::plugins::{Plugins, Refresh, Source};
 use crate::wine::Wine;
 use crate::{launchers, migrate, prefix, scripts, settings, tools, winecarte};
 
@@ -16,8 +16,6 @@ use crate::{launchers, migrate, prefix, scripts, settings, tools, winecarte};
 pub struct Options {
     /// Asked for, or defaulted, when not given.
     pub target_dir: Option<PathBuf>,
-    /// Plugin ids to install instead of asking, or `none`.
-    pub plugins: Option<String>,
     /// A local file to read the plugin list from, for working on it.
     pub plugin_index: Option<PathBuf>,
     pub unattended: bool,
@@ -42,7 +40,8 @@ fn env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
 }
 
-/// Runs the whole install. `Ok(false)` means it finished but a plugin failed.
+/// Installs or updates Wine, the prefix and Winecarte, then updates the
+/// installed plugins. `Ok(false)` means it finished but a plugin failed.
 pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     let (mut layout, choice) = layout::resolve(opts.target_dir.as_deref())?;
 
@@ -89,25 +88,14 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     wine.settings.save_given(&ctx.layout.conf())?;
     wine.choose_channel()?;
 
-    let source = match opts.plugin_index.clone() {
-        Some(file) => Source::File(file),
-        None => Source::Remote(format!(
-            "https://raw.githubusercontent.com/{}/{}",
-            env("LSU_REPO").unwrap_or_else(|| "srounce/linux-simracing-utils".to_owned()),
-            env("LSU_BRANCH").unwrap_or_else(|| "master".to_owned()),
-        )),
-    };
     for module in scripts::old_local_modules(&ctx.layout) {
         ctx.warn(format!(
             "{} is a module for install.sh, which lsu does not run. See plugins/example for the plugin format.",
             module.display()
         ));
     }
-    let mut plugins = Plugins::new(&ctx, source);
-    plugins.load_list();
-    plugins.refresh();
-    plugins.select(opts.plugins.as_deref())?;
-    plugins.resolve();
+    let mut plugins = Plugins::open(&ctx, Source::new(opts.plugin_index), Refresh::Always)?;
+    plugins.adopt_existing()?;
     plugins.check_wine_requirements(&mut wine)?;
 
     wine.install()?;
@@ -115,7 +103,7 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     prefix::check(&ctx)?;
     winecarte::check(&ctx)?;
 
-    plugins.run();
+    plugins.update_installed()?;
     ctx.info("Patching desktop launchers...");
     launchers::update(&ctx, false);
     ctx.info("Desktop launchers successfully patched.");

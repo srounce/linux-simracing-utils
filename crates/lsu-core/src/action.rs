@@ -1,31 +1,69 @@
-//! `lsu do`: one action of one plugin, against an existing install.
+//! `lsu do` and `lsu plugin`: work on the plugins of an existing install.
 
 use std::path::PathBuf;
 
 use anyhow::Result;
 
 use crate::frontend::Frontend;
-use crate::plugins::{Plugins, Source};
+use crate::plugins::{Plugins, Refresh, Source};
 use crate::session;
 
 #[derive(Debug, Default)]
 pub struct Options {
     pub target_dir: Option<PathBuf>,
-    pub plugin: String,
-    /// Lists the plugin's actions when not given.
-    pub action: Option<String>,
-    pub args: Vec<String>,
+    /// A local file to read the plugin list from, for working on it.
+    pub plugin_index: Option<PathBuf>,
     pub unattended: bool,
     pub debug: bool,
 }
 
-/// `Ok(false)` means the action ran and failed.
-pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
+#[derive(Debug)]
+pub enum Command {
+    /// One action of one plugin, or its list of actions when none is named.
+    Do {
+        plugin: String,
+        action: Option<String>,
+        args: Vec<String>,
+    },
+    List,
+    /// A short id from the plugin list, or a source.
+    Add {
+        plugin: String,
+        link: bool,
+        yes: bool,
+    },
+    /// Every installed plugin when none is named.
+    Update {
+        plugins: Vec<String>,
+    },
+    Remove {
+        plugin: String,
+        force: bool,
+    },
+}
+
+/// `Ok(false)` means the command ran and something in it failed.
+pub fn run(opts: Options, command: Command, ui: &dyn Frontend) -> Result<bool> {
     let layout = session::installed(opts.target_dir.as_deref())?;
     let session = session::open(layout, ui, opts.unattended, opts.debug)?;
     let ctx = &session.ctx;
 
-    let mut plugins = Plugins::new(ctx, Source::File(ctx.layout.plugins.join("index")));
-    plugins.read_list();
-    plugins.act(&opts.plugin, opts.action.as_deref(), &opts.args)
+    let refresh = match command {
+        Command::Add { .. } | Command::Update { .. } => Refresh::Always,
+        Command::List => Refresh::IfMissing,
+        Command::Do { .. } | Command::Remove { .. } => Refresh::Never,
+    };
+    let mut plugins = Plugins::open(ctx, Source::new(opts.plugin_index), refresh)?;
+
+    match command {
+        Command::Do {
+            plugin,
+            action,
+            args,
+        } => plugins.act(&plugin, action.as_deref(), &args),
+        Command::List => plugins.list().map(|()| true),
+        Command::Add { plugin, link, yes } => plugins.add(&plugin, link, yes),
+        Command::Update { plugins: names } => plugins.update(&names),
+        Command::Remove { plugin, force } => plugins.remove(&plugin, force),
+    }
 }
