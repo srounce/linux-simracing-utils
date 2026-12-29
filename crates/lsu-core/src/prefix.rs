@@ -72,10 +72,18 @@ fn prefix_log(ctx: &Ctx) -> Result<File> {
         .with_context(|| format!("opening {}", path.display()))
 }
 
-/// Waits for the wineserver, which writes the registry to disk on exit.
-fn wait_for_wineserver(ctx: &Ctx) -> Result<()> {
-    ctx.wineserver().arg("-w").status()?;
-    Ok(())
+/// How long Wine's own services may keep a wineserver alive after the last
+/// program of a setup step has exited.
+const SERVICES: Duration = Duration::from_secs(90);
+
+/// Waits for the wineserver, which writes the registry to disk on exit. One
+/// that outlives the wait has the user's programs in it, so the run goes on.
+fn wait_for_wineserver(ctx: &Ctx) {
+    if !wait(ctx, SERVICES) {
+        ctx.warn(
+            "Programs are still running in the Wine prefix, continuing without waiting for them.",
+        );
+    }
 }
 
 /// How long an idle wineserver lingers before it exits, with some margin.
@@ -85,9 +93,14 @@ const LINGER: Duration = Duration::from_secs(6);
 /// write the registry, which plugins read from disk. One that outlives the
 /// wait has programs running, and is left alone.
 pub fn settle_registry(ctx: &Ctx) {
+    wait(ctx, LINGER);
+}
+
+/// `wineserver -w` for at most `limit`. True when the wineserver is gone.
+fn wait(ctx: &Ctx, limit: Duration) -> bool {
     let wineserver = ctx.layout.bin.join("wineserver");
     if !wineserver.exists() {
-        return;
+        return true;
     }
     let Ok(mut waiter) = ctx
         .cmd(wineserver)
@@ -97,18 +110,19 @@ pub fn settle_registry(ctx: &Ctx) {
         .stderr(Stdio::null())
         .spawn()
     else {
-        return;
+        return true;
     };
 
-    let deadline = Instant::now() + LINGER;
+    let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
         if !matches!(waiter.try_wait(), Ok(None)) {
-            return;
+            return true;
         }
         thread::sleep(Duration::from_millis(100));
     }
     let _ = waiter.kill();
     let _ = waiter.wait();
+    false
 }
 
 fn create(ctx: &Ctx) -> Result<()> {
@@ -131,7 +145,7 @@ fn create(ctx: &Ctx) -> Result<()> {
             ctx.layout.prefix_log().display()
         );
     }
-    wait_for_wineserver(ctx)?;
+    wait_for_wineserver(ctx);
 
     ctx.success(format!("Prefix successfully created at {}", pfx.display()));
     Ok(())
@@ -159,7 +173,7 @@ fn set_registry_entries(ctx: &Ctx) -> Result<()> {
     launchers::disable_menubuilder(ctx)?;
 
     // Flush the registry to disk before winetricks reads the prefix.
-    wait_for_wineserver(ctx)?;
+    wait_for_wineserver(ctx);
 
     ctx.info("Registry entries updated successfully");
     Ok(())
