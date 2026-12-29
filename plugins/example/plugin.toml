@@ -14,10 +14,11 @@ exec = "example.sh"
 # it, and each plugin that depends on it gets the version it names.
 # kind = "library"
 
-# Optional: plugins to install first. An id means a published plugin. A
-# source (a git URL with #branch-or-tag, an archive or a folder) means that
-# exact one, and `lsu helper dep <id>` prints where its copy is.
-# depends = ["simhub", "https://example.org/group/lsu-lib-bash#v1.2"]
+# Optional: plugins to install first. An id means a published plugin, such
+# as "simhub". A source (a git URL with #branch-or-tag, an archive or a
+# folder) means that exact one, and `lsu helper dep <id>` prints where its
+# copy is. This one is the library bash plugins are written with.
+depends = ["https://github.com/SimRacingOnLinux/lsu-lib-bash#v1"]
 
 # Optional: the oldest Wine it runs on.
 # min_wine = "sangria-11.18-pre3"

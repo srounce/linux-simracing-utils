@@ -1119,6 +1119,7 @@ impl<'a> Plugins<'a> {
                 }
             }
             self.record.save()?;
+            self.drop_unused_libraries()?;
         }
         for id in old {
             remove_copy(&ctx.layout.plugins.join(id));
@@ -1144,30 +1145,42 @@ impl<'a> Plugins<'a> {
         remove_copy(&dest);
         source.fetch(self.ctx, &dest, false)?;
 
-        let adopted = self.program(&identity).and_then(|program| {
-            if program.manifest.id != id {
-                bail!("{source} holds the plugin '{}'", program.manifest.id);
-            }
-            let status = runner::run(self.ctx, &program, &identity, "status", &[], true);
-            Ok(status.get("installed").is_some())
-        });
+        let adopted = self.adopt_fetched(source, &identity);
         if !matches!(adopted, Ok(true)) {
             remove_copy(&dest);
-            return adopted.map(|_| ());
+            if let Some(i) = self.record.position(&identity) {
+                self.record.plugins.remove(i);
+            }
         }
+        adopted.map(|_| ())
+    }
+
+    /// Whether the program of the plugin just fetched is in the prefix. The
+    /// plugin is recorded with its dependencies first, since its status step
+    /// asks where they are.
+    fn adopt_fetched(&mut self, source: &PluginSource, identity: &Identity) -> Result<bool> {
+        let program = self.program(identity)?;
+        if program.manifest.id != identity.id {
+            bail!("{source} holds the plugin '{}'", program.manifest.id);
+        }
+        let mut stack = vec![identity.id.clone(), source_key(source)];
+        let depends = self.dependencies(&program.manifest, &mut stack)?;
 
         self.record.upsert(Installed {
-            id: id.to_owned(),
-            origin: identity.origin,
-            reference: identity.reference,
+            id: identity.id.clone(),
+            origin: identity.origin.clone(),
+            reference: identity.reference.clone(),
             source: source.to_string(),
             kind: Kind::Program,
             requested: Requested::User,
             linked: false,
             pinned: false,
-            depends: Vec::new(),
+            depends,
         });
-        Ok(())
+        self.record.save()?;
+
+        let status = runner::run(self.ctx, &program, identity, "status", &[], true);
+        Ok(status.get("installed").is_some())
     }
 
     /// Checked against the Wine about to be installed, so a plugin that needs

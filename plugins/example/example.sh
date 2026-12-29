@@ -83,8 +83,9 @@
 # it runs inside the plugin that loaded it. lsu_dep does that for bash:
 #   source "$(lsu_dep some-lib)/lib.sh"
 #
-# A bash plugin gets all of the above from `lsu helper common`, which also lets
-# it run standalone, on the terminal, as `bash example.sh status`:
+# A bash plugin gets all of the above from the lsu-bash library, which
+# plugin.toml names in `depends`. It also lets an installed plugin run by
+# hand, on the terminal, as `bash example.sh status`:
 #   lsu_result KEY VALUE                         report a result
 #   lsu_info / lsu_success / lsu_warn / lsu_error TEXT
 #   lsu_progress TEXT [CURRENT TOTAL]
@@ -92,7 +93,8 @@
 #   lsu_input "question" [DEFAULT]               ask for a line of text, fails
 #                                                when nobody can answer
 #   lsu_choose "question" DEFAULT_INDEX OPTION...   ask for one of several
-#   lsu_skip / lsu_fail / lsu_unmet "why"        end the verb, see exit status
+#   lsu_skip / lsu_fail / lsu_unmet / lsu_unsupported "why"
+#                                                end the verb, see exit status
 #   lsu_should_install NAME INSTALLED AVAILABLE  go ahead with an install?
 #   github_latest_tag owner/repo                 newest full release
 #   github_newest_tag owner/repo                 newest release incl. pre
@@ -103,6 +105,7 @@
 #   lsu_require_winetricks VERB [MARKER [LABEL]]  any winetricks verb
 #   lsu_launcher_roots / is_lsu_launcher FILE    find this prefix's launchers
 #   lsu_update_launchers                         write and patch launchers now
+#   lsu_remove_launchers 'Programs\Name\'...     delete the program's launchers
 #   lsu_dep ID                                   folder of a dependency
 # A command that fails unchecked ends the verb as a failure, so do not
 # `return 1` or `exit 2` to signal the statuses above yourself.
@@ -112,8 +115,9 @@
 # them for the shortcuts the installers saved and points every one at the
 # bundled Wine through the launch wrapper, so plugins need not do that.
 
-# The shared library, from the lsu that runs the plugin or the one on PATH.
-source <(lsu helper common)
+# The copy of the library this plugin's plugin.toml names. --from tells lsu
+# which plugin is asking when the script is run by hand.
+source "$(lsu helper dep lsu-bash --from "${BASH_SOURCE[0]}")/lsu-common.sh" || exit 1
 
 lsu_plugin_init
 
@@ -155,8 +159,9 @@ plugin_fixup() {
   # Nothing to repair for the example.
 }
 
+# Succeeds when there is nothing to uninstall: lsu keeps a plugin whose
+# remove step fails or is skipped.
 plugin_remove() {
-  [[ -n "$(example_installed_version)" ]] || lsu_skip "${LSU_PLUGIN_NAME} is not installed."
   rm -rf "$(dirname "$EXAMPLE_MARKER")"
   lsu_success "${LSU_PLUGIN_NAME} removed."
 }
