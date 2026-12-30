@@ -2,7 +2,6 @@ pfx/
 bin/
 log/
 var/
-modules/local/
 target/
 result
 plugins/*
