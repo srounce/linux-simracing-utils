@@ -372,6 +372,8 @@ fn remove(ui: &impl Ask, label: &str, run: impl Fn(bool) -> Result<bool>) -> Out
     if ui.decide(Question::new(&question).warning(&detail), "Delete anyway") {
         run(true).map(Some)
     } else {
+        // A stop answers the question too, and is not a failed remove.
+        ui.stop().check()?;
         Ok(Some(false))
     }
 }
@@ -432,6 +434,7 @@ fn hidraw_job(env: &Env, ui: &impl Ask, action: Action) -> Outcome {
                 .and_then(|i| devices.get(i))
                 .and_then(|device| device.split_once(':'))
             else {
+                ui.stop().check()?;
                 return Ok(None);
             };
             (hidraw::Action::Remove, vid.to_owned(), pid.to_owned())

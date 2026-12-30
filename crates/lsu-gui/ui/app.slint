@@ -274,8 +274,10 @@ export component AppWindow inherits Window {
 
     in property <bool> busy;
     in property <string> job-title;
-    // 0 none yet, 1 running, 2 done, 3 done with a failure, 4 failed, 5 nothing was done, 6 cancelled
+    // 0 none yet, 1 running, 2 done, 3 done with a failure, 4 failed, 5 nothing was done, 6 cancelled, 7 stopped
     in property <int> job-state;
+    // The running job was told to stop and has not returned yet.
+    in property <bool> stopping;
     in property <string> progress-text;
     in property <float> progress;
     in property <bool> progress-known;
@@ -386,12 +388,14 @@ export component AppWindow inherits Window {
 
     property <PluginRow> current: root.selected >= 0 && root.selected < root.plugins.length ? root.plugins[root.selected] : { };
     property <bool> ready: root.installed && !root.busy;
-    property <string> job-result: root.job-state == 1 ? "Running"
+    property <string> job-result: root.stopping ? "Stopping..."
+        : root.job-state == 1 ? "Running"
         : root.job-state == 2 ? "Done"
         : root.job-state == 3 ? "Finished, with a failure"
         : root.job-state == 4 ? "Failed"
         : root.job-state == 5 ? "Nothing was done"
         : root.job-state == 6 ? "Cancelled"
+        : root.job-state == 7 ? "Stopped"
         : "";
     property <brush> job-colour: root.job-state == 2 ? Tones.good
         : root.job-state == 3 ? Tones.attention
@@ -988,7 +992,8 @@ export component AppWindow inherits Window {
                         }
 
                         if root.busy: Button {
-                            text: "Stop...";
+                            text: "Stop";
+                            enabled: !root.stopping;
                             clicked => {
                                 root.stop();
                             }

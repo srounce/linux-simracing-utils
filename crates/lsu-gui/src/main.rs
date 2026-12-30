@@ -12,12 +12,13 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use clap::Parser;
 use lsu_core::frontend::{is_cancel, Level, Question};
 use lsu_core::plugins::Row;
+use lsu_core::stop::Stop;
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::bridge::{Answer, Bridge, Event, Kind, Prompt, Replies, Sink};
@@ -52,7 +53,8 @@ struct Args {
 
 /// A question the window asks for itself, not for a job.
 enum Local {
-    Stop,
+    /// Whether to stop the running job, and with `quit` close the window too.
+    Stop { quit: bool },
     /// What the action needs to know before its job starts.
     Before(Action),
 }
@@ -81,6 +83,7 @@ struct App {
     recent: Vec<String>,
     /// The page a job was started from, to return to if it does nothing.
     back_to: i32,
+    job: Job,
 }
 
 thread_local! {
@@ -177,6 +180,8 @@ impl App {
                 // The summary takes room from the log, which moves its end.
                 ui.invoke_log_appended();
             }
+            // Asked just before the stop, which answered it already.
+            Event::Prompt(_) if self.job.stopping() => {}
             Event::Prompt(prompt) => {
                 // A job's question replaces one the window was asking.
                 self.local = None;
@@ -225,7 +230,7 @@ impl App {
             }
         };
         let cancel = match self.local {
-            Some(Local::Stop) => "Keep running",
+            Some(Local::Stop { .. }) => "Keep running",
             _ => "Cancel",
         };
         ui.set_prompt_title(prompt.text.into());
@@ -248,9 +253,13 @@ impl App {
     fn answer(&mut self, ui: &AppWindow, answer: Answer) {
         self.close_prompt(ui);
         match self.local.take() {
-            Some(Local::Stop) if answer == Answer::Bool(true) => stop_everything(),
+            Some(Local::Stop { quit }) if answer == Answer::Bool(true) => {
+                self.asked = None;
+                self.job.stop(&self.replies, quit);
+                ui.set_stopping(self.job.stopping());
+            }
             // The job's question was put aside for this one, and is still open.
-            Some(Local::Stop) => {
+            Some(Local::Stop { .. }) => {
                 if let Some((prompt, context)) = self.asked.clone() {
                     self.prompt(ui, prompt, &context);
                 }
@@ -268,21 +277,35 @@ impl App {
         }
     }
 
-    fn ask_to_stop(&mut self, ui: &AppWindow) {
-        if self.local.is_some() {
-            return;
-        }
+    /// Asks whether to stop the running job, and with `quit` to close the
+    /// window once it has.
+    fn ask_to_stop(&mut self, ui: &AppWindow, quit: bool) {
         // The ticks made so far come back with the job's question.
-        if let Some((prompt, _)) = &mut self.asked {
+        if let (None, Some((prompt, _))) = (&self.local, &mut self.asked) {
             if let Kind::Select { selected, .. } = &mut prompt.kind {
                 selected.clone_from(&self.select);
             }
         }
-        self.local = Some(Local::Stop);
-        let question = Question::new("Stop the running job?").detail(
-            "lsu-gui closes, and what the job started is ended. An install or update stopped half way may need to be run again.",
-        );
-        self.prompt(ui, Prompt::decide(question, "Stop and close"), "");
+        self.local = Some(Local::Stop { quit });
+        let prompt = if quit {
+            let question = Question::new("A job is running. Stop it and quit?");
+            Prompt::decide(question, "Stop and quit")
+        } else {
+            let title = format!("Stop \"{}\"?", ui.get_job_title());
+            let question = Question::new(&title).detail("What it has done so far stays.");
+            Prompt::decide(question, "Stop")
+        };
+        self.prompt(ui, prompt, "");
+    }
+
+    /// False when the window must stay for the job that is running.
+    fn close(&mut self, ui: &AppWindow) -> bool {
+        match self.job.close() {
+            Close::Now => return true,
+            Close::Ask => self.ask_to_stop(ui, true),
+            Close::Wait => {}
+        }
+        false
     }
 
     fn refresh_facts(&mut self, ui: &AppWindow) {
@@ -345,18 +368,26 @@ impl App {
 
         let changes_plugins = action.changes_plugins();
         let (env, replies) = (self.env.clone(), self.replies.clone());
-        thread::spawn(move || {
-            let bridge = Bridge::new(UiSink(replies.clone()), replies);
-            let result = catch_unwind(AssertUnwindSafe(|| jobs::run_action(action, &env, &bridge)));
-            let finish = Finish::of(result);
-            post(move |app, ui| app.finished(ui, finish, changes_plugins));
-        });
+        let stop = Stop::new();
+        let thread = {
+            let stop = stop.clone();
+            thread::spawn(move || {
+                let bridge = Bridge::new(UiSink(replies.clone()), replies, stop.clone());
+                let result =
+                    catch_unwind(AssertUnwindSafe(|| jobs::run_action(action, &env, &bridge)));
+                let finish = Finish::of(result, stop.raised());
+                post(move |app, ui| app.finished(ui, finish, changes_plugins));
+            })
+        };
+        self.job.begin(stop, thread);
     }
 
     fn finished(&mut self, ui: &AppWindow, finish: Finish, changes_plugins: bool) {
         self.push(Some(finish.level), &finish.text);
         ui.set_job_state(finish.state);
         ui.set_busy(false);
+        ui.set_stopping(false);
+        let quit = self.job.end();
         self.local = None;
         self.asked = None;
         self.close_prompt(ui);
@@ -367,6 +398,9 @@ impl App {
             ui.set_page(self.back_to);
         } else if changes_plugins {
             self.load_plugins(ui);
+        }
+        if quit {
+            let _ = ui.hide();
         }
     }
 
@@ -463,7 +497,9 @@ struct Finish {
 }
 
 impl Finish {
-    fn of(result: thread::Result<Outcome>) -> Self {
+    /// `stopped` is whether the window stopped the job, which the core
+    /// reports as it does a cancelled question.
+    fn of(result: thread::Result<Outcome>, stopped: bool) -> Self {
         let (state, level, text) = match &result {
             Ok(Ok(Some(true))) => (2, Level::Success, "Done.".to_owned()),
             Ok(Ok(Some(false))) => (
@@ -472,6 +508,7 @@ impl Finish {
                 "Finished, but something in it failed. See above.".to_owned(),
             ),
             Ok(Ok(None)) => (5, Level::Info, "Nothing was done.".to_owned()),
+            Ok(Err(err)) if is_cancel(err) && stopped => (7, Level::Info, "Stopped.".to_owned()),
             Ok(Err(err)) if is_cancel(err) => (6, Level::Info, "Cancelled.".to_owned()),
             Ok(Err(err)) => (4, Level::Error, format!("{err:#}")),
             Err(_) => (4, Level::Error, "The job crashed.".to_owned()),
@@ -485,10 +522,73 @@ impl Finish {
     }
 }
 
-/// Ends lsu-gui and what its job started, which share its process group.
-fn stop_everything() {
-    // SAFETY: signals this process's own group, which `main` made its own.
-    unsafe { libc::kill(0, libc::SIGTERM) };
+/// What a request to close the window leads to.
+#[derive(Debug, PartialEq)]
+enum Close {
+    Now,
+    /// A job is running, so the user is asked first.
+    Ask,
+    /// The job is stopping, and the window closes once it has.
+    Wait,
+}
+
+/// The job that is running, if one is, and what the window asked of it.
+#[derive(Default)]
+struct Job {
+    stop: Option<Stop>,
+    thread: Option<JoinHandle<()>>,
+    /// Close the window when the job returns.
+    quit: bool,
+}
+
+impl Job {
+    fn begin(&mut self, stop: Stop, thread: JoinHandle<()>) {
+        *self = Self {
+            stop: Some(stop),
+            thread: Some(thread),
+            quit: false,
+        };
+    }
+
+    fn stopping(&self) -> bool {
+        self.stop.as_ref().is_some_and(Stop::raised)
+    }
+
+    /// Ends the job where it is. The core takes up to a few seconds over it.
+    fn stop(&mut self, replies: &Replies, quit: bool) {
+        if let Some(stop) = &self.stop {
+            stop.raise();
+            self.quit |= quit;
+            // The question the job waits at, if any. It is asked no other.
+            replies.answer(Answer::Cancelled);
+        }
+    }
+
+    fn close(&mut self) -> Close {
+        if self.stop.is_none() {
+            Close::Now
+        } else if self.stopping() {
+            self.quit = true;
+            Close::Wait
+        } else {
+            Close::Ask
+        }
+    }
+
+    /// The job returned. True when the window is to close now.
+    fn end(&mut self) -> bool {
+        self.stop = None;
+        std::mem::take(&mut self.quit)
+    }
+
+    /// For when the window is gone: programs of a job outlive lsu-gui
+    /// unless the job is stopped and waited for.
+    fn finish(mut self, replies: &Replies) {
+        self.stop(replies, true);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 fn tool(id: &str) -> Option<Action> {
@@ -576,7 +676,7 @@ fn connect(ui: &AppWindow) {
             with_app(|app, ui| app.start(ui, action));
         }
     });
-    ui.on_stop(|| with_app(|app, ui| app.ask_to_stop(ui)));
+    ui.on_stop(|| with_app(|app, ui| app.ask_to_stop(ui, false)));
 
     ui.on_answer_bool(|yes| with_app(|app, ui| app.answer(ui, Answer::Bool(yes))));
     ui.on_answer_index(|index| {
@@ -609,8 +709,7 @@ fn connect(ui: &AppWindow) {
     ui.window().on_close_requested(|| {
         let mut response = CloseRequestResponse::HideWindow;
         with_app(|app, ui| {
-            if ui.get_busy() {
-                app.ask_to_stop(ui);
+            if !app.close(ui) {
                 response = CloseRequestResponse::KeepWindowShown;
             }
         });
@@ -652,6 +751,7 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
             select: Vec::new(),
             recent: Vec::new(),
             back_to: 0,
+            job: Job::default(),
         });
     });
     with_app(|app, ui| {
@@ -664,7 +764,9 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
     show_test_dialog();
 
     let result = ui.run();
-    APP.with(|app| app.borrow_mut().take());
+    if let Some(app) = APP.with(|app| app.borrow_mut().take()) {
+        app.job.finish(&app.replies);
+    }
     result
 }
 
@@ -713,11 +815,6 @@ fn show_test_dialog() {
 
 fn main() -> ExitCode {
     let args = Args::parse();
-    // A group of its own, so stopping a job can signal lsu-gui and what it
-    // started without reaching whatever started lsu-gui.
-    // SAFETY: changes only this process's own group.
-    unsafe { libc::setpgid(0, 0) };
-
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
@@ -765,23 +862,121 @@ mod tests {
 
     #[test]
     fn a_job_result_becomes_a_state_and_a_last_line() {
-        let finish = Finish::of(Ok(Ok(Some(true))));
+        let of = |result| Finish::of(result, false);
+        let finish = Finish::of(Ok(Ok(Some(true))), false);
         assert_eq!((finish.state, finish.backed_out), (2, false));
-        let finish = Finish::of(Ok(Ok(Some(false))));
+        let finish = of(Ok(Ok(Some(false))));
         assert_eq!((finish.state, finish.level), (3, Level::Warn));
-        let finish = Finish::of(Ok(Ok(None)));
+        let finish = of(Ok(Ok(None)));
         assert_eq!((finish.state, finish.backed_out), (5, true));
-        let finish = Finish::of(Ok(Err(anyhow!("inner").context("outer"))));
+        let finish = of(Ok(Err(anyhow!("inner").context("outer"))));
         assert_eq!((finish.state, finish.text.as_str()), (4, "outer: inner"));
         // A cancel is not a failure, whatever it passed through on the way.
         let cancel = anyhow::Error::from(Cancelled).context("adding demo");
-        let finish = Finish::of(Ok(Err(cancel)));
+        let finish = of(Ok(Err(cancel)));
         assert_eq!((finish.state, finish.level), (6, Level::Info));
         assert_eq!(
             (finish.text.as_str(), finish.backed_out),
             ("Cancelled.", false)
         );
-        let finish = Finish::of(Err(Box::new("boom")));
+        let finish = of(Err(Box::new("boom")));
         assert_eq!(finish.state, 4);
+    }
+
+    #[test]
+    fn a_job_the_window_stopped_reads_stopped_and_not_cancelled() {
+        let cancel = || Ok(Err(anyhow::Error::from(Cancelled).context("adding demo")));
+        let finish = Finish::of(cancel(), true);
+        assert_eq!((finish.state, finish.level), (7, Level::Info));
+        assert_eq!(
+            (finish.text.as_str(), finish.backed_out),
+            ("Stopped.", false)
+        );
+        assert_eq!(Finish::of(cancel(), false).text, "Cancelled.");
+        // A job that ended some other way before the stop reached it.
+        assert_eq!(Finish::of(Ok(Ok(Some(true))), true).state, 2);
+        assert_eq!(Finish::of(Ok(Err(anyhow!("no disk"))), true).state, 4);
+    }
+
+    /// A job that waits at a question, then asks another.
+    fn asking(replies: &Replies) -> (Job, std::sync::mpsc::Receiver<[Result<bool, Cancelled>; 2]>) {
+        struct Nowhere;
+        impl Sink for Nowhere {
+            fn send(&self, _event: Event) {}
+        }
+        let stop = Stop::new();
+        let bridge = Bridge::new(Nowhere, replies.clone(), stop.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let thread = thread::spawn(move || {
+            use lsu_core::frontend::Frontend;
+            let answers = ["One?", "Two?"].map(|q| bridge.confirm(q.into(), true));
+            let _ = tx.send(answers);
+        });
+        let mut job = Job::default();
+        job.begin(stop, thread);
+        (job, rx)
+    }
+
+    #[test]
+    fn stopping_cancels_the_open_question_and_lasts_until_the_job_returns() {
+        let replies = Replies::default();
+        let (mut job, answers) = asking(&replies);
+        assert!(!job.stopping());
+        job.stop(&replies, false);
+        assert!(job.stopping());
+        // The stop may land before the job asks or while it waits.
+        assert_eq!(answers.recv().unwrap(), [Err(Cancelled), Err(Cancelled)]);
+        assert!(job.stopping(), "only the job's return ends the stopping");
+        assert!(!job.end(), "the window stays");
+        assert!(!job.stopping());
+        // Nothing is running, so there is nothing to stop.
+        job.stop(&replies, true);
+        assert!(!job.stopping() && !job.end());
+    }
+
+    #[test]
+    fn closing_the_window_asks_while_a_job_runs_and_waits_while_it_stops() {
+        let mut job = Job::default();
+        assert_eq!(job.close(), Close::Now);
+
+        let replies = Replies::default();
+        let (mut job, answers) = asking(&replies);
+        assert_eq!(job.close(), Close::Ask);
+        assert_eq!(job.close(), Close::Ask, "asking changes nothing");
+        // Stop and quit.
+        job.stop(&replies, true);
+        assert_eq!(job.close(), Close::Wait);
+        let _ = answers.recv().unwrap();
+        assert!(job.end(), "the window closes once the job is back");
+        assert_eq!(job.close(), Close::Now);
+
+        // Stopped to stay, then closed while stopping.
+        let (mut job, _answers) = asking(&replies);
+        job.stop(&replies, false);
+        assert_eq!(job.close(), Close::Wait);
+        assert!(job.end());
+
+        // Left to finish by itself, the answer to the question is not to quit.
+        let (mut job, answers) = asking(&replies);
+        assert_eq!(job.close(), Close::Ask);
+        while !replies.answer(Answer::Bool(true)) {
+            thread::yield_now();
+        }
+        while !replies.answer(Answer::Bool(false)) {
+            thread::yield_now();
+        }
+        assert_eq!(answers.recv().unwrap(), [Ok(true), Ok(false)]);
+        assert!(!job.end());
+    }
+
+    #[test]
+    fn a_window_that_is_gone_stops_its_job_and_waits_for_it() {
+        let replies = Replies::default();
+        let (job, answers) = asking(&replies);
+        job.finish(&replies);
+        assert_eq!(
+            answers.try_recv().unwrap(),
+            [Err(Cancelled), Err(Cancelled)]
+        );
     }
 }

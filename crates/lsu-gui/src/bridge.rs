@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use lsu_core::frontend::{Cancelled, Frontend, Level, Question, SelectItem, SummaryRow};
+use lsu_core::stop::Stop;
 
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -130,29 +131,39 @@ impl Replies {
 pub struct Bridge<S: Sink> {
     sink: S,
     replies: Replies,
+    /// Ends the job once the window raises its clone.
+    stop: Stop,
     /// See `Ask::agree_as`.
     agree: Mutex<Option<String>>,
 }
 
 impl<S: Sink> Bridge<S> {
-    pub fn new(sink: S, replies: Replies) -> Self {
+    pub fn new(sink: S, replies: Replies, stop: Stop) -> Self {
         Self {
             sink,
             replies,
+            stop,
             agree: Mutex::new(None),
         }
     }
 
-    /// `None` when the window is gone, so nobody can answer.
+    /// `None` when the window is gone, so nobody can answer. A stopped job
+    /// asks nothing and gets `Cancelled`.
     fn ask(&self, prompt: Prompt) -> Option<Answer> {
         let (tx, rx) = mpsc::channel();
         *lock(&self.replies.0) = Some(tx);
+        // Checked with the way back in place, so a stop from here on finds it.
+        if self.stop.raised() {
+            self.replies.abandon();
+            return Some(Answer::Cancelled);
+        }
         self.sink.send(Event::Prompt(prompt));
         rx.recv().ok()
     }
 
     /// Asks a question of the core's. What explains it joins the log too.
     fn ask_core(&self, question: Question, kind: Kind) -> Result<Option<Answer>, Cancelled> {
+        self.stop.check()?;
         if !question.detail.is_empty() {
             let line = Event::Line(Some(question.level), question.detail.to_owned());
             self.sink.send(line);
@@ -275,6 +286,10 @@ impl<S: Sink> Frontend for Bridge<S> {
             total,
         });
     }
+
+    fn stop(&self) -> Stop {
+        self.stop.clone()
+    }
 }
 
 /// For work nobody watches, such as loading the plugin list: questions get
@@ -370,7 +385,7 @@ mod tests {
             answers: Mutex::new(answers),
             replies: replies.clone(),
         };
-        (Bridge::new(script, replies), events)
+        (Bridge::new(script, replies, Stop::new()), events)
     }
 
     fn items() -> [SelectItem; 2] {
@@ -536,7 +551,7 @@ mod tests {
             }
         }
         let replies = Replies::default();
-        let ui = Bridge::new(Gone(replies.clone()), replies.clone());
+        let ui = Bridge::new(Gone(replies.clone()), replies.clone(), Stop::new());
         assert_eq!(ui.confirm("Sure?".into(), true), Ok(true));
         assert_eq!(ui.choose("Which?".into(), &["a".to_owned()], 0), Ok(0));
         assert_eq!(ui.input("Name".into(), "x"), Ok(None));
@@ -547,5 +562,28 @@ mod tests {
         assert!(!ui.decide("Remove x?".into(), "Remove"));
         assert_eq!(ui.pick("Which?", &["a".to_owned()]), None);
         assert!(!replies.answer(Answer::Bool(true)));
+    }
+
+    #[test]
+    fn a_stopped_job_is_cancelled_at_every_question_and_asks_none() {
+        let (ui, events) = bridge(Vec::new());
+        // The core raises nothing, but must be handed the same signal.
+        ui.stop().raise();
+        assert!(ui.stop.raised());
+        let warned = Question::new("Sure?").warning("It cannot be undone.");
+        assert_eq!(ui.confirm(warned, true), Err(Cancelled));
+        assert_eq!(
+            ui.choose("Which?".into(), &["a".to_owned()], 0),
+            Err(Cancelled)
+        );
+        assert_eq!(ui.input("Folder".into(), "/x"), Err(Cancelled));
+        assert_eq!(
+            ui.select("Pick".into(), &items(), vec![true, false]),
+            Err(Cancelled)
+        );
+        assert!(!ui.decide("Remove x?".into(), "Remove"));
+        assert_eq!(ui.pick("Which?", &["a".to_owned()]), None);
+        assert!(lock(&events).is_empty());
+        assert!(!ui.replies.answer(Answer::Bool(true)));
     }
 }
