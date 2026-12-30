@@ -19,6 +19,7 @@ pub mod scripts;
 pub mod self_update;
 pub mod session;
 pub mod settings;
+pub mod shortcut;
 pub mod tools;
 pub mod version;
 pub mod wine;

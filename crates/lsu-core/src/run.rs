@@ -13,7 +13,7 @@ use anyhow::{bail, Context as _, Result};
 
 use crate::frontend::{Frontend, Level, LogFrontend};
 use crate::layout::{Kind, Layout};
-use crate::{launchers, session, winetricks};
+use crate::{launchers, session, shortcut, winetricks};
 
 fn pidfile(layout: &Layout) -> PathBuf {
     layout.pfx.join("winehub.pid")
@@ -62,26 +62,54 @@ pub fn exec_winetricks(target_dir: Option<&Path>, args: &[OsString]) -> Result<(
     bail!("unable to start {}: {err}", program.display());
 }
 
-/// Starts Wine with `args` and returns at once, for a caller that keeps the
-/// terminal. The program's output goes to the log file returned, and it is
-/// in a process group of its own so a Ctrl-C for the caller does not end it.
-pub fn spawn_detached(layout: &Layout, args: &[OsString]) -> Result<PathBuf> {
+/// The Wine command for `args`. A shortcut to a program becomes the program,
+/// its stored arguments and its working directory, so that the exit status
+/// and the arguments after it are the program's. Wine opens any other.
+fn wine(layout: &Layout, args: &[OsString]) -> Command {
+    let mut cmd = command(layout, &layout.bin.join("wine"));
+    let launch = args
+        .first()
+        .and_then(|first| first.to_str())
+        .and_then(|lnk| shortcut::launch(&layout.pfx, lnk));
+    match launch {
+        Some(launch) => {
+            cmd.args(launch.command).args(&args[1..]);
+            if let Some(dir) = launch.dir {
+                cmd.current_dir(dir);
+            }
+        }
+        None => {
+            cmd.args(args);
+        }
+    }
+    cmd
+}
+
+/// Starts `cmd` and returns at once, for a caller that keeps the terminal.
+/// The program's output goes to the log file returned, and it is in a
+/// process group of its own so a Ctrl-C for the caller does not end it.
+fn spawn_logged(layout: &Layout, mut cmd: Command) -> Result<PathBuf> {
     fs::create_dir_all(&layout.log)?;
     let path = layout.log.join("wine-program.log");
     let log = File::create(&path)?;
-    let wine = layout.bin.join("wine");
-    let mut child = command(layout, &wine)
-        .args(args)
+    let mut child = cmd
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log)
         .process_group(0)
         .spawn()
-        .with_context(|| format!("starting {}", wine.display()))?;
+        .with_context(|| format!("starting {:?}", cmd.get_program()))?;
     thread::spawn(move || {
         let _ = child.wait();
     });
     Ok(path)
+}
+
+/// Starts Wine with exactly `args` and returns at once, as `spawn_logged`.
+pub fn spawn_detached(layout: &Layout, args: &[OsString]) -> Result<PathBuf> {
+    let mut cmd = command(layout, &layout.bin.join("wine"));
+    cmd.args(args);
+    spawn_logged(layout, cmd)
 }
 
 /// The command that starts the winehub manager for this install.
@@ -99,7 +127,8 @@ fn manager(layout: &Layout) -> Result<Command> {
     Ok(manager)
 }
 
-/// `spawn_detached` with winehub alongside, as `run` gives a program.
+/// Starts what `run` would and returns at once, with winehub alongside and
+/// the output in the log file returned.
 pub fn start_detached(layout: &Layout, args: &[OsString]) -> Result<PathBuf> {
     let mut manager = manager(layout)?;
     let pidfile = pidfile(layout);
@@ -107,7 +136,7 @@ pub fn start_detached(layout: &Layout, args: &[OsString]) -> Result<PathBuf> {
     if wanted {
         let _ = fs::remove_file(&pidfile);
     }
-    let log = spawn_detached(layout, args)?;
+    let log = spawn_logged(layout, wine(layout, args))?;
     if wanted {
         if let Ok(mut child) = manager.process_group(0).spawn() {
             // Reaped, or its pid would still look alive after it exits.
@@ -130,23 +159,23 @@ pub fn stop_wineserver(layout: &Layout) -> Result<()> {
     Ok(())
 }
 
-/// Runs Wine with `args` and returns its exit status. The first program in
-/// the prefix also starts the winehub manager, which outlives it.
+/// Runs Wine with `args` and returns its exit status. A shortcut to a program
+/// is started as the program. The first program in the prefix also starts
+/// the winehub manager, which outlives it.
 pub fn run(target_dir: Option<&Path>, args: &[OsString]) -> Result<i32> {
     let layout = session::installed(target_dir)?;
-    let wine = layout.bin.join("wine");
+    let mut wine = wine(&layout, args);
     let pidfile = pidfile(&layout);
 
     if pid_running(&pidfile) {
-        let err = command(&layout, &wine).args(args).exec();
-        bail!("unable to start {}: {err}", wine.display());
+        let err = wine.exec();
+        bail!("unable to start {:?}: {err}", wine.get_program());
     }
     let _ = fs::remove_file(&pidfile);
 
-    let mut program = command(&layout, &wine)
-        .args(args)
+    let mut program = wine
         .spawn()
-        .with_context(|| format!("starting {}", wine.display()))?;
+        .with_context(|| format!("starting {:?}", wine.get_program()))?;
 
     // A manager that fails to start costs the session winehub, not the program.
     let _ = manager(&layout)?.spawn();
