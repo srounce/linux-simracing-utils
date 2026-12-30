@@ -190,7 +190,7 @@ enum App {
         /// A name from `lsu app list`, or the start of one. Case is ignored
         name: String,
 
-        /// Given to Wine after the app's shortcut
+        /// Given to the app after the arguments its shortcut stores
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },

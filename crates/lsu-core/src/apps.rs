@@ -18,7 +18,8 @@ pub struct App {
 }
 
 impl App {
-    /// What Wine is given to start the app with `args`.
+    /// What `run` is given to start the app with `args`. It starts the
+    /// shortcut's program with the shortcut's own arguments, then `args`.
     pub fn command(&self, args: &[OsString]) -> Vec<OsString> {
         let mut command = vec![OsString::from(&self.shortcut)];
         command.extend(args.iter().cloned());
