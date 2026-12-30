@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/lsu-core", "crates/lsu", "crates/lsu-tui"]
+members = ["crates/lsu-core", "crates/lsu", "crates/lsu-tui", "crates/lsu-gui"]
+# lsu-gui links a GUI toolkit, so it is built only when asked for by name.
+default-members = ["crates/lsu-core", "crates/lsu", "crates/lsu-tui"]
 
 [workspace.package]
 version = "0.1.0"

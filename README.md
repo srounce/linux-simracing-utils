@@ -56,6 +56,14 @@ lsu-tui
 
 It needs a terminal, and the `lsu` program next to it or on PATH, because launchers and plugins call `lsu`. It takes `--target-dir` and `--plugin-index` like `lsu`. For scripts, use `lsu`.
 
+## lsu-gui (experimental)
+
+```bash
+nix run .#lsu-gui
+```
+
+`lsu-gui` is the same again as a desktop window, built with [Slint](https://slint.dev). It is a prototype and is not part of releases yet. From a checkout without the flake package, `nix develop -c cargo run -p lsu-gui` builds and starts it. Like `lsu-tui` it needs `lsu` next to it or on PATH, and takes `--target-dir` and `--plugin-index`. Its Apps page starts the programs in the prefix.
+
 ## Using the programs
 
 Installed programs appear in your application menu. Their launchers call `lsu run`, which starts the program in the prefix together with winehub. Winehub detects running games and maps their telemetry into the prefix, and stops when the last program in the prefix exits.
