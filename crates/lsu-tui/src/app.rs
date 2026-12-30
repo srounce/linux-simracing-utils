@@ -1,15 +1,21 @@
 //! The menus: which screen is up, where the cursor is, and what a key asks
 //! for. Nothing here does the work or touches a real terminal.
 
+use std::cell::Cell;
+
 use lsu_core::plugins::Row;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
-use crate::view::{centred, clean, highlight, window_start, wrap};
+use crate::theme::{self, Role, Status};
+use crate::view::{centred, clean, window_start, wrap};
+
+/// The sidebar shows from this many columns up, and is this wide.
+const SIDEBAR_FROM: u16 = 100;
+const SIDEBAR_WIDTH: u16 = 30;
 
 /// Something the user asked for that takes real work, run on a worker
 /// thread with the log view up.
@@ -151,8 +157,14 @@ pub struct Facts {
     pub installed: bool,
     /// The lsu program was found, so launchers and plugins can call it.
     pub lsu: bool,
-    /// The install's folder, for the title bar.
-    pub location: String,
+    pub lsu_on_path: bool,
+    /// Where the install is, or will go.
+    pub folder: String,
+    /// How the install is laid out, in a few words.
+    pub layout: String,
+    /// Versions, empty when not installed.
+    pub wine: String,
+    pub winecarte: String,
     pub details: Vec<(String, String)>,
 }
 
@@ -319,9 +331,38 @@ fn step(cursor: &mut usize, len: usize, key: KeyCode) -> bool {
     true
 }
 
-/// `text` cut to fit `width` columns.
-fn fit(text: &str, width: usize) -> String {
-    wrap(&clean(text), width).swap_remove(0)
+/// Breaks a value that is mostly paths into rows of `width` columns, after
+/// a slash or at a space, so no folder name is cut in two.
+fn wrap_value(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut rows = Vec::new();
+    let mut rest = text;
+    while theme::width(rest) > width {
+        let mut fits = 0;
+        let mut at = None;
+        let mut used = 0;
+        let mut before = ' ';
+        for (i, c) in rest.char_indices() {
+            let w = theme::width(c.encode_utf8(&mut [0; 4]));
+            if used + w > width {
+                break;
+            }
+            used += w;
+            fits = i + c.len_utf8();
+            // The slash a path starts with stays with the path.
+            let starts_path = c == '/' && matches!(before, ' ' | '"' | '\'');
+            if (c == '/' || c == ' ') && i > 0 && !starts_path {
+                at = Some(fits);
+            }
+            before = c;
+        }
+        // A name longer than a row is cut where the row ends.
+        let cut = at.unwrap_or(fits).max(1);
+        rows.push(rest[..cut].trim_end().to_owned());
+        rest = rest[cut..].trim_start();
+    }
+    rows.push(rest.to_owned());
+    rows
 }
 
 pub struct App {
@@ -338,6 +379,10 @@ pub struct App {
     help: bool,
     /// An action has run, so there is a log to show again.
     pub has_log: bool,
+    /// Rows the details screen is scrolled down by, and the most it can be,
+    /// which is only known once it has been drawn.
+    details: usize,
+    details_most: Cell<usize>,
 }
 
 impl App {
@@ -353,6 +398,8 @@ impl App {
             notice: None,
             help: false,
             has_log: false,
+            details: 0,
+            details_most: Cell::new(0),
         }
     }
 
@@ -564,7 +611,10 @@ impl App {
                     HomeItem::Install => return self.gate(Action::Install),
                     HomeItem::Plugins => self.stack.push(Screen::Plugins),
                     HomeItem::Tools => self.stack.push(Screen::Tools),
-                    HomeItem::Details => self.stack.push(Screen::Details),
+                    HomeItem::Details => {
+                        self.details = 0;
+                        self.stack.push(Screen::Details);
+                    }
                     HomeItem::Log => return Some(Request::OpenLog),
                     HomeItem::Quit => return Some(Request::Quit),
                 }
@@ -593,30 +643,47 @@ impl App {
                 let (_, action) = tools.swap_remove(self.tool);
                 self.gate(action)
             }
-            Screen::Details | Screen::Log => None,
+            Screen::Details => {
+                let page = 8;
+                self.details = match key.code {
+                    KeyCode::Up | KeyCode::Char('k') => self.details.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('j') => self.details + 1,
+                    KeyCode::PageUp => self.details.saturating_sub(page),
+                    KeyCode::PageDown => self.details + page,
+                    KeyCode::Home => 0,
+                    KeyCode::End => usize::MAX,
+                    _ => self.details,
+                }
+                .min(self.details_most.get());
+                None
+            }
+            Screen::Log => None,
         }
     }
 
-    fn title(&self) -> String {
+    fn crumbs(&self) -> Vec<String> {
+        let one = |text: &str| vec![text.to_owned()];
         match self.screen() {
-            Screen::Home => "Home".to_owned(),
-            Screen::Plugins => "Plugins".to_owned(),
-            Screen::Plugin(row) if row.library => format!("Plugins > {} {}", row.id, row.label),
-            Screen::Plugin(row) => format!("Plugins > {}", row.label),
-            Screen::Tools => "Tools".to_owned(),
-            Screen::Details => "Install details".to_owned(),
-            Screen::Log => "Log".to_owned(),
+            Screen::Home => one("Home"),
+            Screen::Plugins => one("Plugins"),
+            Screen::Plugin(row) if row.library => {
+                vec!["Plugins".to_owned(), format!("{} {}", row.id, row.label)]
+            }
+            Screen::Plugin(row) => vec!["Plugins".to_owned(), row.label.clone()],
+            Screen::Tools => one("Tools"),
+            Screen::Details => one("Install details"),
+            Screen::Log => one("Log"),
         }
     }
 
-    /// The keys of the screen that is up, each with what it does. The hint
-    /// line shows as many as fit and `?` shows them all.
+    /// The keys of the screen that is up, each with what it does. The footer
+    /// shows as many as fit and `?` shows them all.
     fn keys(&self) -> Vec<(&'static str, &'static str)> {
         let mut keys = match self.screen() {
-            Screen::Home | Screen::Tools => vec![("Up/Down", "move"), ("Enter", "choose")],
+            Screen::Home | Screen::Tools => vec![("↑/↓", "move"), ("enter", "choose")],
             Screen::Plugins => vec![
-                ("Up/Down", "move"),
-                ("Enter", "open"),
+                ("↑/↓", "move"),
+                ("enter", "open"),
                 ("a", "add"),
                 ("s", "add from a source"),
                 ("u", "update"),
@@ -625,121 +692,173 @@ impl App {
                 ("g", "reload"),
             ],
             Screen::Plugin(_) => vec![
-                ("Up/Down", "move"),
-                ("Enter", "run"),
+                ("↑/↓", "move"),
+                ("enter", "run"),
                 ("e", "run with arguments"),
             ],
-            Screen::Details | Screen::Log => Vec::new(),
+            Screen::Details => vec![("↑/↓", "scroll")],
+            Screen::Log => Vec::new(),
         };
         let back = if self.stack.len() > 1 { "back" } else { "quit" };
-        keys.extend([("q/Esc", back), ("l", "last log"), ("?", "keys")]);
+        keys.extend([("q/esc", back), ("l", "last log"), ("?", "keys")]);
         keys
     }
 
-    fn hints(&self, width: usize) -> String {
-        let mut line = String::new();
-        let keys = self.keys();
-        // The last three always show, so the way out is never cut off.
-        let (screen, global) = keys.split_at(keys.len() - 3);
-        let global: String = global
-            .iter()
-            .map(|(k, what)| format!("  {k} {what}"))
-            .collect();
-        for (key, what) in screen {
-            let part = format!("  {key} {what}");
-            if line.len() + part.len() + global.len() > width {
-                break;
-            }
-            line.push_str(&part);
-        }
-        format!("{line}{global}").trim_start().to_owned()
+    /// Draws a menu. True when what the cursor's entry does is on screen in
+    /// full beside it, so it need not be said again under the menu.
+    fn draw_menu(
+        frame: &mut Frame,
+        area: Rect,
+        title: &str,
+        entries: &[Entry],
+        cursor: usize,
+    ) -> bool {
+        let width = area.width as usize;
+        // A screen too short for the title gives its rows to the entries.
+        let titled = area.height >= 5;
+        let height = (area.height as usize)
+            .saturating_sub(if titled { 2 } else { 0 })
+            .max(1);
+        let start = window_start(cursor, entries.len(), height);
+        // What each entry does sits beside it when there is room to say it.
+        let label_width = entries.iter().map(|e| theme::width(&e.label)).max();
+        let label_width = label_width.unwrap_or(0).min(width.saturating_sub(2));
+        let detail_width = width.saturating_sub(2 + label_width + 3);
+        let beside = detail_width >= 32;
+        let mut lines = if titled {
+            vec![theme::section(title, width), Line::default()]
+        } else {
+            Vec::new()
+        };
+        lines.extend(
+            entries
+                .iter()
+                .enumerate()
+                .skip(start)
+                .take(height)
+                .map(|(i, entry)| {
+                    let on = i == cursor;
+                    let style = match (on, entry.off.is_some()) {
+                        (true, _) => theme::selected(),
+                        (false, true) => theme::fg(Role::Faint),
+                        (false, false) => theme::fg(Role::Text),
+                    };
+                    let label = theme::ellipsis(&clean(&entry.label), label_width);
+                    let gap = label_width - theme::width(&label) + 3;
+                    let mut spans = vec![theme::cursor(on), Span::styled(label, style)];
+                    if beside {
+                        let detail = theme::ellipsis(&clean(&entry.detail), detail_width);
+                        let role = if on { Role::Muted } else { Role::Faint };
+                        spans.push(Span::raw(" ".repeat(gap)));
+                        spans.push(Span::styled(detail, theme::fg(role)));
+                    }
+                    Line::from(spans)
+                }),
+        );
+        frame.render_widget(Paragraph::new(lines), area);
+        beside
+            && entries.get(cursor).is_some_and(|entry| {
+                entry.off.is_none() && theme::width(&entry.detail) <= detail_width
+            })
     }
 
-    fn draw_menu(frame: &mut Frame, area: Rect, entries: &[Entry], cursor: usize) {
-        let height = area.height as usize;
-        let start = window_start(cursor, entries.len(), height);
-        let lines: Vec<Line> = entries
-            .iter()
-            .enumerate()
-            .skip(start)
-            .take(height)
-            .map(|(i, entry)| {
-                let style = match (i == cursor, entry.off.is_some()) {
-                    (true, _) => highlight(),
-                    (false, true) => Style::new().add_modifier(Modifier::DIM),
-                    (false, false) => Style::new(),
-                };
-                let text = format!(
-                    " {} ",
-                    fit(&entry.label, area.width.saturating_sub(2) as usize)
-                );
-                Line::from(Span::styled(text, style))
-            })
-            .collect();
-        frame.render_widget(Paragraph::new(lines), area);
+    /// The mark that sums up a plugin's state.
+    fn row_dot(row: &Row) -> Span<'static> {
+        let state = row.state.to_lowercase();
+        theme::status(if !row.installed {
+            Status::Off
+        } else if row.library {
+            Status::Library
+        } else if state.contains("fail") || state.contains("missing") {
+            Status::Failed
+        } else if state.contains("available") {
+            Status::Attention
+        } else {
+            Status::Good
+        })
     }
 
     fn draw_plugins(&self, frame: &mut Frame, area: Rect) {
-        let dim = Style::new().add_modifier(Modifier::DIM);
+        let width = area.width as usize;
         let message = match &self.plugins {
-            Plugins::Unloaded | Plugins::Loading => Some((
-                "Loading the plugin list and asking each plugin for its status...".to_owned(),
-                Style::new().fg(Color::Cyan),
-            )),
-            Plugins::Failed(why) => Some((why.clone(), Style::new().fg(Color::Red))),
-            Plugins::Loaded(rows) if rows.is_empty() => Some((
-                "No plugins are known. Press s to add one from a source.".to_owned(),
-                dim,
-            )),
+            Plugins::Unloaded | Plugins::Loading => Some(vec![
+                Span::styled(format!("{} ", theme::spinner()), theme::fg(Role::Accent)),
+                Span::styled(
+                    "Loading the plugin list and asking each plugin for its status...",
+                    theme::fg(Role::Muted),
+                ),
+            ]),
+            Plugins::Failed(why) => Some(vec![
+                Span::styled("✗ ", theme::fg(Role::Error)),
+                Span::styled(clean(why), theme::fg(Role::Error)),
+            ]),
+            Plugins::Loaded(rows) if rows.is_empty() => Some(vec![Span::styled(
+                "No plugins are known. Press s to add one from a source.",
+                theme::fg(Role::Muted),
+            )]),
             Plugins::Loaded(_) => None,
         };
-        if let Some((text, style)) = message {
-            let lines: Vec<Line> = wrap(&clean(&text), area.width.saturating_sub(2) as usize)
-                .into_iter()
-                .map(|row| Line::styled(format!(" {row}"), style))
-                .collect();
-            frame.render_widget(Paragraph::new(lines), area);
+        if let Some(spans) = message {
+            let lines = vec![
+                theme::section("Plugins", width),
+                Line::default(),
+                Line::from(spans),
+            ];
+            frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
             return;
         }
 
         let rows = self.rows();
-        let width = area.width as usize;
-        let text = |row: &Row| {
-            fit(
-                &format!(" {:<13} {:<26} {}", row.id, row.label, row.state),
-                width,
-            )
+        let column = |of: fn(&Row) -> &str, most: usize| {
+            let widest = rows.iter().map(|row| theme::width(of(row))).max();
+            widest.unwrap_or(0).clamp(8, most)
         };
+        let id_width = column(|row| &row.id, 16);
+        let label_width = column(|row| &row.label, 26);
+        // Cursor, dot, two columns and the gaps between them.
+        let state_width = width.saturating_sub(4 + id_width + 2 + label_width + 2);
+
         // Screen lines, each with the row it shows, if any.
-        let mut lines: Vec<(Option<usize>, Line)> = vec![(
-            None,
-            Line::styled(
-                fit(&format!(" {:<13} {:<26} STATE", "ID", "NAME"), width),
-                dim,
-            ),
-        )];
+        let mut lines: Vec<(Option<usize>, Line)> = Vec::new();
         for (i, row) in rows.iter().enumerate() {
-            if row.library && !rows[..i].iter().any(|r| r.library) {
+            let first_library = row.library && !rows[..i].iter().any(|r| r.library);
+            if i == 0 || first_library {
+                if i > 0 {
+                    lines.push((None, Line::default()));
+                }
+                let title = if row.library { "Libraries" } else { "Programs" };
+                lines.push((None, theme::section(title, width)));
                 lines.push((None, Line::default()));
-                lines.push((
-                    None,
-                    Line::styled(
-                        fit(
-                            &format!(" {:<13} {:<26} NEEDED BY", "LIBRARY", "BRANCH OR TAG"),
-                            width,
-                        ),
-                        dim,
-                    ),
-                ));
             }
-            let style = if i == self.list {
-                highlight()
-            } else if !row.installed {
-                dim
-            } else {
-                Style::new()
+            let on = i == self.list;
+            let name = match (on, row.installed) {
+                (true, _) => theme::selected(),
+                (false, true) => theme::fg(Role::Text),
+                (false, false) => theme::fg(Role::Muted),
             };
-            lines.push((Some(i), Line::styled(text(row), style)));
+            let state = if row.installed && !row.library {
+                theme::fg(Role::Soft)
+            } else {
+                theme::fg(Role::Muted)
+            };
+            let pad = |text: &str, to: usize| {
+                let text = theme::ellipsis(&clean(text), to);
+                let gap = to.saturating_sub(theme::width(&text));
+                format!("{text}{}", " ".repeat(gap))
+            };
+            lines.push((
+                Some(i),
+                Line::from(vec![
+                    theme::cursor(on),
+                    Self::row_dot(row),
+                    Span::raw(" "),
+                    Span::styled(pad(&row.id, id_width), name),
+                    Span::raw("  "),
+                    Span::styled(pad(&row.label, label_width), name),
+                    Span::raw("  "),
+                    Span::styled(theme::ellipsis(&clean(&row.state), state_width), state),
+                ]),
+            ));
         }
 
         let height = area.height as usize;
@@ -758,44 +877,131 @@ impl App {
     }
 
     fn draw_details(&self, frame: &mut Frame, area: Rect) {
+        let width = area.width as usize;
         let name_width = self.facts.details.iter().map(|(name, _)| name.len()).max();
         let name_width = name_width.unwrap_or(0);
-        let value_width = (area.width as usize).saturating_sub(name_width + 4).max(1);
-        let mut lines = Vec::new();
+        let value_width = width.saturating_sub(name_width + 2).max(1);
+        let mut lines = vec![theme::section("Install details", width), Line::default()];
         for (name, value) in &self.facts.details {
-            for (i, row) in wrap(&clean(value), value_width).into_iter().enumerate() {
+            for (i, row) in wrap_value(&clean(value), value_width)
+                .into_iter()
+                .enumerate()
+            {
                 let name = if i == 0 { name.as_str() } else { "" };
                 lines.push(Line::from(vec![
-                    Span::styled(
-                        format!(" {name:<name_width$}  "),
-                        Style::new().add_modifier(Modifier::DIM),
-                    ),
-                    Span::raw(row),
+                    Span::styled(format!("{name:<name_width$}  "), theme::fg(Role::Muted)),
+                    Span::styled(row, theme::fg(Role::Text)),
                 ]));
             }
         }
-        frame.render_widget(Paragraph::new(lines), area);
+        // The last row says there is more when the list runs past the area.
+        let height = area.height as usize;
+        let most = lines.len().saturating_sub(height);
+        self.details_most.set(most);
+        let start = self.details.min(most);
+        let mut shown: Vec<Line> = lines.into_iter().skip(start).take(height).collect();
+        if start < most {
+            if let Some(last) = shown.last_mut() {
+                *last = Line::styled("↓ more", theme::fg(Role::Faint));
+            }
+        }
+        frame.render_widget(Paragraph::new(shown), area);
     }
 
     fn draw_help(&self, frame: &mut Frame, area: Rect) {
-        let keys = self.keys();
-        let key_width = keys.iter().map(|(key, _)| key.len()).max().unwrap_or(0);
-        let mut lines: Vec<Line> = keys
-            .iter()
-            .map(|(key, what)| Line::raw(format!(" {key:<key_width$}  {what}")))
-            .collect();
-        lines.push(Line::raw(format!(" {:<key_width$}  quit", "Ctrl-C")));
+        let mut keys = self.keys();
+        keys.push(("ctrl+c", "quit"));
+        let key_width = keys.iter().map(|(key, _)| theme::width(key)).max();
+        let key_width = key_width.unwrap_or(0);
+        let mut lines = vec![Line::default()];
+        lines.extend(keys.iter().map(|(key, what)| {
+            let gap = " ".repeat(key_width - theme::width(key) + 3);
+            Line::from(vec![
+                Span::styled(format!("{key}{gap}"), theme::bold(Role::Soft)),
+                Span::styled((*what).to_owned(), theme::fg(Role::Muted)),
+            ])
+        }));
         lines.push(Line::default());
-        lines.push(Line::styled(
-            " Any key closes this.",
-            Style::new().add_modifier(Modifier::DIM),
-        ));
-        let popup = centred(area, 44, lines.len() as u16 + 2);
+        lines.push(Line::styled("Any key closes this.", theme::fg(Role::Faint)));
+        let popup = centred(area, 46, lines.len() as u16 + 3);
         frame.render_widget(Clear, popup);
-        frame.render_widget(
-            Paragraph::new(lines).block(Block::bordered().title("Keys")),
-            popup,
-        );
+        frame.render_widget(Paragraph::new(lines).block(theme::dialog("Keys")), popup);
+        theme::tint_border(frame, popup);
+    }
+
+    /// The install at a glance, beside whatever the main pane shows.
+    fn draw_sidebar(&self, frame: &mut Frame, area: Rect) {
+        let width = area.width as usize;
+        let facts = &self.facts;
+        let pair = |name: &str, value: &str, role: Role| {
+            let room = width.saturating_sub(11);
+            Line::from(vec![
+                Span::styled(format!("{name:<11}"), theme::fg(Role::Muted)),
+                Span::styled(theme::ellipsis(value, room), theme::fg(role)),
+            ])
+        };
+        let version = |value: &str| -> (String, Role) {
+            if value.is_empty() || value == "not installed" {
+                ("not installed".to_owned(), Role::Faint)
+            } else {
+                (value.to_owned(), Role::Text)
+            }
+        };
+
+        let mut lines = vec![theme::section("Install", width), Line::default()];
+        let folder = theme::short_path(&facts.folder);
+        if facts.installed {
+            for row in theme::path_rows(&folder, width) {
+                lines.push(Line::styled(row, theme::fg(Role::Text)));
+            }
+            lines.push(Line::styled(facts.layout.clone(), theme::fg(Role::Muted)));
+        } else {
+            lines.push(Line::from(vec![
+                theme::status(Status::Off),
+                Span::styled(" Nothing installed yet", theme::fg(Role::Text)),
+            ]));
+            if !folder.is_empty() {
+                lines.push(Line::styled("It will go in", theme::fg(Role::Muted)));
+                for row in theme::path_rows(&folder, width) {
+                    lines.push(Line::styled(row, theme::fg(Role::Muted)));
+                }
+            }
+        }
+
+        lines.push(Line::default());
+        lines.push(theme::section("Versions", width));
+        lines.push(Line::default());
+        let (wine, wine_role) = version(&facts.wine);
+        let (winecarte, winecarte_role) = version(&facts.winecarte);
+        lines.push(pair("Wine", &wine, wine_role));
+        lines.push(pair("Winecarte", &winecarte, winecarte_role));
+        lines.push(pair("lsu-tui", env!("CARGO_PKG_VERSION"), Role::Text));
+
+        lines.push(Line::default());
+        lines.push(theme::section("lsu", width));
+        lines.push(Line::default());
+        let (mark, text) = match (facts.lsu, facts.lsu_on_path) {
+            (true, true) => (Status::Good, "found, on PATH"),
+            (true, false) => (Status::Good, "found, not on PATH"),
+            (false, _) => (Status::Failed, "not found"),
+        };
+        lines.push(Line::from(vec![
+            theme::status(mark),
+            Span::styled(format!(" {text}"), theme::fg(Role::Text)),
+        ]));
+
+        if let Plugins::Loaded(rows) = &self.plugins {
+            let programs = rows.iter().filter(|row| !row.library);
+            let installed = programs.clone().filter(|row| row.installed).count();
+            lines.push(Line::default());
+            lines.push(theme::section("Plugins", width));
+            lines.push(Line::default());
+            lines.push(Line::styled(
+                format!("{installed} of {} installed", programs.count()),
+                theme::fg(Role::Text),
+            ));
+        }
+        frame.render_widget(Paragraph::new(lines), area);
     }
 
     /// What the line under the menu says about the entry the cursor is on.
@@ -823,70 +1029,112 @@ impl App {
     }
 
     pub fn draw(&self, frame: &mut Frame) {
-        let [title, _, body, info, hints] = Layout::vertical([
+        let area = frame.area();
+        // The gap under the header is the first thing a short screen loses.
+        let gap = u16::from(area.height >= 12);
+        let [header, _, page, footer] = Layout::vertical([
             Constraint::Length(1),
-            Constraint::Length(1),
+            Constraint::Length(gap),
             Constraint::Min(1),
-            Constraint::Length(3),
             Constraint::Length(1),
         ])
-        .areas(frame.area());
-        let width = title.width as usize;
-        let bar = Style::new().add_modifier(Modifier::REVERSED);
+        .areas(area);
 
-        let left = format!(" lsu-tui  {}", self.title());
-        let room = width.saturating_sub(left.chars().count() + 3);
-        let right = fit(&self.facts.location, room);
-        let gap = width.saturating_sub(left.chars().count() + right.chars().count() + 1);
-        frame.render_widget(
-            Paragraph::new(format!("{left}{}{right} ", " ".repeat(gap))).style(bar),
-            title,
-        );
+        let sidebar = area.width >= SIDEBAR_FROM;
+        let note = if sidebar || !self.facts.installed {
+            String::new()
+        } else {
+            theme::short_path(&self.facts.folder)
+        };
+        theme::header(frame, header, &self.crumbs(), &note);
 
-        match self.screen() {
+        let page = page.inner(Margin::new(2.min(page.width / 8), 0));
+        let [main, _, side] = Layout::horizontal([
+            Constraint::Min(1),
+            Constraint::Length(if sidebar { 4 } else { 0 }),
+            Constraint::Length(if sidebar { SIDEBAR_WIDTH } else { 0 }),
+        ])
+        .areas(page);
+        // Two lines about the cursor's entry, with a blank line each side
+        // while the screen has the rows for them.
+        let (info_height, info_pad) = match page.height {
+            12.. => (4, 1),
+            7..=11 => (2, 0),
+            _ => (0, 0),
+        };
+        let [body, info] =
+            Layout::vertical([Constraint::Min(1), Constraint::Length(info_height)]).areas(main);
+
+        let said = match self.screen() {
             Screen::Home => {
                 let entries: Vec<Entry> = HOME.iter().map(|item| self.home_entry(*item)).collect();
-                Self::draw_menu(frame, body, &entries, self.home);
+                Self::draw_menu(frame, body, "Menu", &entries, self.home)
             }
-            Screen::Plugins => self.draw_plugins(frame, body),
+            Screen::Plugins => {
+                self.draw_plugins(frame, body);
+                false
+            }
             Screen::Plugin(row) => {
                 let entries: Vec<Entry> = plugin_items(row).into_iter().map(|(e, _)| e).collect();
-                Self::draw_menu(frame, body, &entries, self.item);
+                let title = if row.library {
+                    format!("{} {}", row.id, row.label)
+                } else {
+                    format!("{} ({})", row.label, row.id)
+                };
+                Self::draw_menu(frame, body, &title, &entries, self.item)
             }
             Screen::Tools => {
                 let entries: Vec<Entry> = tools().into_iter().map(|(e, _)| e).collect();
-                Self::draw_menu(frame, body, &entries, self.tool);
+                Self::draw_menu(frame, body, "Tools", &entries, self.tool)
             }
-            Screen::Details => self.draw_details(frame, body),
-            Screen::Log => {}
+            Screen::Details => {
+                // Nothing is said under this screen, so it takes those rows.
+                self.draw_details(frame, main);
+                false
+            }
+            Screen::Log => false,
+        };
+        if sidebar {
+            self.draw_sidebar(frame, side);
         }
 
-        let (text, style) = match &self.notice {
-            Some(notice) => (
-                notice.clone(),
-                Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-            ),
+        let (mark, text, role) = match &self.notice {
+            Some(notice) => ("! ", notice.clone(), Role::Warn),
             None if !self.facts.lsu && self.screen() == &Screen::Home => {
-                (NO_LSU.to_owned(), Style::new().fg(Color::Yellow))
+                ("! ", NO_LSU.to_owned(), Role::Warn)
             }
-            None => (self.detail(), Style::new().fg(Color::Cyan)),
+            None if said => ("", String::new(), Role::Muted),
+            None => ("", self.detail(), Role::Muted),
         };
-        let lines: Vec<Line> = wrap(&clean(&text), width.saturating_sub(2))
+        let text_width = (info.width as usize).saturating_sub(theme::width(mark));
+        let lines: Vec<Line> = wrap(&clean(&text), text_width)
             .into_iter()
             .take(2)
-            .map(|row| Line::styled(format!(" {row}"), style))
+            .enumerate()
+            .map(|(i, row)| {
+                let lead = match (mark.is_empty(), i) {
+                    (true, _) => "",
+                    (false, 0) => mark,
+                    (false, _) => "  ",
+                };
+                Line::from(vec![
+                    Span::styled(lead, theme::bold(role)),
+                    Span::styled(row, theme::fg(role)),
+                ])
+            })
             .collect();
-        let [_, text_area] =
-            Layout::vertical([Constraint::Length(1), Constraint::Length(2)]).areas(info);
+        let [_, text_area, _] = Layout::vertical([
+            Constraint::Length(info_pad),
+            Constraint::Length(2),
+            Constraint::Length(info_pad),
+        ])
+        .areas(info);
         frame.render_widget(Paragraph::new(lines), text_area);
 
-        frame.render_widget(
-            Paragraph::new(format!(" {}", self.hints(width.saturating_sub(1)))).style(bar),
-            hints,
-        );
+        theme::footer(frame, footer, None, &self.keys(), 3);
 
         if self.help {
-            self.draw_help(frame, body.union(info));
+            self.draw_help(frame, page);
         }
     }
 }
@@ -894,7 +1142,10 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::Mode;
     use ratatui::backend::TestBackend;
+    use ratatui::buffer::Buffer;
+    use ratatui::style::Color;
     use ratatui::Terminal;
 
     fn press(app: &mut App, code: KeyCode) -> Option<Request> {
@@ -908,10 +1159,14 @@ mod tests {
             .flatten()
     }
 
-    fn screen(app: &App, width: u16, height: u16) -> Vec<String> {
+    fn buffer(app: &App, width: u16, height: u16) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| app.draw(frame)).unwrap();
-        let buffer = terminal.backend().buffer().clone();
+        terminal.backend().buffer().clone()
+    }
+
+    fn screen(app: &App, width: u16, height: u16) -> Vec<String> {
+        let buffer = buffer(app, width, height);
         (0..height)
             .map(|y| {
                 (0..width)
@@ -923,11 +1178,21 @@ mod tests {
             .collect()
     }
 
+    /// The first row holding every one of `parts`.
+    fn find<'a>(rows: &'a [String], parts: &[&str]) -> Option<&'a String> {
+        rows.iter()
+            .find(|row| parts.iter().all(|part| row.contains(part)))
+    }
+
     fn installed() -> App {
         App::new(Facts {
             installed: true,
             lsu: true,
-            location: "/home/u/.local/share/linux-simracing-utils".to_owned(),
+            lsu_on_path: true,
+            folder: "/opt/lsu-install".to_owned(),
+            layout: "portable folder".to_owned(),
+            wine: "sangria-11.19".to_owned(),
+            winecarte: "v0.6.2".to_owned(),
             details: vec![("Install".to_owned(), "/home/u/x".to_owned())],
         })
     }
@@ -974,14 +1239,12 @@ mod tests {
     fn home_steers_to_install_when_nothing_is_installed() {
         let mut app = App::new(Facts {
             lsu: true,
-            location: "no install yet".to_owned(),
             ..Facts::default()
         });
         let rows = screen(&app, 80, 24);
-        assert!(rows[0].starts_with(" lsu-tui  Home") && rows[0].ends_with("no install yet"));
-        assert_eq!(rows[2], " Install");
-        assert!(rows.iter().any(|r| r.contains("Start here")));
-        assert!(rows[23].contains("q/Esc quit") && rows[23].contains("? keys"));
+        assert!(rows[0].contains("lsu-tui ▚▚") && rows[0].ends_with("┄ Home"));
+        assert!(find(&rows, &["▌ Install", "Start here"]).is_some());
+        assert!(rows[23].contains("q/esc quit") && rows[23].contains("? keys"));
 
         assert_eq!(
             press(&mut app, KeyCode::Enter),
@@ -991,9 +1254,8 @@ mod tests {
         press(&mut app, KeyCode::Down);
         assert_eq!(press(&mut app, KeyCode::Enter), None);
         assert_eq!(app.screen(), &Screen::Home);
-        assert!(screen(&app, 80, 24)
-            .iter()
-            .any(|r| r.contains("Nothing is installed yet")));
+        let rows = screen(&app, 80, 24);
+        assert!(find(&rows, &["! Nothing is installed yet"]).is_some());
     }
 
     #[test]
@@ -1002,9 +1264,8 @@ mod tests {
             installed: true,
             ..Facts::default()
         });
-        assert!(screen(&app, 80, 24)
-            .iter()
-            .any(|r| r.contains("lsu program was not found")));
+        let rows = screen(&app, 80, 24);
+        assert!(find(&rows, &["lsu program was not found"]).is_some());
         assert_eq!(press(&mut app, KeyCode::Enter), None);
 
         // Tools that neither write launchers nor run plugins still work.
@@ -1048,26 +1309,37 @@ mod tests {
         assert!(app.wants_plugins());
         app.plugins = Plugins::Loading;
         assert!(!app.wants_plugins());
-        assert!(screen(&app, 80, 24)[2].contains("Loading the plugin list"));
+        let rows = screen(&app, 80, 24);
+        assert!(find(&rows, &["Loading the plugin list"]).is_some());
         assert_eq!(typed(&mut app, "s"), None);
 
         let app = with_plugins();
         let rows = screen(&app, 80, 24);
-        assert_eq!(rows[2], " ID            NAME                       STATE");
-        assert_eq!(
-            rows[3],
-            " simhub        Name                       1.0, up to date"
-        );
-        assert_eq!(
-            rows[4],
-            " crewchief     Name                       not installed"
-        );
-        assert_eq!(
-            rows[6],
-            " LIBRARY       BRANCH OR TAG              NEEDED BY"
-        );
-        assert!(rows[7].starts_with(" lsu-bash      v1"));
-        assert!(rows[21].contains("simhub: 1.0, up to date"));
+        let at = |parts: &[&str]| {
+            let found = find(&rows, parts).unwrap_or_else(|| panic!("{parts:?} in {rows:#?}"));
+            rows.iter().position(|row| row == found).unwrap()
+        };
+        let programs = at(&["Programs ─"]);
+        let simhub = at(&["▌ ● simhub", "Name", "1.0, up to date"]);
+        let crewchief = at(&["  ○ crewchief", "Name", "not installed"]);
+        let libraries = at(&["Libraries ─"]);
+        let library = at(&["▪ lsu-bash", "v1"]);
+        assert!(programs < simhub && simhub < crewchief);
+        assert!(crewchief < libraries && libraries < library);
+        assert!(find(&rows, &["simhub: 1.0, up to date"]).is_some());
+    }
+
+    #[test]
+    fn a_long_state_is_cut_with_an_ellipsis() {
+        let mut app = with_plugins();
+        let mut library = row("lsu-bash", true, true);
+        library.state =
+            "for pithouse (from github.com/SimRacingOnLinux/lsu-lib-bash and more)".to_owned();
+        app.plugins = Plugins::Loaded(vec![row("simhub", true, false), library]);
+        let rows = screen(&app, 80, 24);
+        let line = find(&rows, &["lsu-bash", "for pithouse"]).unwrap();
+        assert!(line.ends_with('…'), "{line}");
+        assert!(line.chars().count() <= 78);
     }
 
     #[test]
@@ -1116,17 +1388,18 @@ mod tests {
         let mut app = with_plugins();
         press(&mut app, KeyCode::Enter);
         let rows = screen(&app, 80, 24);
-        assert!(rows[0].contains("Plugins > Name"));
-        assert_eq!(
-            &rows[2..7],
-            [
-                " status",
-                " hello",
-                " Update",
-                " Move to another branch or tag...",
-                " Remove..."
-            ]
-        );
+        assert!(rows[0].ends_with("Plugins › Name  /opt/lsu-install"));
+        let labels = [
+            "▌ status",
+            "  hello",
+            "  Update",
+            "  Move to another branch or tag...",
+            "  Remove...",
+        ];
+        let first = rows.iter().position(|row| row.contains(labels[0])).unwrap();
+        for (row, label) in rows[first..].iter().zip(labels) {
+            assert!(row.contains(label), "{row}");
+        }
 
         press(&mut app, KeyCode::Down);
         let request = typed(&mut app, "e");
@@ -1153,7 +1426,9 @@ mod tests {
         press(&mut app, KeyCode::End);
         press(&mut app, KeyCode::Enter);
         let rows = screen(&app, 80, 24);
-        assert_eq!(&rows[2..5], [" Update", " Remove...", ""]);
+        assert!(find(&rows, &["▌ Update"]).is_some());
+        assert!(find(&rows, &["  Remove..."]).is_some());
+        assert!(find(&rows, &["Move to another"]).is_none());
     }
 
     #[test]
@@ -1198,15 +1473,99 @@ mod tests {
         let mut app = with_plugins();
         typed(&mut app, "?");
         let rows = screen(&app, 80, 24);
-        assert!(rows
-            .iter()
-            .any(|r| r.contains("s        add from a source")));
-        assert!(rows.iter().any(|r| r.contains("Ctrl-C   quit")));
+        assert!(find(&rows, &["╭ Keys ─"]).is_some());
+        assert!(find(&rows, &["s        add from a source"]).is_some());
+        assert!(find(&rows, &["ctrl+c   quit"]).is_some());
         assert_eq!(typed(&mut app, "q"), None);
         assert_eq!(app.screen(), &Screen::Plugins);
-        assert!(!screen(&app, 80, 24)
+        let rows = screen(&app, 80, 24);
+        assert!(find(&rows, &["Any key closes"]).is_none());
+    }
+
+    #[test]
+    fn the_sidebar_shows_the_install_when_there_is_room() {
+        let app = with_plugins();
+        let wide = screen(&app, 110, 30);
+        assert!(find(&wide, &["Programs ─", "Install ─"]).is_some());
+        assert!(find(&wide, &["/opt/lsu-install"]).is_some());
+        assert!(find(&wide, &["Wine", "sangria-11.19"]).is_some());
+        assert!(find(&wide, &["● found, on PATH"]).is_some());
+        assert!(find(&wide, &["1 of 2 installed"]).is_some());
+        // The folder is in the sidebar, so the header leaves it out.
+        assert!(wide[0].ends_with("┄ Plugins"));
+
+        let narrow = screen(&app, 80, 24);
+        assert!(find(&narrow, &["Versions"]).is_none());
+        assert!(narrow[0].ends_with("Plugins  /opt/lsu-install"));
+
+        let none = App::new(Facts {
+            lsu: false,
+            folder: "/opt/new".to_owned(),
+            ..Facts::default()
+        });
+        let wide = screen(&none, 110, 30);
+        assert!(find(&wide, &["○ Nothing installed yet"]).is_some());
+        assert!(find(&wide, &["It will go in"]).is_some());
+        assert!(find(&wide, &["/opt/new"]).is_some());
+        assert!(find(&wide, &["Wine", "not installed"]).is_some());
+        assert!(find(&wide, &["✗ not found"]).is_some());
+    }
+
+    #[test]
+    fn a_long_path_wraps_after_a_slash() {
+        assert_eq!(wrap_value("/opt/lsu", 20), ["/opt/lsu"]);
+        assert_eq!(
+            wrap_value(
+                "/home/u/.local/share/linux-simracing-utils/var/lsu.conf",
+                30
+            ),
+            [
+                "/home/u/.local/share/",
+                "linux-simracing-utils/var/",
+                "lsu.conf"
+            ]
+        );
+        assert_eq!(
+            wrap_value("\"/opt/lsu\" --target-dir \"/opt/x\"", 16),
+            ["\"/opt/lsu\"", "--target-dir", "\"/opt/x\""]
+        );
+        assert_eq!(wrap_value("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+    }
+
+    #[test]
+    fn colour_follows_the_mode_and_plain_has_none() {
+        let app = with_plugins();
+        let colours = |buffer: &Buffer| -> Vec<Color> {
+            buffer
+                .content()
+                .iter()
+                .flat_map(|cell| [cell.fg, cell.bg])
+                .filter(|colour| *colour != Color::Reset)
+                .collect()
+        };
+
+        theme::set_test_mode(Mode::True);
+        let seen = colours(&buffer(&app, 110, 30));
+        assert!(seen.contains(&Color::Rgb(0xF5, 0x3D, 0xD0)));
+        assert!(seen.iter().all(|c| matches!(c, Color::Rgb(..))));
+
+        theme::set_test_mode(Mode::Indexed);
+        let seen = colours(&buffer(&app, 110, 30));
+        assert!(seen.contains(&Color::Indexed(200)));
+        assert!(seen.iter().all(|c| matches!(c, Color::Indexed(_))));
+
+        theme::set_test_mode(Mode::Basic);
+        let seen = colours(&buffer(&app, 110, 30));
+        assert!(seen.contains(&Color::Magenta) && seen.contains(&Color::Cyan));
+        assert!(!seen
             .iter()
-            .any(|r| r.contains("Any key closes")));
+            .any(|c| matches!(c, Color::Rgb(..) | Color::Indexed(_))));
+
+        theme::set_test_mode(Mode::Plain);
+        assert!(colours(&buffer(&app, 110, 30)).is_empty());
+        // The cursor's row is still marked without colour.
+        let rows = screen(&app, 110, 30);
+        assert!(find(&rows, &["▌ ● simhub"]).is_some());
     }
 
     #[test]
@@ -1214,7 +1573,7 @@ mod tests {
         let mut app = with_plugins();
         let hints = screen(&app, 80, 24)[23].clone();
         assert!(
-            hints.contains("q/Esc back") && hints.contains("? keys"),
+            hints.contains("q/esc back") && hints.contains("? keys"),
             "{hints}"
         );
         assert!(hints.chars().count() <= 80);
@@ -1223,12 +1582,47 @@ mod tests {
         typed(&mut app, "j");
         press(&mut app, KeyCode::Enter);
         let rows = screen(&app, 80, 24);
-        assert!(rows.iter().any(|r| r.contains("Update lsu")));
+        assert!(find(&rows, &["Update lsu"]).is_some());
         assert!(rows.iter().all(|r| r.chars().count() <= 80));
 
         // A small terminal still draws, with the cursor's entry in view.
         press(&mut app, KeyCode::End);
         let rows = screen(&app, 30, 8);
-        assert!(rows.iter().any(|r| r.contains("Update lsu")));
+        assert!(find(&rows, &["▌ Update lsu"]).is_some(), "{rows:#?}");
+        for (w, h) in [(1, 1), (3, 2), (10, 3), (200, 4)] {
+            screen(&app, w, h);
+        }
+    }
+
+    #[test]
+    fn install_details_scroll_when_they_do_not_fit() {
+        let mut app = installed();
+        app.facts.details = (0..30)
+            .map(|i| (format!("NAME_{i}"), format!("value {i}")))
+            .collect();
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Down);
+        }
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.screen(), &Screen::Details);
+
+        let rows = screen(&app, 80, 16);
+        assert!(find(&rows, &["NAME_0", "value 0"]).is_some());
+        assert!(find(&rows, &["NAME_29"]).is_none());
+        assert!(find(&rows, &["↓ more"]).is_some());
+        assert!(rows[15].contains("↑/↓ scroll"));
+
+        press(&mut app, KeyCode::End);
+        let rows = screen(&app, 80, 16);
+        assert!(find(&rows, &["NAME_29", "value 29"]).is_some());
+        assert!(find(&rows, &["NAME_0 "]).is_none());
+        assert!(find(&rows, &["↓ more"]).is_none());
+
+        // Scrolling stops at both ends.
+        press(&mut app, KeyCode::Down);
+        assert_eq!(screen(&app, 80, 16), rows);
+        press(&mut app, KeyCode::Home);
+        press(&mut app, KeyCode::Up);
+        assert!(find(&screen(&app, 80, 16), &["NAME_0", "value 0"]).is_some());
     }
 }

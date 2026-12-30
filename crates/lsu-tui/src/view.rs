@@ -6,12 +6,13 @@ use std::collections::VecDeque;
 
 use lsu_core::frontend::{Level, SelectItem, SummaryRow};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Cell, Clear, Gauge, Paragraph, Row, Table};
+use ratatui::widgets::{Cell, Clear, Paragraph, Row, Table};
 use ratatui::Frame;
 use unicode_width::UnicodeWidthChar;
+
+use crate::theme::{self, Role, Status};
 
 /// Older lines are dropped past this, so a long run cannot grow without end.
 const LOG_LIMIT: usize = 10_000;
@@ -87,6 +88,8 @@ pub struct State {
     progress: Option<Progress>,
     summary: Vec<SummaryRow>,
     prompt: Option<Prompt>,
+    /// How the action ended, once it has: whether all of it worked.
+    result: Option<bool>,
     /// Size of the log area at the last draw, for paging and for keeping a
     /// scrolled view still.
     log_width: usize,
@@ -153,19 +156,22 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     rows
 }
 
-fn level_style(level: Option<Level>) -> Style {
+/// The mark in front of a line of the log and the role its text is drawn
+/// in. What a plugin or a program printed is quieter than lsu's own lines.
+fn level_look(level: Option<Level>) -> (&'static str, Role) {
     match level {
-        Some(Level::Info) => Style::new().fg(Color::Cyan),
-        Some(Level::Success) => Style::new().fg(Color::Green),
-        Some(Level::Warn) => Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-        Some(Level::Error) => Style::new().fg(Color::Red),
-        Some(Level::Heading) => Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD),
-        Some(Level::Plain) | None => Style::new(),
+        Some(Level::Info | Level::Plain) => (" ", Role::Text),
+        Some(Level::Success) => ("✓", Role::Success),
+        Some(Level::Warn) => ("!", Role::Warn),
+        Some(Level::Error) => ("✗", Role::Error),
+        Some(Level::Heading) => (theme::CHEQUER, Role::Accent),
+        None => (" ", Role::Muted),
     }
 }
 
-pub(crate) fn highlight() -> Style {
-    Style::new().add_modifier(Modifier::REVERSED)
+/// A heading without the `== ==` plugins draw around theirs.
+fn heading_text(text: &str) -> String {
+    text.trim().trim_matches('=').trim().to_owned()
 }
 
 pub(crate) fn centred(area: Rect, width: u16, height: u16) -> Rect {
@@ -201,8 +207,7 @@ impl State {
 
     pub fn push(&mut self, level: Option<Level>, text: &str) {
         if level == Some(Level::Heading) {
-            // Plugins draw their headings as `== Name ==`.
-            self.heading = clean(text.trim().trim_matches('=').trim());
+            self.heading = clean(&heading_text(text));
             self.progress = None;
             self.push_line(None, String::new());
         }
@@ -237,6 +242,13 @@ impl State {
 
     pub fn set_prompt(&mut self, prompt: Prompt) {
         self.prompt = Some(prompt);
+    }
+
+    /// Ends the action: the status line says how it went, and the screen
+    /// stays until a key closes it.
+    pub fn finish(&mut self, worked: Option<bool>) {
+        self.result = worked;
+        self.prompt = Some(Prompt::Finished);
     }
 
     fn scroll_by(&mut self, lines: isize) {
@@ -391,39 +403,72 @@ impl State {
         answer.map(Outcome::Answer)
     }
 
-    fn hints(&self) -> &'static str {
+    fn hints(&self) -> Vec<(&'static str, &'static str)> {
         match &self.prompt {
-            None => "PgUp/PgDn scroll  End follow  Ctrl-C stop and quit",
-            Some(Prompt::Confirm { .. }) => {
-                "y yes  n no  Enter accept  Esc default  PgUp/PgDn scroll"
-            }
-            Some(Prompt::Choose { .. }) => {
-                "Up/Down move  Enter accept  Esc default  PgUp/PgDn scroll"
-            }
-            Some(Prompt::Input { .. }) => {
-                "Enter accept  Esc default  Ctrl-U clear  PgUp/PgDn scroll"
-            }
-            Some(Prompt::Select { .. }) => {
-                "Up/Down move  Space toggle  a all  n none  Enter accept  Esc keep"
-            }
-            Some(Prompt::Finished) => "Finished.  Enter or q back  PgUp/PgDn scroll",
+            None => vec![
+                ("pgup/pgdn", "scroll"),
+                ("end", "follow"),
+                ("ctrl+c", "stop and quit"),
+            ],
+            Some(Prompt::Confirm { .. }) => vec![
+                ("pgup/pgdn", "scroll"),
+                ("←/→", "switch"),
+                ("y", "yes"),
+                ("n", "no"),
+                ("enter", "accept"),
+                ("esc", "default"),
+            ],
+            Some(Prompt::Choose { .. }) => vec![
+                ("pgup/pgdn", "scroll"),
+                ("↑/↓", "move"),
+                ("enter", "accept"),
+                ("esc", "default"),
+            ],
+            Some(Prompt::Input { .. }) => vec![
+                ("pgup/pgdn", "scroll"),
+                ("ctrl+u", "clear"),
+                ("enter", "accept"),
+                ("esc", "default"),
+            ],
+            Some(Prompt::Select { .. }) => vec![
+                ("a", "all"),
+                ("n", "none"),
+                ("↑/↓", "move"),
+                ("space", "toggle"),
+                ("enter", "accept"),
+                ("esc", "keep"),
+            ],
+            Some(Prompt::Finished) => vec![
+                ("pgup/pgdn", "scroll"),
+                ("↑/↓", "scroll"),
+                ("enter/q", "back"),
+            ],
         }
     }
 
-    fn draw_log(&mut self, frame: &mut Frame, area: Rect) {
-        let (width, height) = (area.width as usize, area.height as usize);
+    /// Draws the log. Behind a dialog it is `dimmed`, so the dialog stands
+    /// clear of the lines that show at its sides.
+    fn draw_log(&mut self, frame: &mut Frame, area: Rect, dimmed: bool) {
+        // Two columns at the left hold the mark of a line's level.
+        let width = (area.width as usize).saturating_sub(2).max(1);
+        let height = area.height as usize;
         self.log_width = width;
         self.log_height = height;
 
         // Only the rows in view are wrapped, working back from the newest.
+        // Each row knows whether it starts its line, which carries the mark.
         let wanted = |scroll: usize| scroll.saturating_add(height);
-        let mut rows: Vec<(Option<Level>, String)> = Vec::new();
+        let mut rows: Vec<(Option<Level>, bool, String)> = Vec::new();
         for line in self.log.iter().rev() {
             if rows.len() >= wanted(self.scroll) {
                 break;
             }
-            for row in wrap(&line.text, width).into_iter().rev() {
-                rows.push((line.level, row));
+            if line.level == Some(Level::Heading) {
+                rows.push((line.level, true, heading_text(&line.text)));
+                continue;
+            }
+            for (i, row) in wrap(&line.text, width).into_iter().enumerate().rev() {
+                rows.push((line.level, i == 0, row));
             }
         }
         // Scrolling stops at the oldest line.
@@ -434,7 +479,20 @@ impl State {
             .skip(self.scroll)
             .take(height)
             .rev()
-            .map(|(level, row)| Line::styled(row.as_str(), level_style(*level)))
+            .map(|(level, first, row)| {
+                let (mark, role) = level_look(*level);
+                let mark = if *first { mark } else { " " };
+                if dimmed {
+                    return Line::styled(format!("{mark} {row}"), theme::fg(Role::Border));
+                }
+                let mut spans = vec![Span::styled(format!("{mark} "), theme::bold(role))];
+                if *level == Some(Level::Heading) {
+                    spans.extend(theme::heading(row, width));
+                } else {
+                    spans.push(Span::styled(row.as_str(), theme::fg(role)));
+                }
+                Line::from(spans)
+            })
             .collect();
         frame.render_widget(Paragraph::new(lines), area);
     }
@@ -444,9 +502,15 @@ impl State {
         widest.max().unwrap_or(0) as u16
     }
 
+    /// Columns the text of a summary row gets in a panel `width` wide.
+    fn summary_text_width(&self, width: u16) -> usize {
+        // Borders, padding and the gap between the two columns.
+        (width.saturating_sub(self.summary_name_width() + 6) as usize).max(1)
+    }
+
     /// Rows the summary panel needs at `width`, borders included.
     fn summary_height(&self, width: u16) -> u16 {
-        let text_width = (width.saturating_sub(self.summary_name_width() + 4) as usize).max(1);
+        let text_width = self.summary_text_width(width);
         let rows: usize = self
             .summary
             .iter()
@@ -457,64 +521,120 @@ impl State {
 
     fn draw_summary(&self, frame: &mut Frame, area: Rect) {
         let name_width = self.summary_name_width();
-        let text_width = (area.width.saturating_sub(name_width + 4) as usize).max(1);
+        let text_width = self.summary_text_width(area.width);
         let rows = self.summary.iter().map(|row| {
             let text = wrap(&clean(&row.text), text_width);
             let height = text.len() as u16;
+            let (_, role) = level_look(Some(row.level));
             Row::new([
-                Cell::from(row.name.as_str()),
-                Cell::from(text.join("\n")).style(level_style(Some(row.level))),
+                Cell::from(row.name.as_str()).style(theme::fg(Role::Muted)),
+                Cell::from(text.join("\n")).style(theme::fg(role)),
             ])
             .height(height)
         });
         let table = Table::new(rows, [Constraint::Length(name_width), Constraint::Fill(1)])
             .column_spacing(2)
-            .block(Block::bordered().title("Summary"));
+            .block(theme::panel("Summary"));
         frame.render_widget(table, area);
     }
 
-    fn draw_progress(&self, frame: &mut Frame, area: Rect, progress: &Progress) {
-        match (progress.current, progress.total) {
-            (Some(current), Some(total)) if total > 0 => {
-                let gauge = Gauge::default()
-                    .ratio((current as f64 / total as f64).clamp(0.0, 1.0))
-                    .label(format!("[{current}/{total}] {}", progress.text))
-                    .gauge_style(Style::new().fg(Color::Cyan));
-                frame.render_widget(gauge, area);
+    /// The line above the footer: what is happening now.
+    fn draw_status(&self, frame: &mut Frame, area: Rect) {
+        let width = area.width as usize;
+        let quiet = |mark: Span<'static>, text: &str| {
+            Line::from(vec![
+                mark,
+                Span::styled(format!(" {text}"), theme::fg(Role::Muted)),
+            ])
+        };
+        let line = match (&self.prompt, &self.progress) {
+            (Some(Prompt::Finished), _) => match self.result {
+                Some(true) => Line::from(vec![
+                    Span::styled(theme::TICK, theme::bold(Role::Success)),
+                    Span::styled(" Finished.", theme::fg(Role::Success)),
+                ]),
+                Some(false) => Line::from(vec![
+                    Span::styled(theme::CROSS, theme::fg(Role::Error)),
+                    Span::styled(" Finished, with failures.", theme::fg(Role::Error)),
+                ]),
+                None => quiet(theme::status(Status::Off), "Finished."),
+            },
+            (Some(_), _) => quiet(
+                Span::styled("?", theme::bold(Role::Hot)),
+                "Waiting for your answer.",
+            ),
+            (None, None) => quiet(
+                Span::styled(theme::spinner(), theme::fg(Role::Accent)),
+                "Working...",
+            ),
+            (None, Some(progress)) => {
+                let (count, ratio) = match (progress.current, progress.total) {
+                    (Some(current), Some(total)) if total > 0 => (
+                        format!("{current}/{total}"),
+                        Some(current as f64 / total as f64),
+                    ),
+                    (Some(current), _) => (format!("step {current}"), None),
+                    _ => (String::new(), None),
+                };
+                let bar = if ratio.is_some() {
+                    (width / 3).min(28)
+                } else {
+                    0
+                };
+                let taken = 2 + bar + theme::width(&count) + 4;
+                let text = theme::ellipsis(&progress.text, width.saturating_sub(taken).max(1));
+                let mut spans = vec![
+                    Span::styled(theme::spinner(), theme::fg(Role::Accent)),
+                    Span::styled(format!(" {text}"), theme::fg(Role::Text)),
+                ];
+                if let Some(ratio) = ratio {
+                    spans.push(Span::raw("  "));
+                    spans.extend(theme::progress_bar(bar, ratio));
+                }
+                if !count.is_empty() {
+                    spans.push(Span::styled(format!("  {count}"), theme::fg(Role::Muted)));
+                }
+                Line::from(spans)
             }
-            (current, _) => {
-                let step = current.map(|c| format!("[{c}] ")).unwrap_or_default();
-                let line = Line::styled(
-                    format!("{step}{}", progress.text),
-                    Style::new().fg(Color::Cyan),
-                );
-                frame.render_widget(Paragraph::new(line), area);
-            }
-        }
+        };
+        frame.render_widget(Paragraph::new(line), area);
     }
 
     fn draw_prompt(&self, frame: &mut Frame, area: Rect, prompt: &Prompt) {
-        let width = area.width.saturating_sub(4).clamp(1, 78);
-        let inner = width.saturating_sub(2) as usize;
-        let max_body = area.height.saturating_sub(2) as usize;
+        // A dialog nearly as wide as the log covers it, so no ends of lines
+        // show at its sides.
+        let width = if area.width <= 80 { area.width } else { 72 };
+        // Borders and one column of padding on each side.
+        let inner = (width.saturating_sub(4) as usize).max(1);
+        // A blank row above and below the body, while there are rows for it.
+        let roomy = area.height >= 14;
+        let max_body = area.height.saturating_sub(if roomy { 4 } else { 2 }) as usize;
         let mut lines: Vec<Line> = Vec::new();
+        if roomy {
+            lines.push(Line::default());
+        }
         let mut cursor_at = None;
-        let text = |lines: &mut Vec<Line>, s: &str, style: Style| {
+        let text = |lines: &mut Vec<Line>, s: &str, role: Role| {
             for row in wrap(&clean(s), inner) {
-                lines.push(Line::styled(row, style));
+                lines.push(Line::styled(row, theme::fg(role)));
+            }
+        };
+        let picked = |on: bool| {
+            if on {
+                theme::selected()
+            } else {
+                theme::fg(Role::Text)
             }
         };
 
         let title = match prompt {
             Prompt::Confirm { question, yes, .. } => {
-                text(&mut lines, question, Style::new());
+                text(&mut lines, question, Role::Text);
                 lines.push(Line::default());
-                let pick = |on: bool| if on { highlight() } else { Style::new() };
-                lines.push(Line::from(vec![
-                    Span::styled(" Yes ", pick(*yes)),
-                    Span::raw("  "),
-                    Span::styled(" No ", pick(!*yes)),
-                ]));
+                let mut buttons = theme::pill("Yes", *yes);
+                buttons.push(Span::raw("   "));
+                buttons.extend(theme::pill("No", !*yes));
+                lines.push(Line::from(buttons));
                 "Question"
             }
             Prompt::Choose {
@@ -523,18 +643,18 @@ impl State {
                 cursor,
                 ..
             } => {
-                text(&mut lines, title, Style::new());
+                text(&mut lines, title, Role::Text);
                 lines.push(Line::default());
                 let height = max_body.saturating_sub(lines.len()).max(1);
                 let start = window_start(*cursor, options.len(), height);
                 for (i, option) in options.iter().enumerate().skip(start).take(height) {
-                    let style = if i == *cursor {
-                        highlight()
-                    } else {
-                        Style::new()
-                    };
-                    let row = wrap(&clean(&format!("{}) {option}", i + 1)), inner);
-                    lines.push(Line::styled(row[0].clone(), style));
+                    let number = format!("{}) ", i + 1);
+                    let room = inner.saturating_sub(2 + number.len());
+                    lines.push(Line::from(vec![
+                        theme::cursor(i == *cursor),
+                        Span::styled(number, theme::fg(Role::Muted)),
+                        Span::styled(theme::ellipsis(&clean(option), room), picked(i == *cursor)),
+                    ]));
                 }
                 "Choose"
             }
@@ -543,13 +663,9 @@ impl State {
                 default,
                 value,
             } => {
-                text(&mut lines, prompt, Style::new());
+                text(&mut lines, prompt, Role::Text);
                 if !default.is_empty() {
-                    text(
-                        &mut lines,
-                        &format!("Default: {default}"),
-                        Style::new().add_modifier(Modifier::DIM),
-                    );
+                    text(&mut lines, &format!("Default: {default}"), Role::Muted);
                 }
                 lines.push(Line::default());
                 // The end of a long value stays in view.
@@ -559,7 +675,10 @@ impl State {
                     chars[chars.len().saturating_sub(room)..].iter().collect()
                 };
                 cursor_at = Some((2 + shown.chars().count() as u16, lines.len() as u16));
-                lines.push(Line::raw(format!("> {shown}")));
+                lines.push(Line::from(vec![
+                    Span::styled("> ", theme::bold(Role::Hot)),
+                    Span::styled(shown, theme::fg(Role::Text)),
+                ]));
                 "Input"
             }
             Prompt::Select {
@@ -569,7 +688,7 @@ impl State {
                 cursor,
                 ..
             } => {
-                text(&mut lines, title, Style::new());
+                text(&mut lines, title, Role::Text);
                 lines.push(Line::default());
                 let label_width = items.iter().map(|i| i.label.chars().count()).max();
                 let label_width = label_width.unwrap_or(0);
@@ -582,38 +701,46 @@ impl State {
                     .max(1);
                 let start = window_start(*cursor, items.len(), height);
                 for (i, item) in items.iter().enumerate().skip(start).take(height) {
-                    let mark = if selected.get(i) == Some(&true) {
-                        "x"
-                    } else {
-                        " "
-                    };
-                    let row = format!("[{mark}] {:<label_width$}  {}", item.label, item.status);
-                    let style = if i == *cursor {
-                        highlight()
-                    } else {
-                        Style::new()
-                    };
-                    lines.push(Line::styled(wrap(&clean(&row), inner)[0].clone(), style));
+                    let checked = selected.get(i) == Some(&true);
+                    let label = format!("{:<label_width$}", clean(&item.label));
+                    let room = inner.saturating_sub(6 + label_width + 2);
+                    lines.push(Line::from(vec![
+                        theme::cursor(i == *cursor),
+                        if checked {
+                            Span::styled("[x] ", theme::bold(Role::Hot))
+                        } else {
+                            Span::styled("[ ] ", theme::fg(Role::Muted))
+                        },
+                        Span::styled(
+                            theme::ellipsis(&label, inner.saturating_sub(6)),
+                            picked(i == *cursor),
+                        ),
+                        Span::styled(
+                            format!("  {}", theme::ellipsis(&clean(&item.status), room)),
+                            theme::fg(Role::Muted),
+                        ),
+                    ]));
                 }
                 lines.push(Line::default());
                 for row in description {
-                    lines.push(Line::styled(row, Style::new().add_modifier(Modifier::DIM)));
+                    lines.push(Line::styled(row, theme::fg(Role::Muted)));
                 }
                 "Select"
             }
             Prompt::Finished => return,
         };
+        if roomy {
+            lines.push(Line::default());
+        }
 
         let height = (lines.len() as u16 + 2).min(area.height);
         let popup = centred(area, width, height);
         frame.render_widget(Clear, popup);
-        frame.render_widget(
-            Paragraph::new(lines).block(Block::bordered().title(title)),
-            popup,
-        );
+        frame.render_widget(Paragraph::new(lines).block(theme::dialog(title)), popup);
+        theme::tint_border(frame, popup);
         if let Some((x, y)) = cursor_at {
             if y + 1 < popup.height {
-                frame.set_cursor_position((popup.x + 1 + x, popup.y + 1 + y));
+                frame.set_cursor_position((popup.x + 2 + x, popup.y + 1 + y));
             }
         }
     }
@@ -623,37 +750,44 @@ impl State {
         let summary_height = if self.summary.is_empty() {
             0
         } else {
-            self.summary_height(area.width).min(area.height / 2)
+            self.summary_height(area.width.saturating_sub(2))
+                .min(area.height / 2)
         };
-        let [title, log, summary, progress, hints] = Layout::vertical([
+        // The gap under the header is the first thing a short screen loses.
+        let gap = u16::from(area.height >= 12);
+        let [header, _, log, summary, status, footer] = Layout::vertical([
             Constraint::Length(1),
+            Constraint::Length(gap),
             Constraint::Min(1),
             Constraint::Length(summary_height),
-            Constraint::Length(u16::from(self.progress.is_some())),
+            Constraint::Length(1),
             Constraint::Length(1),
         ])
         .areas(area);
 
-        let bar = Style::new().add_modifier(Modifier::REVERSED);
-        let heading = [self.title.as_str(), self.heading.as_str()]
+        let crumbs: Vec<String> = [self.title.as_str(), self.heading.as_str()]
             .iter()
             .filter(|part| !part.is_empty())
-            .fold(" lsu-tui".to_owned(), |bar, part| format!("{bar}  {part}"));
-        frame.render_widget(Paragraph::new(heading).style(bar), title);
+            .map(|part| (*part).to_owned())
+            .collect();
+        let crumbs = if crumbs.is_empty() {
+            vec!["Log".to_owned()]
+        } else {
+            crumbs
+        };
+        theme::header(frame, header, &crumbs, "");
 
-        self.draw_log(frame, log);
+        let margin = Margin::new(2.min(area.width / 8), 0);
+        let log = log.inner(margin);
+        let asking = !matches!(self.prompt, None | Some(Prompt::Finished));
+        self.draw_log(frame, log, asking);
         if summary_height > 0 {
-            self.draw_summary(frame, summary);
+            self.draw_summary(frame, summary.inner(margin));
         }
-        if let Some(p) = &self.progress {
-            self.draw_progress(frame, progress, p);
-        }
+        self.draw_status(frame, status.inner(margin));
 
-        let scrolled = if self.scroll > 0 { "[scrolled]  " } else { "" };
-        frame.render_widget(
-            Paragraph::new(format!(" {scrolled}{}", self.hints())).style(bar),
-            hints,
-        );
+        let lead = (self.scroll > 0).then(|| Span::styled("scrolled  ", theme::bold(Role::Warn)));
+        theme::footer(frame, footer, lead, &self.hints(), 2);
 
         if let Some(prompt) = &self.prompt {
             self.draw_prompt(frame, log, prompt);
@@ -700,6 +834,11 @@ mod tests {
             .collect()
     }
 
+    /// Rows without the margin at their left.
+    fn text(rows: &[String]) -> Vec<&str> {
+        rows.iter().map(|row| row.trim()).collect()
+    }
+
     fn items(labels: &[&str]) -> Vec<SelectItem> {
         labels
             .iter()
@@ -735,12 +874,34 @@ mod tests {
             state.push(Some(Level::Info), &format!("line {i}"));
         }
         state.push(None, "a long line that wraps");
-        let rows = screen(&mut state, 12, 6);
-        // Title, four log rows, hints.
+        let rows = screen(&mut state, 20, 7);
+        // Header, four log rows, status, footer.
         assert_eq!(
-            rows[1..5],
+            text(&rows[1..5]),
             ["line 8", "line 9", "a long line", "that wraps"]
         );
+    }
+
+    #[test]
+    fn each_level_has_its_mark_and_a_heading_its_rule() {
+        let mut state = State::default();
+        state.push(Some(Level::Success), "installed");
+        state.push(Some(Level::Warn), "careful");
+        state.push(Some(Level::Error), "broken");
+        state.push(Some(Level::Heading), "== SimHub ==");
+        state.push(None, "plugin output");
+        let rows = screen(&mut state, 40, 12);
+        for line in ["✓ installed", "! careful", "✗ broken", "  plugin output"] {
+            assert!(rows.iter().any(|row| row.contains(line)), "{line}");
+        }
+        assert!(rows.iter().any(|row| row.contains("▚ SimHub ───")));
+        assert!(!rows.iter().any(|row| row.contains("==")));
+
+        // The mark is on the first row of a wrapped line only.
+        let mut state = State::default();
+        state.push(Some(Level::Warn), "a long line that wraps");
+        let rows = screen(&mut state, 20, 7);
+        assert_eq!(text(&rows[1..3]), ["! a long line", "that wraps"]);
     }
 
     #[test]
@@ -749,42 +910,54 @@ mod tests {
         for i in 0..10 {
             state.push(Some(Level::Info), &format!("line {i}"));
         }
-        screen(&mut state, 20, 6);
+        screen(&mut state, 24, 7);
 
         state.key(press(KeyCode::PageUp));
         assert_eq!(
-            screen(&mut state, 20, 6)[1..5],
+            text(&screen(&mut state, 24, 7)[1..5]),
             ["line 3", "line 4", "line 5", "line 6"]
         );
 
         state.push(None, "new");
-        let rows = screen(&mut state, 20, 6);
-        assert_eq!(rows[1..5], ["line 3", "line 4", "line 5", "line 6"]);
-        assert!(rows[5].contains("[scrolled]"));
+        let rows = screen(&mut state, 24, 7);
+        assert_eq!(text(&rows[1..5]), ["line 3", "line 4", "line 5", "line 6"]);
+        assert!(rows[6].contains("scrolled"));
 
         state.key(press(KeyCode::Home));
-        assert_eq!(screen(&mut state, 20, 6)[1], "line 0");
+        assert_eq!(screen(&mut state, 24, 7)[1].trim(), "line 0");
         state.key(press(KeyCode::PageUp));
-        assert_eq!(screen(&mut state, 20, 6)[1], "line 0");
+        assert_eq!(screen(&mut state, 24, 7)[1].trim(), "line 0");
 
         state.key(press(KeyCode::End));
-        assert_eq!(screen(&mut state, 20, 6)[4], "new");
+        let rows = screen(&mut state, 24, 7);
+        assert_eq!(rows[4].trim(), "new");
+        assert!(!rows[6].contains("scrolled"));
     }
 
     #[test]
     fn a_heading_names_the_section_and_clears_progress() {
         let mut state = State::default();
         state.set_progress("downloading", Some(1), Some(4));
-        let rows = screen(&mut state, 40, 6);
-        assert!(rows[4].contains("[1/4] downloading"), "{rows:?}");
+        let rows = screen(&mut state, 60, 6);
+        // A quarter of the 18 column bar is filled.
+        let bar = format!(" {}{} ", "▚".repeat(5), "┄".repeat(13));
+        assert!(rows[4].contains("downloading") && rows[4].contains(&bar));
+        assert!(rows[4].ends_with("1/4"), "{rows:?}");
 
         state.push(Some(Level::Heading), "SimHub");
-        let rows = screen(&mut state, 40, 6);
-        assert_eq!(rows[0], " lsu-tui  SimHub");
+        let rows = screen(&mut state, 60, 6);
+        assert!(rows[0].contains("lsu-tui ▚") && rows[0].ends_with("┄ SimHub"));
         assert!(!rows.iter().any(|row| row.contains("downloading")));
+        assert!(rows[4].contains("Working..."));
 
-        state.set_progress("step", Some(2), None);
-        assert!(screen(&mut state, 40, 6)[4].contains("[2] step"));
+        state.set_progress("unpacking", Some(2), None);
+        let rows = screen(&mut state, 60, 6);
+        assert!(rows[4].contains("unpacking") && rows[4].ends_with("step 2"));
+
+        // A title and a heading make a trail in the header.
+        let mut state = State::titled("Add simhub");
+        state.push(Some(Level::Heading), "== SimHub ==");
+        assert!(screen(&mut state, 60, 6)[0].ends_with("┄ Add simhub › SimHub"));
     }
 
     #[test]
@@ -825,6 +998,31 @@ mod tests {
         state.set_prompt(confirm(true));
         state.key(press(KeyCode::Left));
         assert_eq!(answer(&mut state, KeyCode::Esc), Some(Answer::Bool(true)));
+    }
+
+    #[test]
+    fn without_colour_the_focused_button_is_in_brackets() {
+        theme::set_test_mode(theme::Mode::Plain);
+        let mut state = State::default();
+        state.push(Some(Level::Error), "broken");
+        state.set_prompt(Prompt::Confirm {
+            question: "Continue?".to_owned(),
+            default: false,
+            yes: false,
+        });
+        let mut terminal = Terminal::new(TestBackend::new(60, 16)).unwrap();
+        terminal.draw(|frame| state.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        assert!(buffer.content().iter().all(|cell| {
+            cell.fg == ratatui::style::Color::Reset && cell.bg == ratatui::style::Color::Reset
+        }));
+        let rows = screen(&mut state, 60, 16);
+        assert!(rows.iter().any(|row| row.contains("  Yes     [ No ]")));
+        assert!(rows.iter().any(|row| row.contains("╭ Question ─")));
+
+        state.key(press(KeyCode::Tab));
+        let rows = screen(&mut state, 60, 16);
+        assert!(rows.iter().any(|row| row.contains("[ Yes ]     No  ")));
     }
 
     #[test]
@@ -993,7 +1191,7 @@ mod tests {
             },
         ]);
         let rows = screen(&mut state, 50, 12);
-        assert!(rows.iter().any(|row| row.contains("Summary")));
+        assert!(rows.iter().any(|row| row.contains("╭ Summary ─")));
         assert!(rows
             .iter()
             .any(|row| row.contains("Wine (sangria)  sangria-11.19")));
@@ -1007,13 +1205,13 @@ mod tests {
             text: "skipped: nothing to install here".to_owned(),
             level: Level::Warn,
         }]);
-        let rows = screen(&mut state, 30, 12);
+        let rows = screen(&mut state, 40, 12);
         assert!(rows
             .iter()
-            .any(|row| row.contains("│Example  skipped: nothing to")));
+            .any(|row| row.contains("│ Example  skipped: nothing to")));
         assert!(rows
             .iter()
-            .any(|row| row.contains("│         install here")));
+            .any(|row| row.contains("│          install here")));
     }
 
     #[test]
@@ -1023,7 +1221,9 @@ mod tests {
         assert_eq!(state.key(ctrl_c), Some(Outcome::Interrupt));
 
         state.set_prompt(Prompt::Finished);
-        assert!(screen(&mut state, 60, 6)[5].contains("Finished."));
+        let rows = screen(&mut state, 60, 6);
+        assert!(rows[4].contains("○ Finished."));
+        assert!(rows[5].contains("enter/q back"));
         assert_eq!(answer(&mut state, KeyCode::Up), None);
         assert_eq!(answer(&mut state, KeyCode::Char('q')), Some(Answer::Closed));
     }
@@ -1046,5 +1246,47 @@ mod tests {
         for (w, h) in [(1, 1), (2, 3), (5, 4), (80, 2)] {
             screen(&mut state, w, h);
         }
+    }
+
+    #[test]
+    fn the_end_says_how_the_action_went() {
+        let mut state = State::default();
+        state.finish(Some(true));
+        assert!(screen(&mut state, 60, 6)[4].contains("✓ Finished."));
+        state.finish(Some(false));
+        assert!(screen(&mut state, 60, 6)[4].contains("✗ Finished, with failures."));
+        state.finish(None);
+        assert!(screen(&mut state, 60, 6)[4].contains("○ Finished."));
+    }
+
+    #[test]
+    fn the_log_is_dimmed_behind_a_dialog_and_its_border_runs_the_ramp() {
+        use ratatui::style::Color;
+
+        theme::set_test_mode(theme::Mode::True);
+        let mut state = State::default();
+        state.push(Some(Level::Success), "installed");
+        state.set_prompt(Prompt::Confirm {
+            question: "Go on?".to_owned(),
+            default: true,
+            yes: true,
+        });
+        let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();
+        terminal.draw(|frame| state.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let at = |symbol: &str| {
+            buffer
+                .content()
+                .iter()
+                .find(|cell| cell.symbol() == symbol)
+                .map(|cell| cell.fg)
+                .unwrap()
+        };
+        // The success line has lost its cyan while the question is open.
+        assert_eq!(at("✓"), theme::fg(Role::Border).fg.unwrap());
+        assert_eq!(at("╭"), theme::fg(Role::Accent).fg.unwrap());
+        assert_eq!(at("╯"), theme::fg(Role::Hot).fg.unwrap());
+        assert!(matches!(at("╮"), Color::Rgb(..)));
+        assert_ne!(at("╮"), at("╭"));
     }
 }

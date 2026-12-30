@@ -7,7 +7,7 @@ default-members = ["crates/lsu-core", "crates/lsu", "crates/lsu-tui"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "GPL-2.0-only"
+license = "GPL-3.0-only"
 repository = "https://github.com/srounce/linux-simracing-utils"
 
 [profile.release]

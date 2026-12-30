@@ -6,6 +6,7 @@ mod app;
 mod handle;
 mod jobs;
 mod term;
+mod theme;
 mod view;
 
 use std::io;
@@ -16,7 +17,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use clap::Parser;
@@ -32,6 +33,9 @@ use crate::view::{Answer, Outcome, Prompt, State};
 
 /// How often the main thread looks for keys, signals and finished work.
 const TICK: Duration = Duration::from_millis(50);
+
+/// How often the screen is drawn again for the spinner alone.
+const SPIN: Duration = Duration::from_millis(100);
 
 #[derive(Parser)]
 #[command(
@@ -137,9 +141,14 @@ impl Tui {
                         "The action crashed. Its message is above.".to_owned(),
                     ),
                 };
+                let worked = match level {
+                    Level::Success => Some(true),
+                    Level::Info => None,
+                    _ => Some(false),
+                };
                 self.shared.update(|view| {
                     view.push(Some(level), &text);
-                    view.set_prompt(Prompt::Finished);
+                    view.finish(worked);
                 });
                 self.app.facts = jobs::facts(&self.env);
                 if backed_out {
@@ -180,6 +189,7 @@ impl Tui {
         finished: &mpsc::Receiver<Done>,
     ) -> io::Result<()> {
         let mut dirty = true;
+        let mut drawn = Instant::now();
         while !self.quit {
             while let Ok(done) = finished.try_recv() {
                 self.finished(done);
@@ -202,7 +212,13 @@ impl Tui {
             }
 
             dirty |= self.shared.dirty.swap(false, Ordering::SeqCst);
+            // The spinner turns while something is being waited for.
+            let waiting = self.running || self.app.plugins == Plugins::Loading;
+            if waiting && drawn.elapsed() >= SPIN {
+                dirty = true;
+            }
             if dirty {
+                drawn = Instant::now();
                 term::draw(screen, |frame| {
                     if self.app.screen() == &Screen::Log {
                         lock(&self.shared.view).draw(frame);
@@ -219,6 +235,7 @@ impl Tui {
 
 fn main() -> ExitCode {
     let args = Args::parse();
+    theme::init();
     let flag = |name: &str| std::env::var(name).is_ok_and(|v| v == "1");
     let env = Env {
         target: Arc::new(Mutex::new(args.target_dir)),
