@@ -26,9 +26,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use lsu_core::frontend::{Frontend, Level};
+use lsu_core::frontend::{is_cancel, Frontend, Level};
 use lsu_core::install::{self, Options};
 use lsu_core::{action, apps, hidraw, layout, migrate, run, session};
+
+/// The exit status of a run the user cancelled at a prompt. A shell reports
+/// the same for a program that Ctrl-C ended.
+const EXIT_CANCELLED: u8 = 130;
 
 #[derive(Parser)]
 #[command(name = "lsu", version, about = "Sim racing utilities for Linux")]
@@ -169,7 +173,8 @@ enum Plugin {
         plugins: Vec<String>,
     },
 
-    /// Run a plugin's remove step, then delete the plugin
+    /// Run a plugin's remove step, then delete the plugin. The plugins that
+    /// depend on it are removed first
     Remove {
         /// The plugin's id
         plugin: String,
@@ -177,6 +182,10 @@ enum Plugin {
         /// Delete the plugin even when its remove step fails
         #[arg(long)]
         force: bool,
+
+        /// Remove the plugins that depend on it too without being asked
+        #[arg(long, short)]
+        yes: bool,
     },
 }
 
@@ -324,7 +333,9 @@ fn main() -> ExitCode {
                 Plugin::List => action::Command::List,
                 Plugin::Add { plugin, link, yes } => action::Command::Add { plugin, link, yes },
                 Plugin::Update { plugins } => action::Command::Update { plugins },
-                Plugin::Remove { plugin, force } => action::Command::Remove { plugin, force },
+                Plugin::Remove { plugin, force, yes } => {
+                    action::Command::Remove { plugin, force, yes }
+                }
             },
         ),
         Command::Run { args } => match run::run(target_dir.as_deref(), &args) {
@@ -378,6 +389,10 @@ fn main() -> ExitCode {
     match result {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
+        Err(err) if is_cancel(&err) => {
+            ui.message(Level::Warn, "Cancelled.");
+            ExitCode::from(EXIT_CANCELLED)
+        }
         Err(err) => {
             ui.message(Level::Error, &format!("{err:#}"));
             ExitCode::FAILURE

@@ -64,6 +64,8 @@
 #   {"type":"prompt","id":3,"kind":"choice","text":"...","options":["a","b"],"default":0}
 #       reply: {"id":1,"value":true}, with a string for input and the index
 #       picked for choice. An unattended run answers with the default.
+#       When the user cancels at a prompt there is no reply: lsu sends the
+#       plugin SIGTERM and closes the reply channel, and the run ends.
 #
 # Environment:
 #   LSU_TARGET_DIR  the install directory

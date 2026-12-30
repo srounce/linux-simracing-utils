@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use clap::Parser;
-use lsu_core::frontend::Level;
+use lsu_core::frontend::{is_cancel, Level};
 use lsu_core::plugins::Row;
 use ratatui::crossterm::event::{self, Event, KeyEvent, KeyEventKind};
 
@@ -135,6 +135,7 @@ impl Tui {
                         "Finished, but something in it failed. See above.".to_owned(),
                     ),
                     Ok(Ok(None)) => (Level::Info, "Nothing was done.".to_owned()),
+                    Ok(Err(err)) if is_cancel(&err) => (Level::Info, "Cancelled.".to_owned()),
                     Ok(Err(err)) => (Level::Error, format!("{err:#}")),
                     Err(_) => (
                         Level::Error,

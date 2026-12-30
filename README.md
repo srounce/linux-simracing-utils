@@ -98,7 +98,9 @@ Every command takes `--target-dir DIR` to work on a portable install.
 
 `lsu install` and a bare `lsu plugin update` skip a plugin whose installed version already matches the available one. Naming the plugin always reruns its install step.
 
-`lsu plugin remove` refuses while another installed plugin depends on the one named. `--force` deletes a plugin whose remove step fails.
+`lsu plugin remove` on a plugin that others depend on lists every plugin that needs it, directly or through another, and asks whether to remove them all. They are removed first, each with its own remove step. With `UNATTENDED=1` it refuses unless `--yes` is given. `--force` deletes a plugin whose remove step fails.
+
+A plugin that was installed only as a dependency is removed, with its remove step, once no installed plugin needs it. This happens after every remove, update and install. `lsu plugin add <id>` on such a plugin makes it yours, and it is then kept.
 
 `lsu hidraw` takes 4-digit hex IDs with or without `0x`, as `lsusb` prints them. The change applies when the wineserver next starts. If one is running, `lsu` asks before restarting it, and `NO_RESTART=1` never restarts it.
 
@@ -162,6 +164,10 @@ With `lsu` on `PATH`, `lsu install` offers once to move that install into the XD
 | `LSU_PLUGIN_INDEX` | Same as `--plugin-index`: read the plugin list from a local file |
 
 The `LSU_WINE_*` settings are saved in `lsu.conf` and apply to later runs.
+
+### Cancelling
+
+Ctrl-C or Ctrl-D at any question cancels the run. `lsu` stops there, prints `Cancelled.` and exits with status 130. A plugin that asked the question is stopped. Answering no to whether an add, a removal or a move should go ahead ends the run the same way. In `lsu-tui`, Escape cancels a question and Enter takes its default. When input is piped and runs out, questions take their defaults.
 
 ### Wine channel
 

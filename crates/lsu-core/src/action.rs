@@ -38,7 +38,10 @@ pub enum Command {
     },
     Remove {
         plugin: String,
+        /// Delete the plugin even when its remove step fails.
         force: bool,
+        /// Remove the plugins that need it too, without being asked.
+        yes: bool,
     },
 }
 
@@ -72,6 +75,6 @@ pub fn run(opts: Options, command: Command, ui: &dyn Frontend) -> Result<bool> {
         Command::List => plugins.list().map(|()| true),
         Command::Add { plugin, link, yes } => plugins.add(&plugin, link, yes),
         Command::Update { plugins: names } => plugins.update(&names),
-        Command::Remove { plugin, force } => plugins.remove(&plugin, force),
+        Command::Remove { plugin, force, yes } => plugins.remove(&plugin, force, yes),
     }
 }

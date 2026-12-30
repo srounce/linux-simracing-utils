@@ -25,7 +25,7 @@ pub use self::registry::Source;
 use self::runner::{Outcome, Program, EXIT_SKIP, EXIT_UNMET, EXIT_UNSUPPORTED};
 use self::source::{Identity, Location, PluginSource};
 use crate::context::Ctx;
-use crate::frontend::{Level, SummaryRow};
+use crate::frontend::{is_cancel, Cancelled, Level, Question, SummaryRow};
 use crate::layout::Layout;
 use crate::settings::Channel;
 use crate::wine::{self, Wine};
@@ -176,6 +176,12 @@ pub fn dependency_dir(
             )
         }
     }
+}
+
+/// One identity to a line, for a list in a message.
+fn indented(identities: &[Identity]) -> String {
+    let lines: Vec<String> = identities.iter().map(|i| format!("  {i}")).collect();
+    lines.join("\n")
 }
 
 /// Removes a fetched copy, which is a folder or a link to one.
@@ -619,16 +625,22 @@ impl<'a> Plugins<'a> {
         }
 
         prefix::settle_registry(ctx);
-        let status = runner::run(ctx, &program, &identity, "status", &[], true);
+        let status = runner::report(ctx, &program, &identity, "status");
         let (before, available) = (status.get("installed"), status.get("available"));
         let current = before.is_some() && before == available;
 
+        let mut cancelled = false;
         let (kept, text) = if current && !request.force_install {
             (true, status_text(before.as_deref(), available.as_deref()))
         } else {
             ctx.ui.message(Level::Heading, &format!("== {name} =="));
-            let outcome = runner::run(ctx, &program, &identity, "install", &[], false);
-            self.install_result(&outcome, before.as_deref())
+            match runner::run(ctx, &program, &identity, "install", &[]) {
+                Ok(outcome) => self.install_result(&outcome, before.as_deref()),
+                Err(Cancelled) => {
+                    cancelled = true;
+                    (before.is_some(), "cancelled".to_owned())
+                }
+            }
         };
 
         if !kept && previous.is_none() {
@@ -637,6 +649,11 @@ impl<'a> Plugins<'a> {
                 self.record.plugins.remove(i);
                 self.record.save()?;
             }
+        }
+        if cancelled {
+            return Err(Cancelled.into());
+        }
+        if !kept && previous.is_none() {
             self.note(&name, text.clone());
             bail!("{name} was not installed: {text}");
         }
@@ -702,8 +719,10 @@ impl<'a> Plugins<'a> {
                 bail!("--link is for a plugin added from a folder.");
             }
             if let Some(i) = self.find(&name)? {
-                let installed = &self.record.plugins[i];
-                if installed.origin == entry.source.origin() {
+                if self.record.plugins[i].origin == entry.source.origin() {
+                    // Asked for by name, it is the user's from here on.
+                    self.record.plugins[i].requested = Requested::User;
+                    self.record.save()?;
                     return self.update(&[spec.to_owned()]);
                 }
             }
@@ -734,20 +753,27 @@ impl<'a> Plugins<'a> {
                 // covers everything it brings with it.
                 let mut sources = Vec::new();
                 self.prefetch(&source, link, &mut sources)?;
-                let question = if sources.len() == 1 {
-                    ctx.warn(format!(
-                        "{source} is not in the plugin list. A plugin runs its own code as you."
-                    ));
-                    "Add it?"
+                let (why, question) = if sources.len() == 1 {
+                    (
+                        format!(
+                            "{source} is not in the plugin list. A plugin runs its own code as you."
+                        ),
+                        "Add it?",
+                    )
                 } else {
-                    ctx.warn(format!(
-                        "{source} is not in the plugin list, and it needs these, which are fetched with it:\n  {}\nA plugin runs its own code as you.",
-                        sources[1..].join("\n  ")
-                    ));
-                    "Add them?"
+                    (
+                        format!(
+                            "{source} is not in the plugin list, and it needs these, which are fetched with it:\n  {}\nA plugin runs its own code as you.",
+                            sources[1..].join("\n  ")
+                        ),
+                        "Add them?",
+                    )
                 };
-                if !ctx.ui.confirm(question, false) {
-                    bail!("Cancelled.");
+                if !ctx
+                    .ui
+                    .confirm(Question::new(question).warning(&why), false)?
+                {
+                    return Err(Cancelled.into());
                 }
             }
             Request {
@@ -764,7 +790,10 @@ impl<'a> Plugins<'a> {
         // Adding what is already installed from the same place updates it.
         let request = self.as_update(request);
         let added = self.install(request, &mut Vec::new());
-        self.finish();
+        if added.as_ref().is_err_and(is_cancel) {
+            return added.map(|_| false);
+        }
+        self.finish()?;
         added.map(|_| !self.failed)
     }
 
@@ -831,20 +860,31 @@ impl<'a> Plugins<'a> {
     }
 
     /// Fetches and installs again, leaving out plugins that report
-    /// themselves current unless `force`.
-    fn update_one(&mut self, identity: &Identity, reference: Option<&str>, force: bool) {
+    /// themselves current unless `force`. A failure is noted, and only a
+    /// cancel is returned.
+    fn update_one(
+        &mut self,
+        identity: &Identity,
+        reference: Option<&str>,
+        force: bool,
+    ) -> Result<()> {
         let Some(i) = self.record.position(identity) else {
             // Already handled as a dependency that moved.
-            return;
+            return Ok(());
         };
         let updated = self
             .update_request(i, reference, force)
             .and_then(|request| self.install(request, &mut Vec::new()));
-        if let Err(err) = updated {
-            self.failed = true;
-            self.ctx.ui.message(Level::Error, &format!("{err:#}"));
-            self.note(&identity.id, format!("failed: {err:#}"));
+        match updated {
+            Err(err) if is_cancel(&err) => return Err(err),
+            Err(err) => {
+                self.failed = true;
+                self.ctx.ui.message(Level::Error, &format!("{err:#}"));
+                self.note(&identity.id, format!("failed: {err:#}"));
+            }
+            Ok(_) => {}
         }
+        Ok(())
     }
 
     fn update_each(&mut self, names: &[String]) -> Result<()> {
@@ -856,7 +896,7 @@ impl<'a> Plugins<'a> {
                 .map(Installed::identity)
                 .collect();
             for identity in &all {
-                self.update_one(identity, None, false);
+                self.update_one(identity, None, false)?;
             }
             return Ok(());
         }
@@ -868,7 +908,7 @@ impl<'a> Plugins<'a> {
             targets.push((self.record.plugins[i].identity(), reference));
         }
         for (identity, reference) in &targets {
-            self.update_one(identity, reference.as_deref(), true);
+            self.update_one(identity, reference.as_deref(), true)?;
         }
         Ok(())
     }
@@ -880,46 +920,81 @@ impl<'a> Plugins<'a> {
             return Ok(true);
         }
         self.update_each(names)?;
-        self.finish();
+        self.finish()?;
         Ok(!self.failed)
     }
 
     /// The plugin half of `lsu install`: everything installed is updated.
     pub fn update_installed(&mut self) -> Result<()> {
         self.update_each(&[])?;
-        self.collect_garbage()?;
+        self.prune(Vec::new())?;
         // An install with nothing in it is recorded too, so that it is not
         // probed for programs from before plugins on every run.
         self.record.save()
     }
 
     /// `lsu plugin remove`: the plugin's own remove step, then the fetched
-    /// copy and the record of it.
-    pub fn remove(&mut self, text: &str, force: bool) -> Result<bool> {
+    /// copy and the record of it. The plugins that need it go first, once
+    /// the user agrees or `yes` says so.
+    pub fn remove(&mut self, text: &str, force: bool, yes: bool) -> Result<bool> {
+        let ctx = self.ctx;
         let i = self.require(text)?;
         let installed = self.record.plugins[i].clone();
         let identity = installed.identity();
 
-        let dependents: Vec<String> = self
-            .record
-            .dependents(&identity)
-            .iter()
-            .map(|p| p.id.clone())
-            .collect();
-        if !dependents.is_empty() {
-            bail!(
-                "{} is needed by {}. Remove {} first.",
+        let mut targets = self.record.dependent_tree(&identity);
+        if !targets.is_empty() && !yes {
+            let needed_by = format!(
+                "{} is needed by these installed plugins:\n{}",
                 installed.id,
-                dependents.join(", "),
-                if dependents.len() == 1 { "it" } else { "them" }
+                indented(&targets)
             );
+            if ctx.unattended {
+                bail!("{needed_by}\nNothing was removed. Pass --yes to remove them with it.");
+            }
+            let why = format!("{needed_by}\nRemoving {} removes them too.", installed.id);
+            if !ctx
+                .ui
+                .confirm(Question::new("Remove them all?").warning(&why), false)?
+            {
+                ctx.info("Nothing was removed.");
+                return Err(Cancelled.into());
+            }
+        }
+        targets.push(identity);
+
+        let mut stopped = None;
+        for (done, target) in targets.iter().enumerate() {
+            match self.remove_plugin(target, force) {
+                Ok(true) => {}
+                outcome => {
+                    stopped = Some((done, outcome.err()));
+                    break;
+                }
+            }
+        }
+        let Some((done, err)) = stopped else {
+            self.prune(Vec::new())?;
+            return Ok(!self.failed);
+        };
+        if done == 0 {
+            return err.map_or(Ok(false), Err);
         }
 
-        let removed = self.remove_plugin(&identity, force)?;
-        if removed {
-            self.collect_garbage()?;
+        let cancel = err.as_ref().is_some_and(is_cancel);
+        if let Some(err) = err.as_ref().filter(|_| !cancel) {
+            ctx.ui.message(Level::Error, &format!("{err:#}"));
         }
-        Ok(removed)
+        ctx.warn(format!(
+            "Stopped there. Still installed:\n{}",
+            indented(&targets[done..])
+        ));
+        if cancel {
+            return Err(Cancelled.into());
+        }
+        // What was removed so far may have left dependencies unused.
+        self.prune(vec![targets[done].clone()])?;
+        Ok(false)
     }
 
     /// Runs the remove step of one installed plugin, then deletes its
@@ -936,7 +1011,7 @@ impl<'a> Plugins<'a> {
             Ok(program) => {
                 prefix::settle_registry(ctx);
                 let name = program.manifest.name.clone();
-                let outcome = runner::run(ctx, &program, identity, "remove", &[], false);
+                let outcome = runner::run(ctx, &program, identity, "remove", &[])?;
                 match outcome.code {
                     0 | EXIT_UNSUPPORTED => {}
                     EXIT_SKIP => {
@@ -947,7 +1022,7 @@ impl<'a> Plugins<'a> {
                         "{name}'s remove step failed (exit {code}), removing the plugin anyway."
                     )),
                     code => bail!(
-                        "{name}'s remove step failed (exit {code}), see {}. Nothing was removed. --force removes the plugin regardless.",
+                        "{name}'s remove step failed (exit {code}), see {}. It stays installed. `lsu plugin remove --force` removes the plugin regardless.",
                         self.install_log()
                     ),
                 }
@@ -964,7 +1039,7 @@ impl<'a> Plugins<'a> {
             }
             Err(err) => {
                 return Err(err.context(format!(
-                    "The fetched copy of {} cannot be read. --force removes the plugin regardless.",
+                    "The fetched copy of {} cannot be read. `lsu plugin remove --force` removes the plugin regardless.",
                     installed.id
                 )))
             }
@@ -977,107 +1052,64 @@ impl<'a> Plugins<'a> {
         Ok(true)
     }
 
-    /// Deletes library copies nothing needs any more, unless the user added
-    /// them.
-    fn drop_unused_libraries(&mut self) -> Result<()> {
-        loop {
-            let unused = self.record.plugins.iter().position(|p| {
-                p.kind == Kind::Library
-                    && p.requested == Requested::Dependency
-                    && self.record.dependents(&p.identity()).is_empty()
-            });
-            let Some(i) = unused else {
-                return Ok(());
-            };
-            let identity = self.record.plugins[i].identity();
-            remove_copy(&self.folder(&identity));
-            self.record.plugins.remove(i);
-            self.record.save()?;
-            self.ctx
-                .info(format!("Removed the unused library {identity}."));
-        }
-    }
-
-    /// Clears out what was only installed for plugins that are gone or have
-    /// moved on. Libraries go without a word, programs only when the user
-    /// agrees.
-    fn collect_garbage(&mut self) -> Result<()> {
+    /// Removes every plugin installed only for others that none needs any
+    /// more, but for those in `kept`. One whose remove step fails stays.
+    fn prune(&mut self, mut kept: Vec<Identity>) -> Result<()> {
         let ctx = self.ctx;
-        loop {
-            self.drop_unused_libraries()?;
-
-            let unused: Vec<Identity> = self
-                .record
-                .plugins
-                .iter()
-                .filter(|p| {
-                    p.kind == Kind::Program
-                        && p.requested == Requested::Dependency
-                        && self.record.dependents(&p.identity()).is_empty()
-                })
-                .map(Installed::identity)
-                .collect();
-            if unused.is_empty() {
-                return Ok(());
-            }
-            let names: Vec<String> = unused.iter().map(|u| format!("  {u}")).collect();
+        while let Some(unused) = self.record.unused_dependency(&kept) {
+            let (identity, kind) = (unused.identity(), unused.kind);
             ctx.info(format!(
-                "Installed for other plugins, and no longer needed by any:\n{}",
-                names.join("\n")
+                "Pruning {identity}, which no installed plugin needs any more."
             ));
-            if ctx.unattended {
-                ctx.info("They are kept. `lsu plugin remove <id>` removes one.");
-                return Ok(());
-            }
 
-            let remove = ctx.ui.confirm(
-                if unused.len() == 1 {
-                    "Remove it?"
-                } else {
-                    "Remove them?"
-                },
-                false,
-            );
-            let mut removed_any = false;
-            for identity in &unused {
-                let removed = remove
-                    && self.remove_plugin(identity, false).unwrap_or_else(|err| {
-                        ctx.warn(format!("{err:#}"));
+            let removed = if kind == Kind::Library {
+                remove_copy(&self.folder(&identity));
+                self.record.plugins.retain(|p| p.identity() != identity);
+                self.record.save()?;
+                true
+            } else {
+                match self.remove_plugin(&identity, false) {
+                    Ok(removed) => removed,
+                    Err(err) if is_cancel(&err) => return Err(err),
+                    Err(err) => {
+                        self.failed = true;
+                        ctx.ui.message(Level::Error, &format!("{err:#}"));
+                        self.note(&identity.id, "failed: could not be pruned");
                         false
-                    });
-                removed_any |= removed;
-                // One that stays is the user's from here on, and not asked
-                // about again.
-                if let Some(i) = self.record.position(identity) {
-                    self.record.plugins[i].requested = Requested::User;
+                    }
                 }
-            }
-            self.record.save()?;
-            if !removed_any {
-                return Ok(());
+            };
+            if removed {
+                self.note(&identity.id, "pruned, no plugin needs it any more");
+            } else {
+                kept.push(identity);
             }
         }
+        Ok(())
     }
 
     /// Launchers for what the plugins installed, each plugin's own repairs,
-    /// and what happened to each.
-    fn finish(&mut self) {
+    /// and what happened to each. Only a cancel is an error.
+    fn finish(&mut self) -> Result<()> {
         let ctx = self.ctx;
-        if let Err(err) = self.collect_garbage() {
-            ctx.warn(format!("{err:#}"));
+        match self.prune(Vec::new()) {
+            Err(err) if is_cancel(&err) => return Err(err),
+            Err(err) => ctx.warn(format!("{err:#}")),
+            Ok(()) => {}
         }
         ctx.info("Patching desktop launchers...");
         launchers::update(ctx, false);
-        self.fixup();
+        self.fixup()?;
 
         let rows = self.summary();
         if !rows.is_empty() {
             ctx.ui.summary(&rows);
         }
+        Ok(())
     }
 
     /// Every installed plugin gets to repair what cannot wait for an update.
-    pub fn fixup(&self) {
+    pub fn fixup(&self) -> Result<(), Cancelled> {
         for installed in &self.record.plugins {
             let identity = installed.identity();
             let Ok(program) = self.program(&identity) else {
@@ -1086,7 +1118,7 @@ impl<'a> Plugins<'a> {
             if installed.kind == Kind::Library {
                 continue;
             }
-            let outcome = runner::run(self.ctx, &program, &identity, "fixup", &[], false);
+            let outcome = runner::run(self.ctx, &program, &identity, "fixup", &[])?;
             if ![0, EXIT_SKIP, EXIT_UNSUPPORTED].contains(&outcome.code) {
                 self.ctx.warn(format!(
                     "{} could not repair its launchers (exit {}), see {}",
@@ -1096,6 +1128,7 @@ impl<'a> Plugins<'a> {
                 ));
             }
         }
+        Ok(())
     }
 
     /// Fetched copies from before plugins were kept by identity, as
@@ -1139,7 +1172,7 @@ impl<'a> Plugins<'a> {
                 }
             }
             self.record.save()?;
-            self.drop_unused_libraries()?;
+            self.prune(Vec::new())?;
         }
         for id in old {
             remove_copy(&ctx.layout.plugins.join(id));
@@ -1199,7 +1232,7 @@ impl<'a> Plugins<'a> {
         });
         self.record.save()?;
 
-        let status = runner::run(self.ctx, &program, identity, "status", &[], true);
+        let status = runner::report(self.ctx, &program, identity, "status");
         Ok(status.get("installed").is_some())
     }
 
@@ -1224,23 +1257,26 @@ impl<'a> Plugins<'a> {
             }
 
             let name = program.manifest.name;
-            ctx.warn(format!(
-                "{name} needs Wine {min} or newer, and this run would install {target}."
-            ));
+            let why =
+                format!("{name} needs Wine {min} or newer, and this run would install {target}.");
 
-            if !ctx.unattended
+            let may_switch = !ctx.unattended
                 && !wine.settings.pinned()
-                && wine.settings.wine_channel == Channel::Release
+                && wine.settings.wine_channel == Channel::Release;
+            let newer = may_switch
+                .then(|| wine.prerelease_tag())
+                .flatten()
+                .filter(|pre| version::at_least(pre, &min) == Some(true));
+            let Some(pre) = newer else {
+                ctx.warn(why);
+                continue;
+            };
+            let question = format!("Switch to the prerelease channel ({pre})?");
+            if ctx
+                .ui
+                .confirm(Question::new(&question).warning(&why), true)?
             {
-                if let Some(pre) = wine.prerelease_tag() {
-                    if version::at_least(&pre, &min) == Some(true)
-                        && ctx
-                            .ui
-                            .confirm(&format!("Switch to the prerelease channel ({pre})?"), true)
-                    {
-                        wine.set_channel(Channel::Prerelease)?;
-                    }
-                }
+                wine.set_channel(Channel::Prerelease)?;
             }
         }
         Ok(())
@@ -1258,7 +1294,7 @@ impl<'a> Plugins<'a> {
             let identity = installed.identity();
             let (status, actions) = match self.program(&identity) {
                 Ok(program) => {
-                    let status = runner::run(ctx, &program, &identity, "status", &[], true);
+                    let status = runner::report(ctx, &program, &identity, "status");
                     let text = match status.get("installed") {
                         Some(version) => {
                             status_text(Some(&version), status.get("available").as_deref())
@@ -1452,7 +1488,7 @@ impl<'a> Plugins<'a> {
         }
 
         prefix::settle_registry(ctx);
-        let outcome = runner::run(ctx, &program, &identity, action, args, false);
+        let outcome = runner::run(ctx, &program, &identity, action, args)?;
 
         let mut results: Vec<_> = outcome
             .results
@@ -1497,6 +1533,7 @@ impl<'a> Plugins<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frontend::testing::Scripted;
 
     #[test]
     fn each_plugin_is_pointed_at_the_library_version_it_asked_for() {
@@ -1545,6 +1582,109 @@ mod tests {
             folder(1)
         );
         assert!(dep(None, Some(dir.path()), "lib").is_err());
+    }
+
+    fn open<'a>(ctx: &'a Ctx<'a>) -> Plugins<'a> {
+        Plugins::open(ctx, Source::new(None), Refresh::Never).unwrap()
+    }
+
+    fn fetched_copies(ctx: &Ctx) -> Vec<String> {
+        fs::read_dir(&ctx.layout.plugins)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.path().is_dir())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn cancelling_the_question_about_an_unlisted_source_adds_nothing() {
+        // A cancel, then a no, which stops the add the same way.
+        for ui in [Scripted::default(), Scripted::new([false])] {
+            let dir = tempfile::tempdir().unwrap();
+            let ctx = Ctx::for_test(&dir.path().join("install"), &ui);
+            let source = dir.path().join("asker");
+            runner::testing::asker(&source);
+
+            let mut plugins = open(&ctx);
+            let err = plugins
+                .add(source.to_str().unwrap(), false, false)
+                .unwrap_err();
+            assert!(is_cancel(&err), "{err:#}");
+            drop(plugins);
+
+            let asked = ui.asked.borrow();
+            assert_eq!(asked.len(), 1);
+            assert_eq!(asked[0].0, "Add it?");
+            assert!(asked[0].1.contains("is not in the plugin list"));
+            assert!(asked[0].1.contains("runs its own code as you"));
+            // The reason travels with the question, and is not also printed.
+            assert!(ui.said.borrow().is_empty());
+            assert!(fetched_copies(&ctx).is_empty());
+            assert!(!ctx.layout.plugins.join(record::FILE_NAME).exists());
+        }
+    }
+
+    #[test]
+    fn cancelling_a_new_plugins_own_question_leaves_it_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let ui = Scripted::default();
+        let ctx = Ctx::for_test(&dir.path().join("install"), &ui);
+        let source = dir.path().join("asker");
+        runner::testing::asker(&source);
+
+        let mut plugins = open(&ctx);
+        let err = plugins
+            .add(source.to_str().unwrap(), false, true)
+            .unwrap_err();
+        assert!(is_cancel(&err), "{err:#}");
+        assert!(plugins.record.plugins.is_empty());
+        drop(plugins);
+
+        assert_eq!(ui.asked.borrow()[0].0, "Go on?");
+        assert!(!runner::testing::asker_runs(&ctx));
+        assert!(!ctx.layout.var.join("asker.answered").exists());
+        assert!(fetched_copies(&ctx).is_empty());
+        let record = Record::load(&ctx.layout.plugins).unwrap();
+        assert!(record.plugins.is_empty());
+    }
+
+    #[test]
+    fn cancelling_the_question_about_dependents_removes_nothing() {
+        for ui in [Scripted::default(), Scripted::new([false])] {
+            let dir = tempfile::tempdir().unwrap();
+            let ctx = Ctx::for_test(dir.path(), &ui);
+            let plugin = |id: &str, depends: &[&str]| Installed {
+                id: id.to_owned(),
+                origin: format!("example.org/{id}"),
+                reference: String::new(),
+                source: format!("https://example.org/{id}"),
+                kind: Kind::Program,
+                requested: Requested::User,
+                linked: false,
+                pinned: false,
+                depends: depends.iter().map(|d| (*d).to_owned()).collect(),
+            };
+            let mut record = Record::load(&ctx.layout.plugins).unwrap();
+            record.upsert(plugin("base", &[]));
+            record.upsert(plugin("app", &["base@example.org/base"]));
+            record.save().unwrap();
+
+            let mut plugins = open(&ctx);
+            let err = plugins.remove("base", false, false).unwrap_err();
+            assert!(is_cancel(&err), "{err:#}");
+
+            let asked = ui.asked.borrow();
+            assert_eq!(asked.len(), 1);
+            assert_eq!(asked[0].0, "Remove them all?");
+            assert!(asked[0]
+                .1
+                .starts_with("base is needed by these installed plugins:"));
+            assert!(asked[0].1.contains("app@example.org/app"));
+            assert!(asked[0].1.ends_with("Removing base removes them too."));
+            let record = Record::load(&ctx.layout.plugins).unwrap();
+            assert_eq!(record.plugins.len(), 2);
+        }
     }
 
     #[test]

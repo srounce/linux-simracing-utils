@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context as _, Result};
 
-use crate::frontend::{Frontend, Level};
+use crate::frontend::{is_cancel, Cancelled, Frontend, Level, Question};
 use crate::layout::{self, Kind, Layout};
 use crate::settings::{self, conf_get, conf_set};
 use crate::wine::Wine;
@@ -188,15 +188,14 @@ fn check_copies(list: &[(PathBuf, PathBuf)], ui: &dyn Frontend, unattended: bool
             );
         }
     }
-    ui.message(
-        Level::Warn,
-        &format!(
-            "The new location is on another filesystem, so {} will be copied. This can take a while.",
-            gib(size)
-        ),
+    let why = format!(
+        "The new location is on another filesystem, so {} will be copied. This can take a while.",
+        gib(size)
     );
-    if !unattended && !ui.confirm("Continue?", true) {
-        bail!("Cancelled.");
+    if unattended {
+        ui.message(Level::Warn, &why);
+    } else if !ui.confirm(Question::new("Continue?").warning(&why), true)? {
+        return Err(Cancelled.into());
     }
     Ok(())
 }
@@ -295,35 +294,36 @@ pub fn run(from: Layout, ui: &dyn Frontend, unattended: bool) -> Result<Layout> 
 }
 
 /// Asks once whether to move the install `from`. Returns the new layout if
-/// it was moved.
-pub fn offer(from: &Layout, ui: &dyn Frontend, unattended: bool) -> Option<Layout> {
+/// it was moved. A cancel is the only error, and the offer is made again.
+pub fn offer(from: &Layout, ui: &dyn Frontend, unattended: bool) -> Result<Option<Layout>> {
     let conf = layout::user_conf();
     if unattended || conf_get(&conf, OFFER_KEY).is_some() {
-        return None;
+        return Ok(None);
     }
 
-    ui.message(
-        Level::Info,
-        &format!(
-            "Your install is in {}. With lsu on PATH, installs go in the XDG directories ({}).",
-            from.target.display(),
-            Layout::xdg().target.display()
-        ),
+    let why = format!(
+        "Your install is in {}. With lsu on PATH, installs go in the XDG directories ({}).",
+        from.target.display(),
+        Layout::xdg().target.display()
     );
-    if !ui.confirm("Move this install there?", false) {
+    if !ui.confirm(
+        Question::new("Move this install there?").detail(&why),
+        false,
+    )? {
         let _ = conf_set(&conf, OFFER_KEY, "declined");
         ui.message(
             Level::Info,
             "Keeping it where it is. `lsu fix migrate` moves it later.",
         );
-        return None;
+        return Ok(None);
     }
 
     match run(from.clone(), ui, unattended) {
-        Ok(to) => Some(to),
+        Ok(to) => Ok(Some(to)),
+        Err(err) if is_cancel(&err) => Err(err),
         Err(err) => {
             ui.message(Level::Warn, &format!("Not moved: {err:#}"));
-            None
+            Ok(None)
         }
     }
 }

@@ -8,6 +8,7 @@ use std::path::Path;
 use anyhow::{bail, Context as _, Result};
 
 use crate::context::Ctx;
+use crate::frontend::Question;
 use crate::net::{self, Compression};
 use crate::settings::{self, Channel, Settings};
 use crate::{nix, version};
@@ -153,7 +154,11 @@ impl<'a> Wine<'a> {
             Channel::Prerelease => 1,
         };
 
-        let channel = match self.ctx.ui.choose(&title, &options, default) {
+        let channel = match self
+            .ctx
+            .ui
+            .choose(Question::new(&title), &options, default)?
+        {
             0 => Channel::Release,
             _ => Channel::Prerelease,
         };
@@ -180,14 +185,18 @@ impl<'a> Wine<'a> {
         // the programs in it, so going back takes an explicit yes.
         if let (Some(installed), Some(target)) = (&installed, &target) {
             if version::compare(installed, target) == Some(Ordering::Greater) {
-                ctx.warn(format!(
+                let why = format!(
                     "Wine {installed} is installed, which is newer than {target}. Going back to an older Wine can break programs in a prefix the newer one has already upgraded."
-                ));
-                if ctx.unattended
-                    || !ctx
-                        .ui
-                        .confirm(&format!("Downgrade Wine to {target}?"), false)
-                {
+                );
+                let downgrade = if ctx.unattended {
+                    ctx.warn(why);
+                    false
+                } else {
+                    let question = format!("Downgrade Wine to {target}?");
+                    ctx.ui
+                        .confirm(Question::new(&question).warning(&why), false)?
+                };
+                if !downgrade {
                     ctx.warn(format!("Keeping Wine {installed}."));
                     return self.install_bin_entries();
                 }

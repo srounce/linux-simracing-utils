@@ -7,6 +7,7 @@ use std::process::Stdio;
 use anyhow::{bail, Context as _, Result};
 
 use crate::context::Ctx;
+use crate::frontend::Question;
 use crate::prefix;
 
 const KEY: &str = r"HKLM\System\CurrentControlSet\Services\winebus";
@@ -179,18 +180,20 @@ pub fn run(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
     // A server started here can be stopped freely. One that was already
     // running has the user's programs in it.
     let no_restart = std::env::var("NO_RESTART").is_ok_and(|v| v == "1");
-    let restart = !server_was_running
-        || (!no_restart
-            && !ctx.unattended
-            && ctx.ui.confirm(
-                &format!(
-                    "The wineserver for {} is running. Restarting it now will terminate every program running in it. Restart wineserver?",
-                    pfx.display()
-                ),
-                false,
-            ));
+    let asked = if !server_was_running {
+        Ok(true)
+    } else if no_restart || ctx.unattended {
+        Ok(false)
+    } else {
+        let question = format!(
+            "The wineserver for {} is running. Restarting it now will terminate every program running in it. Restart wineserver?",
+            pfx.display()
+        );
+        ctx.ui.confirm(Question::new(&question), false)
+    };
 
-    if restart {
+    // The change is already made, so a cancel still says how to apply it.
+    if asked == Ok(true) {
         let _ = ctx.wineserver().arg("-k").status();
         ctx.info("wineserver stopped, the change applies on next start");
     } else {
@@ -200,6 +203,7 @@ pub fn run(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
             ctx.layout.bin.join("wineserver").display()
         ));
     }
+    asked?;
     Ok(())
 }
 

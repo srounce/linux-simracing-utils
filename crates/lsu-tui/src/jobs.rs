@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use lsu_core::frontend::{Frontend, Level};
+use lsu_core::frontend::{Cancelled, Frontend, Level, Question};
 use lsu_core::layout::{self, Choice, Kind};
 use lsu_core::plugins::{Plugins, Refresh, Row, Source};
 use lsu_core::{action, apps, hidraw, install, migrate, run, self_update, session};
@@ -16,8 +16,9 @@ use crate::app::{Action, Facts};
 use crate::handle::Quiet;
 use crate::term::lock;
 
-/// `Ok(None)` when the user backed out before anything was done,
-/// `Ok(Some(false))` when it ran and something in it failed.
+/// `Ok(None)` when the user backed out before anything was done, which
+/// cancelling one of the job's own questions does. `Ok(Some(false))` when it
+/// ran and something in it failed.
 pub type Job = Box<dyn FnOnce(&dyn Frontend) -> Result<Option<bool>> + Send>;
 
 /// What every job needs to know about this run of lsu-tui.
@@ -78,9 +79,11 @@ pub fn words(text: &str) -> Vec<String> {
     words
 }
 
-/// An answer the user typed, or `None` when they left it empty.
+/// An answer the user typed, or `None` when they left it empty or cancelled.
 fn typed(ui: &dyn Frontend, prompt: &str) -> Option<String> {
-    ui.input(prompt, "")
+    ui.input(prompt.into(), "")
+        .ok()
+        .flatten()
         .map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty())
 }
@@ -94,7 +97,10 @@ fn install(env: &Env, ui: &dyn Frontend) -> Result<Option<bool>> {
         let dir = if layout.is_install() || env.unattended {
             default
         } else {
-            ui.input("Install directory", &default).unwrap_or(default)
+            match ui.input("Install directory".into(), &default) {
+                Ok(reply) => reply.unwrap_or(default),
+                Err(Cancelled) => return Ok(None),
+            }
         };
         *lock(&env.target) = Some(layout::normalise_target(Path::new(&dir))?);
     }
@@ -118,11 +124,19 @@ fn add_source(env: &Env, ui: &dyn Frontend) -> Result<Option<bool>> {
         return Ok(None);
     };
     let folder = source.strip_prefix("file://").unwrap_or(&source);
-    let link = Path::new(folder).is_dir()
-        && ui.confirm(
-            "Link the folder instead of copying it, so edits to it take effect without an update?",
+    let link = if Path::new(folder).is_dir() {
+        let asked = ui.confirm(
+            "Link the folder instead of copying it, so edits to it take effect without an update?"
+                .into(),
             false,
         );
+        let Ok(link) = asked else {
+            return Ok(None);
+        };
+        link
+    } else {
+        false
+    };
     let command = action::Command::Add {
         plugin: source,
         link,
@@ -137,14 +151,16 @@ fn remove(env: &Env, ui: &dyn Frontend, name: String, label: &str) -> Result<Opt
         format!("Remove {label}"),
         format!("Remove {label} even if its remove step fails"),
     ];
-    let force = match ui.choose(&format!("Remove the {label} plugin?"), &options, 0) {
-        1 => false,
-        2 => true,
+    let question = format!("Remove the {label} plugin?");
+    let force = match ui.choose(Question::new(&question), &options, 0) {
+        Ok(1) => false,
+        Ok(2) => true,
         _ => return Ok(None),
     };
     let command = action::Command::Remove {
         plugin: name,
         force,
+        yes: false,
     };
     action::run(env.options(), command, ui).map(Some)
 }
@@ -207,9 +223,10 @@ fn hidraw_job(env: &Env, ui: &dyn Frontend, action: &Action) -> Result<Option<bo
             }
             let mut options = vec!["Cancel".to_owned()];
             options.extend(devices.iter().cloned());
-            let picked = ui.choose("Remove which device?", &options, 0);
+            let picked = ui.choose("Remove which device?".into(), &options, 0);
             let Some((vid, pid)) = picked
-                .checked_sub(1)
+                .ok()
+                .and_then(|picked| picked.checked_sub(1))
                 .and_then(|i| devices.get(i))
                 .and_then(|device| device.split_once(':'))
             else {
@@ -250,7 +267,10 @@ pub fn build(action: Action, env: Env) -> Job {
             } => {
                 let args = if ask_args {
                     let prompt = format!("Arguments for {action}");
-                    words(&ui.input(&prompt, "").unwrap_or_default())
+                    match ui.input(Question::new(&prompt), "") {
+                        Ok(line) => words(&line.unwrap_or_default()),
+                        Err(Cancelled) => return Ok(None),
+                    }
                 } else {
                     Vec::new()
                 };
@@ -271,10 +291,11 @@ pub fn build(action: Action, env: Env) -> Job {
             }
             Action::StopWineserver => {
                 let layout = session::installed(env.target().as_deref())?;
-                if !ui.confirm(
-                    "Stop the wineserver? This ends every program running in the prefix.",
+                let stop = ui.confirm(
+                    "Stop the wineserver? This ends every program running in the prefix.".into(),
                     false,
-                ) {
+                );
+                if stop != Ok(true) {
                     return Ok(None);
                 }
                 run::stop_wineserver(&layout)?;
