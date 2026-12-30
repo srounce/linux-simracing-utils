@@ -8,10 +8,10 @@ Supported games include Assetto Corsa, Assetto Corsa Competizione, Assetto Corsa
 
 - x86_64 Linux
 - `curl`
-- `cabextract` and `sha256sum`, which winetricks uses
+- `sha256sum`, which winetricks uses
 - `git`, only for plugins hosted somewhere other than GitHub
 
-No system Wine or winetricks is needed. `lsu` installs its own copy of both.
+No system Wine, winetricks or cabextract is needed. `lsu` installs its own copy of each.
 
 ## Install
 

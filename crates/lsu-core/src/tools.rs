@@ -14,10 +14,9 @@ fn first_number(text: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// What the bundled winetricks needs for the verbs lsu and plugins run:
-/// the programs that each will do, and the name to give the user.
+/// What the bundled winetricks needs from the system for the verbs lsu and
+/// plugins run: the programs that each will do, and the name to give the user.
 const WINETRICKS_NEEDS: &[(&[&str], &str)] = &[
-    (&["cabextract"], "cabextract"),
     (&["aria2c", "wget", "curl"], "wget or curl"),
     (&["sha256sum", "sha256", "shasum"], "sha256sum"),
 ];
@@ -80,12 +79,9 @@ mod tests {
     fn names_the_programs_winetricks_lacks() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().to_str().unwrap();
-        assert_eq!(
-            missing_tools(path),
-            ["cabextract", "wget or curl", "sha256sum"]
-        );
+        assert_eq!(missing_tools(path), ["wget or curl", "sha256sum"]);
 
-        for tool in ["cabextract", "curl", "sha256sum"] {
+        for tool in ["curl", "sha256sum"] {
             let file = dir.path().join(tool);
             std::fs::write(&file, "").unwrap();
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();

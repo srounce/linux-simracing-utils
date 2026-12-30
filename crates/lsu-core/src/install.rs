@@ -10,7 +10,9 @@ use crate::frontend::{Frontend, Level, SummaryRow};
 use crate::layout::{self, normalise_target, Choice, Layout};
 use crate::plugins::{Plugins, Refresh, Source};
 use crate::wine::Wine;
-use crate::{launchers, migrate, prefix, scripts, settings, tools, winecarte, winetricks};
+use crate::{
+    cabextract, launchers, migrate, prefix, scripts, settings, tools, winecarte, winetricks,
+};
 
 #[derive(Debug, Default)]
 pub struct Options {
@@ -43,10 +45,16 @@ fn env(key: &str) -> Option<String> {
 /// Installs or updates Wine, the prefix and Winecarte, then updates the
 /// installed plugins. `Ok(false)` means it finished but a plugin failed.
 pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
-    ui.stop().outcome(steps(opts, ui))
+    run_with_cabextract_from(opts, ui, &cabextract::url())
 }
 
-fn steps(opts: Options, ui: &dyn Frontend) -> Result<bool> {
+/// `run`, taking cabextract from `url`: for trying an install against a build
+/// that is not published yet.
+pub fn run_with_cabextract_from(opts: Options, ui: &dyn Frontend, url: &str) -> Result<bool> {
+    ui.stop().outcome(steps(opts, ui, url))
+}
+
+fn steps(opts: Options, ui: &dyn Frontend, cabextract_url: &str) -> Result<bool> {
     let (mut layout, choice) = layout::resolve(opts.target_dir.as_deref())?;
 
     if choice == Choice::LegacyPortable {
@@ -106,6 +114,7 @@ fn steps(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     wine.install()?;
     ctx.check()?;
     winetricks::install(&ctx)?;
+    cabextract::install(&ctx, cabextract_url)?;
     tools::check(&ctx)?;
     prefix::check(&ctx)?;
     ctx.check()?;
@@ -132,6 +141,7 @@ fn steps(opts: Options, ui: &dyn Frontend) -> Result<bool> {
         version_row("Wine (sangria)", wine.installed_version()),
         version_row("Winecarte", winecarte::installed_version(&ctx)),
         version_row("Winetricks", winetricks::installed_version(&ctx)),
+        version_row("cabextract", cabextract::installed_version(&ctx)),
     ];
     rows.extend(plugins.summary());
     ui.summary(&rows);

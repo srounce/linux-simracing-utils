@@ -21,7 +21,8 @@ const PROGRAMS: [(&str, &str); 2] = [("lsu", ASSET), ("lsu-tui", "lsu-tui-x86_64
 const SUMS: &str = "SHA256SUMS";
 const DEFAULT_REPO: &str = "srounce/linux-simracing-utils";
 
-fn repo() -> String {
+/// The repository releases come from.
+pub(crate) fn repo() -> String {
     std::env::var("LSU_REPO")
         .ok()
         .filter(|v| !v.is_empty())

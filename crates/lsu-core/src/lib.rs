@@ -4,6 +4,8 @@
 
 pub mod action;
 pub mod apps;
+pub mod bundled;
+pub mod cabextract;
 pub mod context;
 pub mod frontend;
 pub mod hidraw;

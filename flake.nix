@@ -43,10 +43,13 @@
       # Linked against musl with no dynamic loader, so one file runs on any
       # distribution. This is what releases ship.
       lsu-static = mkLsu pkgs.pkgsStatic.rustPlatform;
+      # What lsu puts next to its winetricks. Only tools.yml builds it, and
+      # crates/lsu-core/src/cabextract.rs pins the hash of the result.
+      cabextract-static = pkgs.pkgsStatic.cabextract;
     in
     {
       packages.${system} = {
-        inherit lsu lsu-static;
+        inherit lsu lsu-static cabextract-static;
         default = lsu;
       };
 
@@ -58,7 +61,6 @@
           clippy
           rustfmt
           rust-analyzer
-          cabextract
         ];
       };
 
