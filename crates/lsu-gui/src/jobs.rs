@@ -1,5 +1,6 @@
-//! What each button does, as a job for a worker thread. A job asks its own
-//! questions through the frontend it is given, so they show up as dialogs.
+//! What each button does: the questions to ask before it starts, then a job
+//! for a worker thread. A job's own questions go through the frontend it is
+//! given, so they show up as dialogs.
 //! This follows lsu-tui's jobs, which ought to move into lsu-core.
 
 use std::ffi::OsString;
@@ -7,47 +8,63 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use lsu_core::frontend::{Frontend, Level};
+use lsu_core::frontend::{Frontend, Level, Question};
 use lsu_core::layout::{self, Choice, Kind};
-use lsu_core::plugins::{Plugins, Refresh, Row, Source};
+use lsu_core::plugins::{NeedsForce, Plugins, Refresh, Row, Source};
 use lsu_core::{action, apps, hidraw, install, migrate, run, self_update, session};
 
-use crate::bridge::{lock, Ask, Quiet};
+use crate::bridge::{self, lock, Answer, Ask, Prompt, Quiet};
 
+/// What a button starts. A field that is `None` or false is asked for before
+/// the job starts, see `question`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    Install,
+    /// `dir` is the folder to install in, when that is the user's to pick.
+    Install {
+        dir: Option<String>,
+    },
     PluginAdd {
         name: String,
     },
-    PluginAddSource,
+    /// `link` is asked only when the source is a folder.
+    PluginAddSource {
+        source: Option<String>,
+        link: Option<bool>,
+    },
     /// Every installed plugin when none is named.
     PluginUpdate {
         name: Option<String>,
     },
-    /// To another branch or tag, which is asked for.
+    /// To another branch or tag.
     PluginMove {
         base: String,
+        reference: Option<String>,
     },
     PluginRemove {
         name: String,
         label: String,
+        confirmed: bool,
     },
     PluginDo {
         name: String,
         action: String,
-        ask_args: bool,
+        args: Option<Vec<String>>,
     },
     /// An app of the prefix, by the name it is listed under.
     AppStart {
         name: String,
     },
     WineProgram(Vec<String>),
-    /// A command line that is asked for.
+    /// Becomes a `WineProgram` once its command line is typed.
     WineCommand,
-    StopWineserver,
+    StopWineserver {
+        confirmed: bool,
+    },
     HidrawList,
-    HidrawAdd,
+    HidrawAdd {
+        vid: Option<String>,
+        pid: Option<String>,
+    },
     HidrawRemove,
     FixLaunchers,
     Migrate,
@@ -61,20 +78,22 @@ impl Action {
         // A full identity is too long for a heading, its id says enough.
         let id = |name: &str| name.split('@').next().unwrap_or(name).to_owned();
         match self {
-            Action::Install => "Install or update".to_owned(),
+            Action::Install { .. } => "Install or update".to_owned(),
             Action::PluginAdd { name } => format!("Add {}", id(name)),
-            Action::PluginAddSource => "Add a plugin from a source".to_owned(),
+            Action::PluginAddSource { .. } => "Add a plugin from a source".to_owned(),
             Action::PluginUpdate { name: Some(name) } => format!("Update {}", id(name)),
             Action::PluginUpdate { name: None } => "Update all plugins".to_owned(),
-            Action::PluginMove { base } => format!("Move {} to another branch or tag", id(base)),
+            Action::PluginMove { base, .. } => {
+                format!("Move {} to another branch or tag", id(base))
+            }
             Action::PluginRemove { label, .. } => format!("Remove {label}"),
             Action::PluginDo { name, action, .. } => format!("{} {action}", id(name)),
             Action::AppStart { name } => format!("Start {name}"),
             Action::WineProgram(args) => format!("Start {}", args.join(" ")),
             Action::WineCommand => "Run a Wine program".to_owned(),
-            Action::StopWineserver => "Stop the wineserver".to_owned(),
+            Action::StopWineserver { .. } => "Stop the wineserver".to_owned(),
             Action::HidrawList => "Hidraw devices".to_owned(),
-            Action::HidrawAdd => "Add a hidraw device".to_owned(),
+            Action::HidrawAdd { .. } => "Add a hidraw device".to_owned(),
             Action::HidrawRemove => "Remove a hidraw device".to_owned(),
             Action::FixLaunchers => "Repair desktop launchers".to_owned(),
             Action::Migrate => "Move the install into the XDG directories".to_owned(),
@@ -87,9 +106,9 @@ impl Action {
     pub fn changes_plugins(&self) -> bool {
         matches!(
             self,
-            Action::Install
+            Action::Install { .. }
                 | Action::PluginAdd { .. }
-                | Action::PluginAddSource
+                | Action::PluginAddSource { .. }
                 | Action::PluginUpdate { .. }
                 | Action::PluginMove { .. }
                 | Action::PluginRemove { .. }
@@ -107,8 +126,8 @@ impl Action {
     }
 }
 
-/// `Ok(None)` when the user backed out before anything was done,
-/// `Ok(Some(false))` when it ran and something in it failed.
+/// `Ok(None)` when the job found nothing to do or the user backed out of a
+/// question of its own, `Ok(Some(false))` when it ran and something failed.
 pub type Outcome = Result<Option<bool>>;
 
 /// What every job needs to know about this run of lsu-gui.
@@ -169,27 +188,153 @@ pub fn words(text: &str) -> Vec<String> {
     words
 }
 
-/// An answer the user typed, or `None` when they cancelled or left it empty.
-fn typed(ui: &impl Ask, prompt: &str, detail: &str) -> Option<String> {
-    ui.text(prompt, detail, "")
-        .map(|text| text.trim().to_owned())
-        .filter(|text| !text.is_empty())
+/// What to ask before `action` can start, if anything is still open. The
+/// window asks it over the page the button is on, and no job runs meanwhile.
+pub fn question(action: &Action, env: &Env) -> Option<Prompt> {
+    let input = |text: &str, detail: &str, default: &str| {
+        let default = default.to_owned();
+        Prompt::new(
+            Question::new(text).detail(detail),
+            bridge::Kind::Input { default },
+        )
+    };
+    Some(match action {
+        // Without lsu on PATH the folder of a first install is the user's to pick.
+        Action::Install { dir: None } => {
+            let (layout, choice) = layout::resolve(env.target().as_deref()).ok()?;
+            if choice != Choice::DefaultPortable || layout.is_install() || env.unattended {
+                return None;
+            }
+            input("Install directory", "", &layout.target.display().to_string())
+        }
+        Action::PluginAddSource { source: None, .. } => input(
+            "Plugin source",
+            "A git URL (with #branch-or-tag if wanted), the URL or path of a .tar.gz, .tar.xz or .zip, or the path of a folder.",
+            "",
+        ),
+        Action::PluginAddSource { link: None, .. } => Prompt::new(
+            Question::new("Link the folder instead of copying it?")
+                .detail("Edits to a linked folder take effect without an update."),
+            bridge::Kind::Confirm {
+                yes: "Link".to_owned(),
+                no: "Copy".to_owned(),
+                default: false,
+            },
+        ),
+        Action::PluginMove {
+            reference: None, ..
+        } => input("Branch or tag to move to", "", ""),
+        Action::PluginRemove {
+            label,
+            confirmed: false,
+            ..
+        } => Prompt::decide(
+            Question::new(&format!("Remove {label}?")).detail(
+                "Its remove step runs first, then the plugin is deleted. Plugins installed only because it needed them go too.",
+            ),
+            "Remove",
+        ),
+        Action::PluginDo {
+            action, args: None, ..
+        } => input(&format!("Arguments for {action}"), "", ""),
+        Action::WineCommand => input("Wine command line", "For example notepad or control.", ""),
+        Action::StopWineserver { confirmed: false } => Prompt::decide(
+            Question::new("Stop the wineserver?")
+                .detail("This ends every program running in the prefix."),
+            "Stop",
+        ),
+        Action::HidrawAdd { vid: None, .. } => input(
+            "Vendor ID",
+            "4 hex digits as lsusb shows them, for example 1209.",
+            "",
+        ),
+        Action::HidrawAdd { pid: None, .. } => input("Product ID", "For example ffb0.", ""),
+        _ => return None,
+    })
 }
 
-fn install(env: &Env, ui: &impl Ask) -> Outcome {
-    let (layout, choice) = layout::resolve(env.target().as_deref())?;
-    // Without lsu on PATH the folder is the user's to pick, once.
-    if choice == Choice::DefaultPortable {
-        let default = layout.target.display().to_string();
-        let dir = if layout.is_install() || env.unattended {
-            default
-        } else {
-            match ui.text("Install directory", "", &default) {
-                Some(dir) if !dir.trim().is_empty() => dir,
-                Some(_) => default,
-                None => return Ok(None),
+/// `action` with the `answer` to its `question` filled in. `None` when the
+/// answer leaves nothing to start, as a cancel or an empty line does.
+pub fn answered(action: Action, answer: Answer) -> Option<Action> {
+    let typed = match &answer {
+        Answer::Text(text) => Some(text.trim().to_owned()).filter(|text| !text.is_empty()),
+        _ => None,
+    };
+    Some(match (action, answer) {
+        (Action::Install { dir: None }, Answer::Text(dir)) => Action::Install { dir: Some(dir) },
+        (Action::PluginAddSource { source: None, .. }, _) => {
+            let source = typed?;
+            let folder = source.strip_prefix("file://").unwrap_or(&source);
+            let link = (!Path::new(folder).is_dir()).then_some(false);
+            Action::PluginAddSource {
+                source: Some(source),
+                link,
             }
-        };
+        }
+        (Action::PluginAddSource { source, link: None }, Answer::Bool(link)) => {
+            Action::PluginAddSource {
+                source,
+                link: Some(link),
+            }
+        }
+        (
+            Action::PluginMove {
+                base,
+                reference: None,
+            },
+            _,
+        ) => Action::PluginMove {
+            base,
+            reference: Some(typed?),
+        },
+        (
+            Action::PluginRemove {
+                name,
+                label,
+                confirmed: false,
+            },
+            Answer::Bool(true),
+        ) => Action::PluginRemove {
+            name,
+            label,
+            confirmed: true,
+        },
+        (
+            Action::PluginDo {
+                name,
+                action,
+                args: None,
+            },
+            Answer::Text(line),
+        ) => Action::PluginDo {
+            name,
+            action,
+            args: Some(words(&line)),
+        },
+        (Action::WineCommand, Answer::Text(line)) => Some(words(&line))
+            .filter(|args| !args.is_empty())
+            .map(Action::WineProgram)?,
+        (Action::StopWineserver { confirmed: false }, Answer::Bool(true)) => {
+            Action::StopWineserver { confirmed: true }
+        }
+        (Action::HidrawAdd { vid: None, pid }, _) => Action::HidrawAdd {
+            vid: Some(typed?),
+            pid,
+        },
+        (Action::HidrawAdd { vid, pid: None }, _) => Action::HidrawAdd {
+            vid,
+            pid: Some(typed?),
+        },
+        _ => return None,
+    })
+}
+
+fn install(env: &Env, ui: &dyn Frontend, dir: Option<String>) -> Outcome {
+    let (layout, choice) = layout::resolve(env.target().as_deref())?;
+    if choice == Choice::DefaultPortable {
+        let dir = dir
+            .filter(|dir| !dir.trim().is_empty())
+            .unwrap_or_else(|| layout.target.display().to_string());
         *lock(&env.target) = Some(layout::normalise_target(Path::new(&dir))?);
     }
     let ok = install::run(
@@ -204,68 +349,27 @@ fn install(env: &Env, ui: &impl Ask) -> Outcome {
     Ok(Some(ok))
 }
 
-fn add_source(env: &Env, ui: &impl Ask) -> Outcome {
-    let Some(source) = typed(
-        ui,
-        "Plugin source",
-        "A git URL (with #branch-or-tag if wanted), the URL or path of a .tar.gz, .tar.xz or .zip, or the path of a folder.",
-    ) else {
-        return Ok(None);
-    };
-    let folder = source.strip_prefix("file://").unwrap_or(&source);
-    let link = Path::new(folder).is_dir()
-        && ui.confirm(
-            "Link the folder instead of copying it, so edits to it take effect without an update?",
-            false,
-        );
-    let command = action::Command::Add {
-        plugin: source,
-        link,
-        yes: false,
-    };
-    action::run(env.options(), command, ui).map(Some)
-}
-
-/// The core's hint that a failed remove would go through when forced.
-const FORCE_HINT: &str = "--force removes the plugin regardless.";
-
-/// The question to ask after a remove failed with `error`, when forcing it
-/// would help.
-fn force_question(error: &str, label: &str) -> Option<String> {
-    if !error.contains(FORCE_HINT) {
-        return None;
-    }
-    Some(if error.contains("remove step failed") {
-        format!("The remove step of {label} failed. Delete the plugin anyway?")
-    } else {
-        format!("{label} cannot run its remove step. Delete the plugin anyway?")
-    })
-}
-
-/// Asks, then removes with `run`, which is told whether to force it. Forcing
-/// is offered only once a remove has failed.
+/// Removes with `run`, which is told whether to force it. Forcing is offered
+/// only once a remove has failed for want of it.
 fn remove(ui: &impl Ask, label: &str, run: impl Fn(bool) -> Result<bool>) -> Outcome {
-    if !ui.decide(
-        &format!("Remove {label}?"),
-        "Its remove step runs first, then the plugin is deleted.",
-        "Remove",
-    ) {
-        return Ok(None);
-    }
+    // The core's warning that other plugins need this one.
+    ui.agree_as("Remove all");
     let err = match run(false) {
         Ok(removed) => return Ok(Some(removed)),
         Err(err) => err,
     };
-    let text = format!("{err:#}");
-    let Some(question) = force_question(&text, label) else {
+    let Some(needs) = err.downcast_ref::<NeedsForce>() else {
         return Err(err);
     };
-    ui.message(Level::Error, &text.replace(&format!(" {FORCE_HINT}"), ""));
-    if ui.decide(
-        &question,
-        "What it installed in the Wine prefix may stay behind.",
-        "Delete anyway",
-    ) {
+    // Without the advice to pass a command line flag.
+    let text = format!("{err:#}").replace(&needs.to_string(), &needs.why);
+    ui.message(Level::Error, &text);
+    let question = format!("Delete {label} anyway?");
+    let detail = format!(
+        "{}\nWhat it installed in the Wine prefix may stay behind.",
+        needs.why
+    );
+    if ui.decide(Question::new(&question).warning(&detail), "Delete anyway") {
         run(true).map(Some)
     } else {
         Ok(Some(false))
@@ -302,32 +406,24 @@ fn start_app(env: &Env, ui: &dyn Frontend, name: &str) -> Outcome {
     Ok(Some(true))
 }
 
-fn hidraw_job(env: &Env, ui: &impl Ask, action: &Action) -> Outcome {
+fn hidraw_job(env: &Env, ui: &impl Ask, action: Action) -> Outcome {
     let layout = session::installed(env.target().as_deref())?;
     let session = session::open(layout, ui, env.unattended, env.debug)?;
     let ctx = &session.ctx;
 
     let (change, vid, pid) = match action {
-        Action::HidrawAdd => {
-            let Some(vid) = typed(
-                ui,
-                "Vendor ID",
-                "4 hex digits as lsusb shows them, for example 1209.",
-            ) else {
-                return Ok(None);
-            };
-            let Some(pid) = typed(ui, "Product ID", "For example ffb0.") else {
-                return Ok(None);
-            };
-            (hidraw::Action::Add, vid, pid)
-        }
+        Action::HidrawAdd {
+            vid: Some(vid),
+            pid: Some(pid),
+        } => (hidraw::Action::Add, vid, pid),
+        Action::HidrawAdd { .. } => return Ok(None),
         list_or_remove => {
             let devices = hidraw::list(ctx)?;
             if devices.is_empty() {
                 ui.message(Level::Info, "No device is read through hidraw.");
                 return Ok(Some(true));
             }
-            if *list_or_remove == Action::HidrawList {
+            if list_or_remove == Action::HidrawList {
                 ui.message(Level::Plain, &devices.join("\n"));
                 return Ok(Some(true));
             }
@@ -345,72 +441,65 @@ fn hidraw_job(env: &Env, ui: &impl Ask, action: &Action) -> Outcome {
     Ok(Some(true))
 }
 
+/// Runs `action`, whose questions from `question` are all answered. One
+/// that still has something open does nothing.
 pub fn run_action(action: Action, env: &Env, ui: &impl Ask) -> Outcome {
     let plugins = |command| action::run(env.options(), command, ui).map(Some);
     match action {
-        Action::Install => install(env, ui),
+        Action::Install { dir } => install(env, ui, dir),
         Action::PluginAdd { name } => plugins(action::Command::Add {
             plugin: name,
             link: false,
             yes: false,
         }),
-        Action::PluginAddSource => add_source(env, ui),
+        Action::PluginAddSource {
+            source: Some(plugin),
+            link: Some(link),
+        } => plugins(action::Command::Add {
+            plugin,
+            link,
+            yes: false,
+        }),
         Action::PluginUpdate { name } => plugins(action::Command::Update {
             plugins: name.into_iter().collect(),
         }),
-        Action::PluginMove { base } => match typed(ui, "Branch or tag to move to", "") {
-            Some(reference) => plugins(action::Command::Update {
-                plugins: vec![format!("{base}#{reference}")],
-            }),
-            None => Ok(None),
-        },
-        Action::PluginRemove { name, label } => remove(ui, &label, |force| {
-            let plugin = name.clone();
-            action::run(env.options(), action::Command::Remove { plugin, force }, ui)
+        Action::PluginMove {
+            base,
+            reference: Some(reference),
+        } => plugins(action::Command::Update {
+            plugins: vec![format!("{base}#{reference}")],
+        }),
+        Action::PluginRemove {
+            name,
+            label,
+            confirmed: true,
+        } => remove(ui, &label, |force| {
+            let command = action::Command::Remove {
+                plugin: name.clone(),
+                force,
+                yes: false,
+            };
+            action::run(env.options(), command, ui)
         }),
         Action::PluginDo {
             name,
             action,
-            ask_args,
-        } => {
-            let args = if ask_args {
-                match ui.text(&format!("Arguments for {action}"), "", "") {
-                    Some(line) => words(&line),
-                    None => return Ok(None),
-                }
-            } else {
-                Vec::new()
-            };
-            plugins(action::Command::Do {
-                plugin: name,
-                action: Some(action),
-                args,
-            })
-        }
+            args: Some(args),
+        } => plugins(action::Command::Do {
+            plugin: name,
+            action: Some(action),
+            args,
+        }),
         Action::AppStart { name } => start_app(env, ui, &name),
         Action::WineProgram(args) => start_wine(env, ui, &args),
-        Action::WineCommand => {
-            let line = typed(ui, "Wine command line", "For example notepad or control.");
-            match line.map(|line| words(&line)) {
-                Some(args) if !args.is_empty() => start_wine(env, ui, &args),
-                _ => Ok(None),
-            }
-        }
-        Action::StopWineserver => {
+        Action::StopWineserver { confirmed: true } => {
             let layout = session::installed(env.target().as_deref())?;
-            if !ui.decide(
-                "Stop the wineserver?",
-                "This ends every program running in the prefix.",
-                "Stop",
-            ) {
-                return Ok(None);
-            }
             run::stop_wineserver(&layout)?;
             ui.message(Level::Success, "The wineserver is stopped.");
             Ok(Some(true))
         }
-        Action::HidrawList | Action::HidrawAdd | Action::HidrawRemove => {
-            hidraw_job(env, ui, &action)
+        Action::HidrawList | Action::HidrawAdd { .. } | Action::HidrawRemove => {
+            hidraw_job(env, ui, action)
         }
         Action::FixLaunchers => {
             let layout = session::installed(env.target().as_deref())?;
@@ -428,6 +517,12 @@ pub fn run_action(action: Action, env: &Env, ui: &impl Ask) -> Outcome {
             let ok = self_update::run(ui, check)?;
             Ok(Some(ok || check))
         }
+        Action::PluginAddSource { .. }
+        | Action::PluginMove { .. }
+        | Action::PluginRemove { .. }
+        | Action::PluginDo { .. }
+        | Action::WineCommand
+        | Action::StopWineserver { .. } => Ok(None),
     }
 }
 
@@ -523,6 +618,8 @@ pub fn facts(env: &Env) -> Facts {
 
 #[cfg(test)]
 mod tests {
+    use lsu_core::frontend::Cancelled;
+
     use super::*;
 
     #[test]
@@ -541,17 +638,17 @@ mod tests {
 
     #[test]
     fn work_that_calls_lsu_is_marked() {
-        assert!(Action::Install.needs_lsu());
+        assert!(Action::Install { dir: None }.needs_lsu());
         assert!(Action::FixLaunchers.needs_lsu());
         assert!(Action::PluginDo {
             name: "x".into(),
             action: "status".into(),
-            ask_args: false
+            args: None,
         }
         .needs_lsu());
         assert!(Action::AppStart { name: "x".into() }.needs_lsu());
         assert!(!Action::AppStart { name: "x".into() }.changes_plugins());
-        assert!(!Action::StopWineserver.needs_lsu());
+        assert!(!Action::StopWineserver { confirmed: false }.needs_lsu());
         assert!(!Action::SelfUpdate { check: true }.needs_lsu());
         assert!(!Action::HidrawList.changes_plugins());
     }
@@ -579,25 +676,30 @@ mod tests {
             lock(&self.said).push(text.to_owned());
         }
 
-        fn confirm(&self, _question: &str, default: bool) -> bool {
-            default
+        fn confirm(&self, _question: Question, default: bool) -> Result<bool, Cancelled> {
+            Ok(default)
         }
 
-        fn choose(&self, _title: &str, _options: &[String], default: usize) -> usize {
-            default
+        fn choose(
+            &self,
+            _question: Question,
+            _options: &[String],
+            default: usize,
+        ) -> Result<usize, Cancelled> {
+            Ok(default)
         }
 
-        fn input(&self, _prompt: &str, _default: &str) -> Option<String> {
-            None
+        fn input(&self, _question: Question, _default: &str) -> Result<Option<String>, Cancelled> {
+            Ok(None)
         }
 
         fn select(
             &self,
-            _title: &str,
+            _question: Question,
             _items: &[lsu_core::frontend::SelectItem],
             selected: Vec<bool>,
-        ) -> Vec<bool> {
-            selected
+        ) -> Result<Vec<bool>, Cancelled> {
+            Ok(selected)
         }
 
         fn summary(&self, _rows: &[lsu_core::frontend::SummaryRow]) {}
@@ -608,8 +710,8 @@ mod tests {
     }
 
     impl Ask for Script {
-        fn decide(&self, question: &str, _detail: &str, yes: &str) -> bool {
-            lock(&self.asked).push(format!("{question} [{yes}]"));
+        fn decide(&self, question: Question, yes: &str) -> bool {
+            lock(&self.asked).push(format!("{} [{yes}] {}", question.text, question.detail));
             lock(&self.answers).remove(0)
         }
 
@@ -617,8 +719,8 @@ mod tests {
             None
         }
 
-        fn text(&self, _prompt: &str, _detail: &str, _default: &str) -> Option<String> {
-            None
+        fn agree_as(&self, yes: &str) {
+            lock(&self.said).push(format!("agree as {yes}"));
         }
     }
 
@@ -639,82 +741,179 @@ mod tests {
     }
 
     fn step_failed() -> Result<bool> {
-        Err(anyhow::anyhow!(
-            "Demo's remove step failed (exit 1), see install.log. Nothing was removed. {FORCE_HINT}"
-        ))
+        let why = "Demo's remove step failed (exit 1). It stays installed.".to_owned();
+        Err(anyhow::Error::from(NeedsForce { why }).context("removing demo"))
     }
 
     #[test]
-    fn a_remove_is_confirmed_first() {
-        let ui = Script::answering(&[false]);
-        let (outcome, runs) = removing(&ui, || Ok(true));
-        assert_eq!(outcome.unwrap(), None);
-        assert!(runs.is_empty());
-        assert_eq!(*lock(&ui.asked), ["Remove Demo? [Remove]"]);
-
-        let ui = Script::answering(&[true]);
+    fn a_remove_that_works_asks_nothing_more() {
+        let ui = Script::default();
         let (outcome, runs) = removing(&ui, || Ok(true));
         assert_eq!(outcome.unwrap(), Some(true));
         assert_eq!(runs, [false]);
-        assert_eq!(lock(&ui.asked).len(), 1);
+        assert!(lock(&ui.asked).is_empty());
+        assert_eq!(*lock(&ui.said), ["agree as Remove all"]);
     }
 
     #[test]
-    fn forcing_is_offered_only_after_a_remove_failed() {
-        let ui = Script::answering(&[true, true]);
+    fn forcing_is_offered_only_after_a_remove_failed_for_want_of_it() {
+        let ui = Script::answering(&[true]);
         let (outcome, runs) = removing(&ui, step_failed);
         assert_eq!(outcome.unwrap(), Some(true));
         assert_eq!(runs, [false, true]);
         assert_eq!(
-            lock(&ui.asked)[1],
-            "The remove step of Demo failed. Delete the plugin anyway? [Delete anyway]"
+            *lock(&ui.asked),
+            ["Delete Demo anyway? [Delete anyway] Demo's remove step failed (exit 1). It stays installed.\nWhat it installed in the Wine prefix may stay behind."]
         );
-        // The log gets the failure without the hint at a command line flag.
+        // The log gets the failure without the advice to pass a flag.
         assert_eq!(
-            *lock(&ui.said),
-            ["Demo's remove step failed (exit 1), see install.log. Nothing was removed."]
+            lock(&ui.said)[1],
+            "removing demo: Demo's remove step failed (exit 1). It stays installed."
         );
 
         // Declining leaves the plugin, and the job counts as failed.
-        let ui = Script::answering(&[true, false]);
+        let ui = Script::answering(&[false]);
         let (outcome, runs) = removing(&ui, step_failed);
         assert_eq!(outcome.unwrap(), Some(false));
         assert_eq!(runs, [false]);
-    }
 
-    #[test]
-    fn a_failure_that_forcing_does_not_fix_is_not_asked_about() {
-        let ui = Script::answering(&[true]);
-        let (outcome, runs) = removing(&ui, || {
-            Err(anyhow::anyhow!("demo is needed by other. Remove it first."))
-        });
-        assert!(outcome.unwrap_err().to_string().contains("needed by"));
-        assert_eq!(runs, [false]);
-        assert_eq!(lock(&ui.asked).len(), 1);
-
-        assert!(force_question("anything else", "Demo").is_none());
-        let unreadable = format!("The fetched copy of demo cannot be read. {FORCE_HINT}");
-        assert_eq!(
-            force_question(&unreadable, "Demo").unwrap(),
-            "Demo cannot run its remove step. Delete the plugin anyway?"
-        );
-    }
-
-    /// The follow-up depends on how the core words these two failures.
-    #[test]
-    fn the_core_still_words_a_forcible_failure_this_way() {
-        let core = include_str!("../../lsu-core/src/plugins/mod.rs");
-        assert_eq!(core.matches(FORCE_HINT).count(), 2);
-        assert!(core.contains("remove step failed (exit {code})"));
+        // Another failure is not asked about, and neither is a cancel.
+        for other in [
+            (|| Err(anyhow::anyhow!("No installed plugin is called 'demo'."))) as fn() -> _,
+            || Err(Cancelled.into()),
+        ] {
+            let ui = Script::default();
+            let (outcome, runs) = removing(&ui, other);
+            assert!(outcome.is_err());
+            assert_eq!(runs, [false]);
+            assert!(lock(&ui.asked).is_empty());
+        }
     }
 
     fn env(dir: &Path) -> Env {
         Env {
             target: Arc::new(Mutex::new(Some(dir.to_owned()))),
             plugin_index: None,
-            unattended: true,
+            unattended: false,
             debug: false,
         }
+    }
+
+    /// Answers the questions of `action` in turn. Gives each question's text
+    /// and what is left to start.
+    fn asking(mut action: Action, env: &Env, answers: &[Answer]) -> (Vec<String>, Option<Action>) {
+        let mut asked = Vec::new();
+        let mut answers = answers.iter().cloned();
+        while let Some(prompt) = question(&action, env) {
+            asked.push(prompt.text);
+            match answered(action, answers.next().unwrap()) {
+                Some(next) => action = next,
+                None => return (asked, None),
+            }
+        }
+        (asked, Some(action))
+    }
+
+    #[test]
+    fn what_a_button_needs_to_know_is_asked_before_its_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path());
+        let text = |text: &str| Answer::Text(text.to_owned());
+
+        let remove = Action::PluginRemove {
+            name: "demo".into(),
+            label: "Demo".into(),
+            confirmed: false,
+        };
+        let (asked, start) = asking(remove.clone(), &env, &[Answer::Bool(true)]);
+        assert_eq!(asked, ["Remove Demo?"]);
+        assert!(matches!(
+            start,
+            Some(Action::PluginRemove {
+                confirmed: true,
+                ..
+            })
+        ));
+        assert_eq!(asking(remove.clone(), &env, &[Answer::Cancelled]).1, None);
+        // An unconfirmed remove that reaches a job removes nothing.
+        let outcome = run_action(remove, &env, &Quiet::default());
+        assert_eq!(outcome.unwrap(), None);
+
+        // Only a folder can be linked, and Cancel there adds nothing.
+        let add = Action::PluginAddSource {
+            source: None,
+            link: None,
+        };
+        let folder = dir.path().display().to_string();
+        let (asked, start) = asking(add.clone(), &env, &[text(&folder), Answer::Bool(true)]);
+        assert_eq!(asked.len(), 2);
+        assert_eq!(
+            start,
+            Some(Action::PluginAddSource {
+                source: Some(folder.clone()),
+                link: Some(true)
+            })
+        );
+        let (asked, start) = asking(add.clone(), &env, &[text(" https://example.org/p ")]);
+        assert_eq!(asked, ["Plugin source"]);
+        assert_eq!(
+            start,
+            Some(Action::PluginAddSource {
+                source: Some("https://example.org/p".into()),
+                link: Some(false)
+            })
+        );
+        assert_eq!(
+            asking(add.clone(), &env, &[text(&folder), Answer::Cancelled]).1,
+            None
+        );
+        assert_eq!(asking(add, &env, &[text("  ")]).1, None);
+
+        let add = Action::HidrawAdd {
+            vid: None,
+            pid: None,
+        };
+        let (asked, start) = asking(add.clone(), &env, &[text("1209"), text("ffb0")]);
+        assert_eq!(asked, ["Vendor ID", "Product ID"]);
+        assert_eq!(
+            start,
+            Some(Action::HidrawAdd {
+                vid: Some("1209".into()),
+                pid: Some("ffb0".into())
+            })
+        );
+        assert_eq!(
+            asking(add, &env, &[text("1209"), Answer::Cancelled]).1,
+            None
+        );
+
+        let (_, start) = asking(Action::WineCommand, &env, &[text("reg query 'a b'")]);
+        let args = ["reg", "query", "a b"].map(str::to_owned).to_vec();
+        assert_eq!(start, Some(Action::WineProgram(args)));
+        assert_eq!(asking(Action::WineCommand, &env, &[text("")]).1, None);
+
+        let act = Action::PluginDo {
+            name: "demo".into(),
+            action: "ask".into(),
+            args: None,
+        };
+        let (asked, start) = asking(act, &env, &[text("")]);
+        assert_eq!(asked, ["Arguments for ask"]);
+        assert!(
+            matches!(start, Some(Action::PluginDo { args: Some(args), .. }) if args.is_empty())
+        );
+
+        let stop = Action::StopWineserver { confirmed: false };
+        assert_eq!(
+            asking(stop.clone(), &env, &[Answer::Bool(true)]).1,
+            Some(Action::StopWineserver { confirmed: true })
+        );
+        assert_eq!(asking(stop, &env, &[Answer::Cancelled]).1, None);
+
+        // A folder that was named is not asked for, and neither is anything
+        // of a button that needs no answer.
+        assert_eq!(question(&Action::Install { dir: None }, &env), None);
+        assert_eq!(question(&Action::HidrawRemove, &env), None);
     }
 
     #[test]

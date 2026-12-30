@@ -274,7 +274,7 @@ export component AppWindow inherits Window {
 
     in property <bool> busy;
     in property <string> job-title;
-    // 0 none yet, 1 running, 2 done, 3 done with a failure, 4 failed, 5 nothing was done
+    // 0 none yet, 1 running, 2 done, 3 done with a failure, 4 failed, 5 nothing was done, 6 cancelled
     in property <int> job-state;
     in property <string> progress-text;
     in property <float> progress;
@@ -294,17 +294,19 @@ export component AppWindow inherits Window {
     // 0 none, 1 confirm, 2 choose, 3 input, 4 select
     in property <int> prompt-kind;
     in property <string> prompt-title;
+    // What explains the question, and whether that is a warning.
     in property <string> prompt-detail;
-    // What the job said just before asking, which the question often needs.
+    in property <bool> prompt-warn;
+    // What the job said just before a question that has no detail.
     in property <string> prompt-context;
-    // The button that goes ahead, and the one that does not. A question
-    // that cannot be cancelled has no label for the second.
+    // The button that goes ahead, the one that answers no when the question
+    // has such an answer, and the one that backs out of the question.
     in property <string> prompt-ok;
+    in property <string> prompt-no;
     in property <string> prompt-cancel;
-    // Which of the two has the focus at first and takes Enter.
+    // Whether the first has the focus at first and takes Enter. Otherwise
+    // the second does, or without one the third.
     in property <bool> prompt-default-ok;
-    // The question is a job's, so the dialog also offers to stop the job.
-    in property <bool> prompt-stoppable;
     in property <[string]> prompt-options;
     in-out property <int> prompt-index;
     in-out property <string> prompt-text;
@@ -354,8 +356,10 @@ export component AppWindow inherits Window {
         }
     }
 
-    function prompt-decline() {
-        if root.prompt-kind == 1 {
+    function prompt-default() {
+        if root.prompt-default-ok {
+            root.prompt-accept();
+        } else if root.prompt-no != "" {
             root.answer-bool(false);
         } else {
             root.answer-cancel();
@@ -387,6 +391,7 @@ export component AppWindow inherits Window {
         : root.job-state == 3 ? "Finished, with a failure"
         : root.job-state == 4 ? "Failed"
         : root.job-state == 5 ? "Nothing was done"
+        : root.job-state == 6 ? "Cancelled"
         : "";
     property <brush> job-colour: root.job-state == 2 ? Tones.good
         : root.job-state == 3 ? Tones.attention
@@ -1174,17 +1179,11 @@ export component AppWindow inherits Window {
 
             key-pressed(event) => {
                 if event.text == Key.Return {
-                    if root.prompt-default-ok {
-                        root.prompt-accept();
-                    } else {
-                        root.prompt-decline();
-                    }
+                    root.prompt-default();
                     return accept;
                 }
                 if event.text == Key.Escape {
-                    if root.prompt-cancel != "" {
-                        root.prompt-decline();
-                    }
+                    root.answer-cancel();
                     return accept;
                 }
                 reject
@@ -1214,9 +1213,26 @@ export component AppWindow inherits Window {
                                 font-weight: 600;
                             }
 
-                            if root.prompt-detail != "": Text {
-                                text: root.prompt-detail;
-                                wrap: word-wrap;
+                            if root.prompt-detail != "": HorizontalLayout {
+                                spacing: 10px;
+                                if root.prompt-warn: Rectangle {
+                                    width: 3px;
+                                    border-radius: 1.5px;
+                                    background: Tones.attention;
+                                }
+                                // A long list of plugins must not push the buttons off the window.
+                                detail-view := ScrollView {
+                                    height: min(200px, detail-text.preferred-height);
+                                    content-width: self.visible-width;
+                                    content-height: detail-text.preferred-height;
+                                    detail-text := Text {
+                                        x: 0px;
+                                        y: 0px;
+                                        width: detail-view.visible-width;
+                                        text: root.prompt-detail;
+                                        wrap: word-wrap;
+                                    }
+                                }
                             }
                             if root.prompt-kind == 2: Choices {
                                 options: root.prompt-options;
@@ -1275,23 +1291,26 @@ export component AppWindow inherits Window {
 
                             HorizontalLayout {
                                 spacing: 8px;
-                                if root.prompt-stoppable: Button {
-                                    text: "Stop job...";
-                                    clicked => {
-                                        root.stop();
-                                    }
-                                }
                                 Rectangle {
                                     horizontal-stretch: 1;
                                 }
 
-                                if root.prompt-cancel != "": DialogButton {
+                                DialogButton {
                                     text: root.prompt-cancel;
+                                    primary: !root.prompt-default-ok && root.prompt-no == "";
+                                    min-width: 90px;
+                                    take-focus: frame.opened && self.primary;
+                                    clicked => {
+                                        root.answer-cancel();
+                                    }
+                                }
+                                if root.prompt-no != "": DialogButton {
+                                    text: root.prompt-no;
                                     primary: !root.prompt-default-ok;
                                     min-width: 90px;
-                                    take-focus: frame.opened && !root.prompt-default-ok;
+                                    take-focus: frame.opened && self.primary;
                                     clicked => {
-                                        root.prompt-decline();
+                                        root.answer-bool(false);
                                     }
                                 }
                                 DialogButton {
