@@ -208,6 +208,13 @@ export component AppWindow inherits Window {
     callback answer-default();
     callback select-toggled(index: int, checked: bool);
 
+    in property <string> log-text;
+    callback copy-log();
+    public function copy-log-text() {
+        clipboard.select-all();
+        clipboard.copy();
+    }
+
     public function log-appended() {
         if root.follow {
             root.scrolls-left = 3;
@@ -783,8 +790,10 @@ export component AppWindow inherits Window {
                         log-view := ListView {
                             width: parent.width - 16px;
                             height: parent.height - 12px;
-                            for line in root.log: Text {
+                            for line in root.log: TextInput {
                                 text: line.text;
+                                read-only: true;
+                                single-line: false;
                                 color: Tones.of-line(line.kind);
                                 font-family: "monospace";
                                 font-weight: line.kind == 5 ? 700 : 400;
@@ -817,9 +826,28 @@ export component AppWindow inherits Window {
                     }
                     HorizontalLayout {
                         alignment: start;
+                        spacing: 12px;
                         CheckBox {
                             text: "Follow new lines";
                             checked <=> root.follow;
+                        }
+
+                        Button {
+                            text: "Copy log";
+                            enabled: root.log.length > 0;
+                            clicked => {
+                                root.copy-log();
+                            }
+                        }
+
+                        // Slint reaches the clipboard only through a text field.
+                        clipboard := TextInput {
+                            width: 0px;
+                            height: 0px;
+                            opacity: 0;
+                            single-line: false;
+                            read-only: true;
+                            text: root.log-text;
                         }
                     }
                 }

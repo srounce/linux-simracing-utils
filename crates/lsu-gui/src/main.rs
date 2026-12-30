@@ -496,6 +496,13 @@ fn connect(ui: &AppWindow) {
             with_app(|app, ui| app.start(ui, action));
         }
     });
+    ui.on_copy_log(|| {
+        with_app(|app, ui| {
+            let lines: Vec<String> = app.log.iter().map(|line| line.text.into()).collect();
+            ui.set_log_text(lines.join("\n").into());
+            ui.invoke_copy_log_text();
+        })
+    });
     ui.on_stop(|| with_app(|app, ui| app.ask_to_stop(ui)));
 
     ui.on_answer_bool(|yes| with_app(|app, ui| app.answer(ui, Answer::Bool(yes))));
