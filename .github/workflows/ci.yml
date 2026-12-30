@@ -12,16 +12,87 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  checks:
+    name: Format and flake check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
       - name: Format
-        run: nix develop --command cargo fmt --check
-      - name: Lint
-        run: nix develop --command cargo clippy --all-targets -- --deny warnings
-      - name: Build and test
-        run: nix build --print-build-logs
+        run: nix develop --command cargo fmt --all --check
+      # Builds the flake's lsu package, as nix users get it.
       - name: Flake check
         run: nix flake check --print-build-logs
+
+  # lsu-core is linted and tested here, once.
+  cli:
+    name: CLI (lsu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - name: Build
+        run: nix develop --command cargo build --locked -p lsu
+      - name: Lint
+        run: nix develop --command cargo clippy --locked -p lsu-core -p lsu --all-targets -- --deny warnings
+      - name: Test
+        run: nix develop --command cargo test --locked -p lsu-core -p lsu
+
+  tui:
+    name: TUI (lsu-tui)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - name: Build
+        run: nix develop --command cargo build --locked -p lsu-tui
+      - name: Lint
+        run: nix develop --command cargo clippy --locked --no-deps -p lsu-tui --all-targets -- --deny warnings
+      - name: Test
+        run: nix develop --command cargo test --locked -p lsu-tui
+
+  # Built as releases build it, on the oldest glibc lsu-gui supports.
+  gui:
+    name: GUI (lsu-gui)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and check the binary
+        run: .github/scripts/build-lsu-gui.sh
+      - name: Lint
+        run: cargo clippy --release --locked --no-deps -p lsu-gui --all-targets -- --deny warnings
+      - name: Test
+        run: cargo test --release --locked -p lsu-gui
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lsu-gui-x86_64-linux
+          path: target/release/lsu-gui
+          if-no-files-found: error
+
+  # Everything release.yml does short of publishing, then an install from it.
+  release-dry-run:
+    name: Release dry run
+    needs: gui
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - name: Build the static lsu and lsu-tui
+        run: nix build .#lsu-static --print-build-logs
+      - uses: actions/download-artifact@v8
+        with:
+          name: lsu-gui-x86_64-linux
+          path: gui
+      - name: Package
+        run: |
+          .github/scripts/package-release.sh result/bin gui/lsu-gui dist
+          cat dist/SHA256SUMS
+      - name: Install from the packaged release
+        run: |
+          export HOME="${RUNNER_TEMP}/home"
+          mkdir -p "$HOME"
+          # --help ends `lsu install` before it does anything.
+          LSU_RELEASE_URL="file://${PWD}/dist" bash install.sh --help
+          for program in lsu lsu-tui lsu-gui; do
+            "${HOME}/.local/bin/${program}" --version
+          done
