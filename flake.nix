@@ -33,7 +33,7 @@
           meta = {
             description = "Sim racing utilities for Linux";
             homepage = "https://github.com/srounce/linux-simracing-utils";
-            license = lib.licenses.gpl2Only;
+            license = lib.licenses.gpl3Only;
             mainProgram = "lsu";
             platforms = [ system ];
           };
