@@ -14,6 +14,7 @@ use anyhow::Result;
 
 use crate::context::Ctx;
 use crate::layout::{self, which_in, Kind, Layout};
+use crate::shortcut;
 
 const STAMP_NAME: &str = ".lsu-launchers";
 const LEGACY_WRAPPER: &str = "/bin/lsu-launch-wrapper";
@@ -398,15 +399,24 @@ fn shortcut_roots(pfx: &Path) -> Vec<PathBuf> {
     roots
 }
 
-/// Every shortcut in the prefix's Start Menu and Desktop folders.
+/// The prefix's shortcuts in its Start Menu and Desktop folders. The user's
+/// Desktop links to the real desktop, which every prefix saves to, so a
+/// shortcut outside the prefix counts only if it points at a file inside.
 pub(crate) fn shortcuts(pfx: &Path) -> Vec<PathBuf> {
+    let Ok(drive_c) = fs::canonicalize(pfx.join("drive_c")) else {
+        return Vec::new();
+    };
     let mut found = Vec::new();
     for root in shortcut_roots(pfx) {
-        // The root itself may be a link: the user's Desktop is one.
         if root.is_dir() {
             files_with_extension(&root, "lnk", &mut found);
         }
     }
+    found.retain(|lnk| {
+        fs::canonicalize(lnk).is_ok_and(|file| file.starts_with(&drive_c))
+            || windows_path(pfx, lnk)
+                .is_some_and(|windows| shortcut::target_on_c(pfx, lnk, &windows).is_some())
+    });
     found
 }
 

@@ -60,7 +60,7 @@ It needs a terminal, and the `lsu` program next to it or on PATH, because launch
 
 Installed programs appear in your application menu. Their launchers call `lsu run`, which starts the program in the prefix together with winehub. Winehub detects running games and maps their telemetry into the prefix, and stops when the last program in the prefix exits.
 
-`lsu app list` and `lsu app run <name>` start the same programs from a terminal, and `lsu-tui` lists them under Apps. They are the shortcuts in the prefix's Start Menu and Desktop folders, without the uninstallers. `lsu` reads a shortcut and starts its program directly, in the shortcut's working directory, so the exit status is the program's and arguments you add reach it.
+`lsu app list` and `lsu app run <name>` start the same programs from a terminal, and `lsu-tui` lists them under Apps. They are the shortcuts in the prefix's Start Menu and Desktop folders, without the uninstallers. Wine prefixes share your desktop, so a shortcut there is listed only if its program is in this prefix. `lsu` reads a shortcut and starts its program directly, in the shortcut's working directory, so the exit status is the program's and arguments you add reach it.
 
 Games need no setup. Launch them from Steam as normal. If a game's launch options still contain `winecarte-run %command%`, you can remove it.
 

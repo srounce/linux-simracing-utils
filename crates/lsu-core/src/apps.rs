@@ -1,5 +1,6 @@
 //! The programs a user can start: the shortcuts in the prefix's Start Menu
-//! and Desktop folders, which is where installers put them.
+//! and Desktop folders, which is where installers put them. A shortcut on
+//! the desktop the prefixes share is listed only if its program is here.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -144,6 +145,49 @@ mod tests {
             apps[1].command(&["--flag".into()]),
             [r"C:\users\u\Desktop\Pit House.lnk", "--flag"]
         );
+    }
+
+    // Saved in a Wine prefix. One starts cmd.exe, the other iexplore.exe.
+    const TO_CMD: &[u8] = include_bytes!("fixtures/plain.lnk");
+    const TO_IEXPLORE: &[u8] = include_bytes!("fixtures/quoted.lnk");
+    const CORRUPT: &[u8] = b"\x4c\0\0\0junk";
+
+    #[test]
+    fn lists_a_shared_desktop_shortcut_only_when_its_program_is_here() {
+        use std::os::unix::fs::symlink;
+
+        let (_dir, layout) = prefix(&["drive_c/windows/system32/cmd.exe"]);
+        let pfx = &layout.pfx;
+        fs::create_dir_all(pfx.join("dosdevices")).unwrap();
+        symlink("../drive_c", pfx.join("dosdevices/c:")).unwrap();
+
+        // As Wine sets a prefix up: the user's Desktop is the real one.
+        let desktop = tempfile::tempdir().unwrap();
+        fs::create_dir_all(pfx.join("drive_c/users/u")).unwrap();
+        symlink(desktop.path(), pfx.join(DESKTOP)).unwrap();
+        let public = pfx.join("drive_c/users/Public/Desktop");
+        let menu = pfx.join(START_MENU);
+        fs::create_dir_all(&public).unwrap();
+        fs::create_dir_all(&menu).unwrap();
+
+        for (folder, name, bytes) in [
+            (desktop.path(), "Here", TO_CMD),
+            (desktop.path(), "Other Prefix", TO_IEXPLORE),
+            (desktop.path(), "Corrupt", CORRUPT),
+            (menu.as_path(), "Menu Gone", TO_IEXPLORE),
+            (menu.as_path(), "Menu Unread", CORRUPT),
+            (public.as_path(), "Public Unread", CORRUPT),
+        ] {
+            fs::write(folder.join(format!("{name}.lnk")), bytes).unwrap();
+        }
+
+        let apps = list(&layout);
+        assert_eq!(
+            names(&apps),
+            ["Here", "Menu Gone", "Menu Unread", "Public Unread"]
+        );
+        assert_eq!(apps[0].shortcut, r"C:\users\u\Desktop\Here.lnk");
+        assert!(find(&apps, "other").is_err());
     }
 
     #[test]

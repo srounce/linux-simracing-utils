@@ -317,6 +317,33 @@ fn is_program(target: &str) -> bool {
     target.to_lowercase().ends_with(".exe")
 }
 
+/// The Windows paths a shortcut may mean, the stored one first. `folder` is
+/// the Windows folder the shortcut is in.
+fn targets(shortcut: &Shortcut, folder: Option<&str>) -> Vec<String> {
+    let relative = folder
+        .zip(shortcut.relative_path.as_deref())
+        .and_then(|(folder, relative)| join_relative(folder, relative));
+    shortcut
+        .target
+        .clone()
+        .into_iter()
+        .chain(relative)
+        .collect()
+}
+
+/// The file on the prefix's own C: drive that the shortcut `file` points at.
+/// `lnk` is its Windows path. Drives and folders linked out of the prefix do
+/// not count, since every prefix shares them.
+pub fn target_on_c(pfx: &Path, file: &Path, lnk: &str) -> Option<PathBuf> {
+    let drive_c = fs::canonicalize(pfx.join("drive_c")).ok()?;
+    let shortcut = parse(&fs::read(file).ok()?)?;
+    let folder = lnk.rfind(['\\', '/']).map(|end| &lnk[..end]);
+    targets(&shortcut, folder)
+        .into_iter()
+        .filter_map(|target| fs::canonicalize(unix_path(pfx, &target)?).ok())
+        .find(|target| target.is_file() && target.starts_with(&drive_c))
+}
+
 /// How to start a shortcut's program without the shortcut.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Launch {
@@ -341,15 +368,9 @@ pub fn launch(pfx: &Path, lnk: &str) -> Option<Launch> {
     };
     let shortcut = parse(&fs::read(file).ok()?)?;
 
-    let relative = || join_relative(folder?, shortcut.relative_path.as_deref()?);
-    let target = shortcut
-        .target
-        .clone()
-        .into_iter()
-        .chain(relative())
-        .find(|target| {
-            is_program(target) && unix_path(pfx, target).is_some_and(|file| file.is_file())
-        })?;
+    let target = targets(&shortcut, folder).into_iter().find(|target| {
+        is_program(target) && unix_path(pfx, target).is_some_and(|file| file.is_file())
+    })?;
 
     let mut command = vec![OsString::from(target)];
     command.extend(
@@ -659,6 +680,34 @@ mod tests {
         // A working directory that is not there is not used.
         let moved = launch(pfx.path(), &lnk("In Dir.lnk", IN_DIR)).unwrap();
         assert_eq!(moved.dir, None);
+    }
+
+    #[test]
+    fn finds_a_target_only_on_the_prefixes_own_drive() {
+        let pfx = prefix(&["windows/system32/cmd.exe", &format!("{MENU}/x")]);
+        let on_c = |name: &str, bytes: &[u8]| {
+            let lnk = save(pfx.path(), name, bytes);
+            let file = pfx.path().join("drive_c").join(MENU).join(name);
+            target_on_c(pfx.path(), &file, &lnk)
+        };
+        let drive_c = fs::canonicalize(pfx.path().join("drive_c")).unwrap();
+
+        assert_eq!(
+            on_c("Plain.lnk", PLAIN),
+            Some(drive_c.join("windows/system32/cmd.exe"))
+        );
+        assert_eq!(on_c("Quoted.lnk", QUOTED), None);
+        assert_eq!(on_c("Web.lnk", WEB), None);
+        assert_eq!(on_c("Corrupt.lnk", b"\x4c\0\0\0junk"), None);
+
+        // A drive every prefix has: the file is there, but not in the prefix.
+        let shared = tempfile::tempdir().unwrap();
+        fs::write(shared.path().join("App.exe"), "").unwrap();
+        symlink(shared.path(), pfx.path().join("dosdevices/z:")).unwrap();
+        let mut lnk = header(HAS_LINK_INFO);
+        lnk.extend(link_info(r"Z:\", "App.exe", false));
+        assert!(unix_path(pfx.path(), r"Z:\App.exe").is_some());
+        assert_eq!(on_c("Shared.lnk", &lnk), None);
     }
 
     #[test]
