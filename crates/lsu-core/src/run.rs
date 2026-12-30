@@ -13,7 +13,7 @@ use anyhow::{bail, Context as _, Result};
 
 use crate::frontend::{Frontend, Level, LogFrontend};
 use crate::layout::{Kind, Layout};
-use crate::{launchers, session};
+use crate::{launchers, session, winetricks};
 
 fn pidfile(layout: &Layout) -> PathBuf {
     layout.pfx.join("winehub.pid")
@@ -48,6 +48,17 @@ pub fn exec(target_dir: Option<&Path>, tool: &str, args: &[OsString]) -> Result<
     let layout = session::installed(target_dir)?;
     let program = layout.bin.join(tool);
     let err = command(&layout, &program).args(args).exec();
+    bail!("unable to start {}: {err}", program.display());
+}
+
+/// `lsu winetricks`: replaces this process with the bundled winetricks, run
+/// against the prefix with the bundled Wine.
+pub fn exec_winetricks(target_dir: Option<&Path>, args: &[OsString]) -> Result<()> {
+    let layout = session::installed(target_dir)?;
+    let program = winetricks::bundled(&layout)?;
+    let mut cmd = command(&layout, &program);
+    winetricks::pin_wine(&mut cmd, &layout.bin.join("wine"));
+    let err = cmd.args(args).exec();
     bail!("unable to start {}: {err}", program.display());
 }
 

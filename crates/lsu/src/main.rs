@@ -95,6 +95,14 @@ enum Command {
         args: Vec<OsString>,
     },
 
+    /// Run the bundled winetricks against the prefix with the bundled Wine,
+    /// e.g. lsu winetricks list-installed
+    Winetricks {
+        /// Arguments for winetricks
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
+
     /// Repair parts of an install
     Fix {
         #[command(subcommand)]
@@ -220,6 +228,10 @@ fn print_env(target_dir: Option<&Path>) -> anyhow::Result<bool> {
     for (name, value) in session::env(&layout) {
         println!("{name}={}", shell_quote(&value));
     }
+    // bin/ first, so the bundled wine and winetricks win over system ones.
+    let path = std::env::var("PATH").unwrap_or_default();
+    let path = format!("{}:{path}", layout.bin.display());
+    println!("PATH={}", shell_quote(&path));
     Ok(true)
 }
 fn print_dep(target_dir: Option<&Path>, id: &str, from: Option<&Path>) -> anyhow::Result<bool> {
@@ -302,6 +314,9 @@ fn main() -> ExitCode {
         Command::Wine { args } => run::exec(target_dir.as_deref(), "wine", &args).map(|()| true),
         Command::Wineserver { args } => {
             run::exec(target_dir.as_deref(), "wineserver", &args).map(|()| true)
+        }
+        Command::Winetricks { args } => {
+            run::exec_winetricks(target_dir.as_deref(), &args).map(|()| true)
         }
         Command::SelfUpdate { check } => lsu_core::self_update::run(ui, check),
         Command::WinehubManager => run::winehub_manager(target_dir.as_deref()).map(|()| true),

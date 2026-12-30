@@ -8,10 +8,10 @@ Supported games include Assetto Corsa, Assetto Corsa Competizione, Assetto Corsa
 
 - x86_64 Linux
 - `curl`
-- `winetricks` 20260125 or newer
+- `cabextract` and `sha256sum`, which winetricks uses
 - `git`, only for plugins hosted somewhere other than GitHub
 
-No system Wine is needed.
+No system Wine or winetricks is needed. `lsu` installs its own copy of both.
 
 ## Install
 
@@ -38,7 +38,7 @@ nix develop -c cargo build --release
 
 All three give you both `lsu` and `lsu-tui`.
 
-`lsu install` sets up Wine, the prefix and Winecarte. It asks which Wine channel to follow (see [Wine channel](#wine-channel)). Programs are added afterwards:
+`lsu install` sets up Wine, winetricks, the prefix and Winecarte. It asks which Wine channel to follow (see [Wine channel](#wine-channel)). Programs are added afterwards:
 
 ```bash
 lsu plugin list
@@ -74,6 +74,7 @@ lsu do <id> [action] [args]      # status, fixup or an action the plugin declare
 lsu run <program> [args]         # start a Windows program in the prefix with winehub
 lsu wine <args>                  # the bundled Wine in the prefix, without winehub: lsu wine winecfg
 lsu wineserver <args>            # the bundled wineserver: lsu wineserver -k stops every program in the prefix
+lsu winetricks <args>            # the bundled winetricks with the bundled Wine: lsu winetricks list-installed
 lsu hidraw add <vid> <pid>       # expose a USB device to Wine through hidraw instead of SDL
 lsu hidraw remove <vid> <pid>
 lsu fix launchers                # write missing launchers and repoint all of this install's launchers
