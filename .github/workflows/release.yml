@@ -9,7 +9,29 @@ permissions:
   contents: write
 
 jobs:
+  # lsu-gui cannot be static. Built here, it runs on glibc 2.35 and newer.
+  gui:
+    name: GUI (lsu-gui)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and check the binary
+        run: .github/scripts/build-lsu-gui.sh
+      - name: Check the tag matches the crate version
+        run: |
+          version="$(target/release/lsu-gui --version)"
+          if [ "v${version#lsu-gui }" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match ${version}"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lsu-gui-x86_64-linux
+          path: target/release/lsu-gui
+          if-no-files-found: error
+
   release:
+    needs: gui
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -24,13 +46,12 @@ jobs:
           fi
       - name: Build
         run: nix build .#lsu-static --print-build-logs
+      - uses: actions/download-artifact@v8
+        with:
+          name: lsu-gui-x86_64-linux
+          path: gui
       - name: Package
-        run: |
-          mkdir dist
-          cp result/bin/lsu dist/lsu-x86_64-linux
-          cp result/bin/lsu-tui dist/lsu-tui-x86_64-linux
-          cd dist
-          sha256sum lsu-x86_64-linux lsu-tui-x86_64-linux > SHA256SUMS
+        run: .github/scripts/package-release.sh result/bin gui/lsu-gui dist
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,5 +61,6 @@ jobs:
             *-*) flags+=(--prerelease) ;;
           esac
           gh release create "$GITHUB_REF_NAME" \
-            dist/lsu-x86_64-linux dist/lsu-tui-x86_64-linux dist/SHA256SUMS \
+            dist/lsu-x86_64-linux dist/lsu-tui-x86_64-linux \
+            dist/lsu-gui-x86_64-linux dist/SHA256SUMS \
             --title "$GITHUB_REF_NAME" --generate-notes "${flags[@]}"
