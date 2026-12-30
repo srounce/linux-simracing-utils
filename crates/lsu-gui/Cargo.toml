@@ -8,6 +8,7 @@ repository.workspace = true
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
+libc = "0.2"
 lsu-core = { path = "../lsu-core" }
 # The software renderer needs no GPU driver, which is one less thing to go
 # wrong on the machines this runs on.

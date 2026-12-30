@@ -5,6 +5,7 @@
 mod bridge;
 mod jobs;
 mod model;
+mod signals;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -718,6 +719,8 @@ fn connect(ui: &AppWindow) {
 }
 
 fn run(args: Args) -> Result<(), slint::PlatformError> {
+    // Without it the signal still ends lsu-gui, and leaves a job's programs.
+    let _ = signals::listen(&signals::FATAL, |signal| signals::die(signal));
     let flag = |name: &str| std::env::var(name).is_ok_and(|v| v == "1");
     let env = Env {
         target: Arc::new(Mutex::new(args.target_dir)),
