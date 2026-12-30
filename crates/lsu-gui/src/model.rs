@@ -96,6 +96,16 @@ pub fn line_kind(level: Option<Level>) -> i32 {
     }
 }
 
+/// What starts a log line in place of a colour, which the log cannot show.
+pub fn line_mark(level: Option<Level>) -> &'static str {
+    match level {
+        Some(Level::Success) => "✓ ",
+        Some(Level::Warn) => "! ",
+        Some(Level::Error) => "✗ ",
+        _ => "",
+    }
+}
+
 /// Progress as a fraction, when the step says how far along it is.
 pub fn fraction(current: Option<u64>, total: Option<u64>) -> Option<f32> {
     match (current, total) {

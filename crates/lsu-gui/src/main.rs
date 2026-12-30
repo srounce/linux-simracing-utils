@@ -7,19 +7,18 @@ mod jobs;
 mod model;
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use clap::Parser;
 use lsu_core::frontend::Level;
 use lsu_core::plugins::Row;
-use slint::{
-    CloseRequestResponse, ComponentHandle, Model, ModelRc, StandardListViewItem, VecModel,
-};
+use slint::{CloseRequestResponse, ComponentHandle, ModelRc, StandardListViewItem, VecModel};
 
 use crate::bridge::{Answer, Bridge, Event, Prompt, Replies, Sink};
 use crate::jobs::{Action, Env, Outcome};
@@ -61,7 +60,9 @@ struct App {
     ui: slint::Weak<AppWindow>,
     env: Env,
     replies: Replies,
-    log: Rc<VecModel<LogLine>>,
+    log: VecDeque<String>,
+    /// Whether the log has lines the window does not show yet.
+    log_stale: bool,
     /// The plugin list as the core gave it, and as it is shown.
     rows: Vec<Row>,
     shown: Vec<Shown>,
@@ -117,33 +118,37 @@ fn list(texts: &[String]) -> ModelRc<StandardListViewItem> {
 }
 
 impl App {
-    fn push(&mut self, ui: &AppWindow, level: Option<Level>, text: &str) {
-        if level == Some(Level::Heading) && self.log.row_count() > 0 {
-            self.log.push(LogLine::default());
+    fn push(&mut self, level: Option<Level>, text: &str) {
+        if level == Some(Level::Heading) && !self.log.is_empty() {
+            self.log.push_back(String::new());
         }
         for line in text.lines() {
             let line = model::clean(line);
             if level.is_some_and(|l| l != Level::Heading) && !line.is_empty() {
                 self.recent.push(line.clone());
             }
-            self.log.push(LogLine {
-                text: line.into(),
-                kind: model::line_kind(level),
-            });
+            self.log
+                .push_back(format!("{}{line}", model::line_mark(level)));
         }
         let old = self.recent.len().saturating_sub(CONTEXT_LINES);
         self.recent.drain(..old);
-        let excess = self.log.row_count().saturating_sub(LOG_LINES);
-        if excess > 0 {
-            let kept: Vec<LogLine> = self.log.iter().skip(excess).collect();
-            self.log.set_vec(kept);
+        let excess = self.log.len().saturating_sub(LOG_LINES);
+        self.log.drain(..excess);
+        self.log_stale = true;
+    }
+
+    /// Laying out the whole log is too slow to do for every line.
+    fn show_log(&mut self, ui: &AppWindow) {
+        if std::mem::take(&mut self.log_stale) {
+            let lines: Vec<&str> = self.log.iter().map(String::as_str).collect();
+            ui.set_log_text(lines.join("\n").into());
+            ui.invoke_log_appended();
         }
-        ui.invoke_log_appended();
     }
 
     fn event(&mut self, ui: &AppWindow, event: Event) {
         match event {
-            Event::Line(level, text) => self.push(ui, level, &text),
+            Event::Line(level, text) => self.push(level, &text),
             Event::Progress {
                 text,
                 current,
@@ -282,7 +287,9 @@ impl App {
         }
         self.back_to = ui.get_page();
         self.recent.clear();
-        self.log.set_vec(Vec::new());
+        self.log.clear();
+        self.log_stale = false;
+        ui.set_log_text("".into());
         ui.set_summary(ModelRc::default());
         ui.set_progress_text("".into());
         ui.set_progress_known(false);
@@ -303,7 +310,7 @@ impl App {
     }
 
     fn finished(&mut self, ui: &AppWindow, finish: Finish, changes_plugins: bool) {
-        self.push(ui, Some(finish.level), &finish.text);
+        self.push(Some(finish.level), &finish.text);
         ui.set_job_state(finish.state);
         ui.set_busy(false);
         if self.local.take().is_some() {
@@ -496,13 +503,6 @@ fn connect(ui: &AppWindow) {
             with_app(|app, ui| app.start(ui, action));
         }
     });
-    ui.on_copy_log(|| {
-        with_app(|app, ui| {
-            let lines: Vec<String> = app.log.iter().map(|line| line.text.into()).collect();
-            ui.set_log_text(lines.join("\n").into());
-            ui.invoke_copy_log_text();
-        })
-    });
     ui.on_stop(|| with_app(|app, ui| app.ask_to_stop(ui)));
 
     ui.on_answer_bool(|yes| with_app(|app, ui| app.answer(ui, Answer::Bool(yes))));
@@ -555,16 +555,21 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
     };
 
     let ui = AppWindow::new()?;
-    let log = Rc::new(VecModel::default());
-    ui.set_log(log.clone().into());
     connect(&ui);
+    let log_timer = slint::Timer::default();
+    log_timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(100),
+        || with_app(|app, ui| app.show_log(ui)),
+    );
 
     APP.with(|app| {
         *app.borrow_mut() = Some(App {
             ui: ui.as_weak(),
             env,
             replies: Replies::default(),
-            log,
+            log: VecDeque::new(),
+            log_stale: false,
             rows: Vec::new(),
             shown: Vec::new(),
             load: 0,

@@ -1,4 +1,4 @@
-import { Button, CheckBox, GroupBox, HorizontalBox, LineEdit, ListView, Palette, ProgressIndicator, ScrollView, Spinner, StandardListView, VerticalBox } from "std-widgets.slint";
+import { Button, CheckBox, GroupBox, HorizontalBox, LineEdit, ListView, Palette, ProgressIndicator, ScrollView, Spinner, StandardListView, TextEdit, VerticalBox } from "std-widgets.slint";
 
 export struct Fact {
     name: string,
@@ -21,12 +21,6 @@ export struct PluginRow {
     // 0 muted, 1 good, 2 attention, 3 problem
     tone: int,
     actions: [PluginAction],
-}
-
-export struct LogLine {
-    text: string,
-    // 0 plain, 1 info, 2 success, 3 warning, 4 error, 5 heading, 6 plugin output
-    kind: int,
 }
 
 export struct SummaryLine {
@@ -169,7 +163,6 @@ export component AppWindow inherits Window {
     in property <string> progress-text;
     in property <float> progress;
     in property <bool> progress-known;
-    in property <[LogLine]> log;
     in property <[SummaryLine]> summary;
     in-out property <bool> follow: true;
 
@@ -209,11 +202,6 @@ export component AppWindow inherits Window {
     callback select-toggled(index: int, checked: bool);
 
     in property <string> log-text;
-    callback copy-log();
-    public function copy-log-text() {
-        clipboard.select-all();
-        clipboard.copy();
-    }
 
     public function log-appended() {
         if root.follow {
@@ -787,18 +775,13 @@ export component AppWindow inherits Window {
                         background: Palette.alternate-background;
                         border-radius: 6px;
                         clip: true;
-                        log-view := ListView {
-                            width: parent.width - 16px;
-                            height: parent.height - 12px;
-                            for line in root.log: TextInput {
-                                text: line.text;
-                                read-only: true;
-                                single-line: false;
-                                color: Tones.of-line(line.kind);
-                                font-family: "monospace";
-                                font-weight: line.kind == 5 ? 700 : 400;
-                                wrap: word-wrap;
-                            }
+                        log-view := TextEdit {
+                            width: 100%;
+                            height: 100%;
+                            text: root.log-text;
+                            read-only: true;
+                            wrap: word-wrap;
+                            font-family: "monospace";
                         }
                     }
 
@@ -834,9 +817,10 @@ export component AppWindow inherits Window {
 
                         Button {
                             text: "Copy log";
-                            enabled: root.log.length > 0;
+                            enabled: root.log-text != "";
                             clicked => {
-                                root.copy-log();
+                                clipboard.select-all();
+                                clipboard.copy();
                             }
                         }
 
