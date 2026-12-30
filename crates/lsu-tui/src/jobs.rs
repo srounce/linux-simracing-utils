@@ -10,7 +10,7 @@ use anyhow::Result;
 use lsu_core::frontend::{Frontend, Level};
 use lsu_core::layout::{self, Choice, Kind};
 use lsu_core::plugins::{Plugins, Refresh, Row, Source};
-use lsu_core::{action, hidraw, install, migrate, run, self_update, session};
+use lsu_core::{action, apps, hidraw, install, migrate, run, self_update, session};
 
 use crate::app::{Action, Facts};
 use crate::handle::Quiet;
@@ -163,6 +163,22 @@ fn start_wine(env: &Env, ui: &dyn Frontend, args: &[String]) -> Result<Option<bo
     Ok(Some(true))
 }
 
+fn start_app(env: &Env, ui: &dyn Frontend, name: &str) -> Result<Option<bool>> {
+    let layout = session::installed(env.target().as_deref())?;
+    let list = apps::list(&layout);
+    let app = apps::find(&list, name)?;
+    let log = apps::start(&layout, app, &[])?;
+    ui.message(
+        Level::Success,
+        &format!(
+            "Started {}. It runs on its own from here, and its output goes to {}",
+            app.name,
+            log.display()
+        ),
+    );
+    Ok(Some(true))
+}
+
 fn hidraw_job(env: &Env, ui: &dyn Frontend, action: &Action) -> Result<Option<bool>> {
     let layout = session::installed(env.target().as_deref())?;
     let session = session::open(layout, ui, env.unattended, env.debug)?;
@@ -244,6 +260,7 @@ pub fn build(action: Action, env: Env) -> Job {
                     args,
                 })
             }
+            Action::AppStart { name } => start_app(&env, ui, &name),
             Action::WineProgram(args) => start_wine(&env, ui, &args),
             Action::WineCommand => {
                 let line = typed(ui, "Wine command line, e.g. notepad or control");
@@ -302,6 +319,16 @@ pub fn load_plugins(env: &Env) -> Result<(Vec<Row>, Option<String>), String> {
     let problem = lock(&quiet.problems).first().cloned();
     rows.map(|rows| (rows, problem))
         .map_err(|err| format!("{err:#}"))
+}
+
+/// The names of the apps in the prefix, none without an install.
+pub fn apps(env: &Env) -> Vec<String> {
+    session::installed(env.target().as_deref())
+        .map(|layout| apps::list(&layout))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|app| app.name)
+        .collect()
 }
 
 fn version_file(path: &Path) -> String {

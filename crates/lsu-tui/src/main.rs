@@ -151,6 +151,7 @@ impl Tui {
                     view.finish(worked);
                 });
                 self.app.facts = jobs::facts(&self.env);
+                self.app.apps_changed();
                 if backed_out {
                     self.app.close_log();
                 } else if changes_plugins {
@@ -193,6 +194,10 @@ impl Tui {
         while !self.quit {
             while let Ok(done) = finished.try_recv() {
                 self.finished(done);
+                dirty = true;
+            }
+            if self.app.wants_apps() {
+                self.app.set_apps(jobs::apps(&self.env));
                 dirty = true;
             }
             if self.app.wants_plugins() && !self.running {

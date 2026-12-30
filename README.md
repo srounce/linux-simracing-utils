@@ -52,13 +52,15 @@ lsu plugin add crewchief
 lsu-tui
 ```
 
-`lsu-tui` is the same thing behind full-screen menus, with no arguments to remember. Every command below is reachable from it: the install, the plugin list with add, update, remove and each plugin's actions, and under Tools the Wine programs, the wineserver, hidraw devices, launcher repair, migration and updating itself. It is keyboard only. The bottom line shows the keys of the screen you are on and `?` lists them all. Colours follow what the terminal offers, and `NO_COLOR=1` turns them off.
+`lsu-tui` is the same thing behind full-screen menus, with no arguments to remember. Every command below is reachable from it: the install, the plugin list with add, update, remove and each plugin's actions, the apps to start, and under Tools the Wine programs, the wineserver, hidraw devices, launcher repair, migration and updating itself. It is keyboard only. The bottom line shows the keys of the screen you are on and `?` lists them all. Colours follow what the terminal offers, and `NO_COLOR=1` turns them off.
 
 It needs a terminal, and the `lsu` program next to it or on PATH, because launchers and plugins call `lsu`. It takes `--target-dir` and `--plugin-index` like `lsu`. For scripts, use `lsu`.
 
 ## Using the programs
 
 Installed programs appear in your application menu. Their launchers call `lsu run`, which starts the program in the prefix together with winehub. Winehub detects running games and maps their telemetry into the prefix, and stops when the last program in the prefix exits.
+
+`lsu app list` and `lsu app run <name>` start the same programs from a terminal, and `lsu-tui` lists them under Apps. They are the shortcuts in the prefix's Start Menu and Desktop folders, without the uninstallers.
 
 Games need no setup. Launch them from Steam as normal. If a game's launch options still contain `winecarte-run %command%`, you can remove it.
 
@@ -71,6 +73,8 @@ lsu plugin add <id|source>       # fetch a plugin and run its install step
 lsu plugin update [id...]        # fetch again and rerun the install step, all plugins when none is named
 lsu plugin remove <id>           # run the plugin's remove step, then delete the plugin
 lsu do <id> [action] [args]      # status, fixup or an action the plugin declares. Lists them when none is named
+lsu app list                     # the programs that have a shortcut in the prefix, one name per line
+lsu app run <name> [args]        # start one of them with winehub. The start of a name is enough when only one app has it
 lsu run <program> [args]         # start a Windows program in the prefix with winehub
 lsu wine <args>                  # the bundled Wine in the prefix, without winehub: lsu wine winecfg
 lsu wineserver <args>            # the bundled wineserver: lsu wineserver -k stops every program in the prefix

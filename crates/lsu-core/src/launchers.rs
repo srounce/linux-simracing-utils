@@ -398,6 +398,27 @@ fn shortcut_roots(pfx: &Path) -> Vec<PathBuf> {
     roots
 }
 
+/// Every shortcut in the prefix's Start Menu and Desktop folders.
+pub(crate) fn shortcuts(pfx: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for root in shortcut_roots(pfx) {
+        // The root itself may be a link: the user's Desktop is one.
+        if root.is_dir() {
+            files_with_extension(&root, "lnk", &mut found);
+        }
+    }
+    found
+}
+
+/// A file on the prefix's C: drive, as Windows names it.
+pub(crate) fn windows_path(pfx: &Path, file: &Path) -> Option<String> {
+    let rel = file.strip_prefix(pfx.join("drive_c")).ok()?;
+    Some(format!(
+        r"C:\{}",
+        rel.display().to_string().replace('/', r"\")
+    ))
+}
+
 /// Writes launchers for the shortcuts saved since the last run that do not
 /// have one yet, as Wine would have. One that exists is left as it is, and
 /// one the user deleted only comes back if its program saves the shortcut
@@ -416,52 +437,41 @@ fn generate(ctx: &Ctx) -> (bool, Vec<PathBuf>) {
 
     let applications = applications_dir();
     let desktop = desktop_dir(ctx);
-    let drive_c = pfx.join("drive_c");
     let (mut ran, mut failed, mut written) = (false, false, Vec::new());
 
-    for root in shortcut_roots(pfx) {
-        let mut shortcuts = Vec::new();
-        // The root itself may be a link: the user's Desktop is one.
-        if root.is_dir() {
-            files_with_extension(&root, "lnk", &mut shortcuts);
+    for lnk in shortcuts(pfx) {
+        if modified(&lnk).is_none_or(|at| at <= since) {
+            continue;
         }
+        let Some(launcher) = shortcut_launcher(&lnk.display().to_string(), &applications, &desktop)
+        else {
+            continue;
+        };
+        if launcher.exists() {
+            continue;
+        }
+        let Some(windows) = windows_path(pfx, &lnk) else {
+            continue;
+        };
 
-        for lnk in shortcuts {
-            if modified(&lnk).is_none_or(|at| at <= since) {
-                continue;
-            }
-            let Some(launcher) =
-                shortcut_launcher(&lnk.display().to_string(), &applications, &desktop)
-            else {
-                continue;
-            };
+        // Not with -w, as Wine runs it: a shortcut it finds no icon for
+        // then waits for its parent to exit, and its parent waits for it.
+        let mut cmd = ctx.cmd("timeout");
+        cmd.arg("60")
+            .arg(ctx.layout.bin.join("wine"))
+            .args(["winemenubuilder.exe", &windows])
+            .env("WINEDLLOVERRIDES", "winemenubuilder.exe=b");
+        if ctx.run(&mut cmd) {
+            ran = true;
             if launcher.exists() {
-                continue;
+                written.push(launcher);
             }
-            let Ok(rel) = lnk.strip_prefix(&drive_c) else {
-                continue;
-            };
-            let windows = format!(r"C:\{}", rel.display().to_string().replace('/', r"\"));
-
-            // Not with -w, as Wine runs it: a shortcut it finds no icon for
-            // then waits for its parent to exit, and its parent waits for it.
-            let mut cmd = ctx.cmd("timeout");
-            cmd.arg("60")
-                .arg(ctx.layout.bin.join("wine"))
-                .args(["winemenubuilder.exe", &windows])
-                .env("WINEDLLOVERRIDES", "winemenubuilder.exe=b");
-            if ctx.run(&mut cmd) {
-                ran = true;
-                if launcher.exists() {
-                    written.push(launcher);
-                }
-            } else {
-                ctx.warn(format!(
-                    "Unable to write a launcher for {windows}, see {}",
-                    ctx.layout.install_log().display()
-                ));
-                failed = true;
-            }
+        } else {
+            ctx.warn(format!(
+                "Unable to write a launcher for {windows}, see {}",
+                ctx.layout.install_log().display()
+            ));
+            failed = true;
         }
     }
 
