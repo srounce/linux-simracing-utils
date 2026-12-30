@@ -13,6 +13,15 @@ if [[ "$(uname -m)" != "x86_64" ]]; then
   exit 1
 fi
 
+# The newest release can be one of something else, such as the bundled tools.
+if [[ -z "${LSU_RELEASE_URL:-}" ]]; then
+  latest="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${repo}/releases/latest")"
+  if [[ "${latest##*/}" != v[0-9]* ]]; then
+    echo "No lsu release has been published in ${repo} yet." >&2
+    exit 1
+  fi
+fi
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
