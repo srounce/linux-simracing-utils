@@ -102,6 +102,7 @@
           clippy
           rustfmt
           rust-analyzer
+          cabextract
         ];
       };
 

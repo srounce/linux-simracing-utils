@@ -10,7 +10,7 @@ use crate::frontend::{Frontend, Level, SummaryRow};
 use crate::layout::{self, normalise_target, Choice, Layout};
 use crate::plugins::{Plugins, Refresh, Source};
 use crate::wine::Wine;
-use crate::{launchers, migrate, prefix, scripts, settings, tools, winecarte};
+use crate::{launchers, migrate, prefix, scripts, settings, tools, winecarte, winetricks};
 
 #[derive(Debug, Default)]
 pub struct Options {
@@ -99,6 +99,7 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     plugins.check_wine_requirements(&mut wine)?;
 
     wine.install()?;
+    winetricks::install(&ctx)?;
     tools::check(&ctx)?;
     prefix::check(&ctx)?;
     winecarte::check(&ctx)?;
@@ -121,6 +122,7 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     let mut rows = vec![
         version_row("Wine (sangria)", wine.installed_version()),
         version_row("Winecarte", winecarte::installed_version(&ctx)),
+        version_row("Winetricks", winetricks::installed_version(&ctx)),
     ];
     rows.extend(plugins.summary());
     ui.summary(&rows);

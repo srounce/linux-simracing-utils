@@ -28,7 +28,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use lsu_core::frontend::{Frontend, Level};
 use lsu_core::install::{self, Options};
-use lsu_core::{action, hidraw, layout, migrate, run, session};
+use lsu_core::{action, apps, hidraw, layout, migrate, run, session};
 
 #[derive(Parser)]
 #[command(name = "lsu", version, about = "Sim racing utilities for Linux")]
@@ -80,6 +80,12 @@ enum Command {
         args: Vec<OsString>,
     },
 
+    /// List and start the programs that have a shortcut in the prefix
+    App {
+        #[command(subcommand)]
+        command: App,
+    },
+
     /// Run the bundled Wine in the prefix, without winehub, e.g. lsu wine winecfg
     Wine {
         /// Arguments for wine
@@ -91,6 +97,14 @@ enum Command {
     /// stop every program in it
     Wineserver {
         /// Arguments for wineserver
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
+
+    /// Run the bundled winetricks against the prefix with the bundled Wine,
+    /// e.g. lsu winetricks list-installed
+    Winetricks {
+        /// Arguments for winetricks
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
@@ -167,6 +181,22 @@ enum Plugin {
 }
 
 #[derive(Subcommand)]
+enum App {
+    /// Print the name of every app, one per line
+    List,
+
+    /// Start an app as `lsu run` would, with winehub
+    Run {
+        /// A name from `lsu app list`, or the start of one. Case is ignored
+        name: String,
+
+        /// Given to Wine after the app's shortcut
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
+}
+
+#[derive(Subcommand)]
 enum Hidraw {
     /// Add a device, e.g. lsu hidraw add 0x1209 0xffb0
     Add {
@@ -220,6 +250,10 @@ fn print_env(target_dir: Option<&Path>) -> anyhow::Result<bool> {
     for (name, value) in session::env(&layout) {
         println!("{name}={}", shell_quote(&value));
     }
+    // bin/ first, so the bundled wine and winetricks win over system ones.
+    let path = std::env::var("PATH").unwrap_or_default();
+    let path = format!("{}:{path}", layout.bin.display());
+    println!("PATH={}", shell_quote(&path));
     Ok(true)
 }
 fn print_dep(target_dir: Option<&Path>, id: &str, from: Option<&Path>) -> anyhow::Result<bool> {
@@ -227,6 +261,14 @@ fn print_dep(target_dir: Option<&Path>, id: &str, from: Option<&Path>) -> anyhow
     let identity = std::env::var(lsu_core::plugins::runner::IDENTITY_ENV).ok();
     let dir = lsu_core::plugins::dependency_dir(&layout, identity.as_deref(), from, id)?;
     println!("{}", dir.display());
+    Ok(true)
+}
+
+fn print_apps(target_dir: Option<&Path>) -> anyhow::Result<bool> {
+    let layout = session::installed(target_dir)?;
+    for app in apps::list(&layout) {
+        println!("{}", app.name);
+    }
     Ok(true)
 }
 
@@ -289,6 +331,13 @@ fn main() -> ExitCode {
             Ok(code) => return ExitCode::from(code.clamp(0, 255) as u8),
             Err(err) => Err(err),
         },
+        Command::App { command: App::List } => print_apps(target_dir.as_deref()),
+        Command::App {
+            command: App::Run { name, args },
+        } => match apps::run(target_dir.as_deref(), &name, &args) {
+            Ok(code) => return ExitCode::from(code.clamp(0, 255) as u8),
+            Err(err) => Err(err),
+        },
         Command::Hidraw { command } => {
             let (action, vid, pid) = match command {
                 Hidraw::Add { vid, pid } => (hidraw::Action::Add, vid, pid),
@@ -302,6 +351,9 @@ fn main() -> ExitCode {
         Command::Wine { args } => run::exec(target_dir.as_deref(), "wine", &args).map(|()| true),
         Command::Wineserver { args } => {
             run::exec(target_dir.as_deref(), "wineserver", &args).map(|()| true)
+        }
+        Command::Winetricks { args } => {
+            run::exec_winetricks(target_dir.as_deref(), &args).map(|()| true)
         }
         Command::SelfUpdate { check } => lsu_core::self_update::run(ui, check),
         Command::WinehubManager => run::winehub_manager(target_dir.as_deref()).map(|()| true),

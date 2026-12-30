@@ -67,7 +67,8 @@
 #
 # Environment:
 #   LSU_TARGET_DIR  the install directory
-#   LSU_BINDIR      its bin/, first on PATH, so `wine` is the bundled one
+#   LSU_BINDIR      its bin/, first on PATH, so `wine` and `winetricks` are
+#                   the bundled ones
 #   LSU_VARDIR      its var/, for anything the plugin needs to keep
 #   LSU_LOGDIR      its log/, write logs here as <id>_*.log
 #   WINEPREFIX      the shared prefix

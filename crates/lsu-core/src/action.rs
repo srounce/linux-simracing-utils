@@ -6,7 +6,7 @@ use anyhow::Result;
 
 use crate::frontend::Frontend;
 use crate::plugins::{Plugins, Refresh, Source};
-use crate::session;
+use crate::{session, winetricks};
 
 #[derive(Debug, Default)]
 pub struct Options {
@@ -47,6 +47,14 @@ pub fn run(opts: Options, command: Command, ui: &dyn Frontend) -> Result<bool> {
     let layout = session::installed(opts.target_dir.as_deref())?;
     let session = session::open(layout, ui, opts.unattended, opts.debug)?;
     let ctx = &session.ctx;
+
+    // These run plugin steps, which call winetricks.
+    if matches!(
+        command,
+        Command::Do { .. } | Command::Add { .. } | Command::Update { .. }
+    ) {
+        winetricks::bundled(&ctx.layout)?;
+    }
 
     let refresh = match command {
         Command::Add { .. } | Command::Update { .. } => Refresh::Always,
