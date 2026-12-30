@@ -1,4 +1,4 @@
-import { Button, CheckBox, GroupBox, HorizontalBox, LineEdit, ListView, Palette, ProgressIndicator, ScrollView, Spinner, StandardListView, VerticalBox } from "std-widgets.slint";
+import { Button, CheckBox, GroupBox, HorizontalBox, LineEdit, ListView, Palette, ProgressIndicator, ScrollView, Spinner, VerticalBox } from "std-widgets.slint";
 
 export struct Fact {
     name: string,
@@ -136,6 +136,122 @@ component Task inherits HorizontalLayout {
     }
 }
 
+// A popup drops the focus as it opens, so its controls cannot take the focus
+// when they are made. They take it when `take-focus` turns true.
+component DialogButton inherits Button {
+    in property <bool> take-focus;
+    changed take-focus => {
+        if self.take-focus {
+            self.focus();
+        }
+    }
+}
+
+component DialogField inherits LineEdit {
+    in property <bool> take-focus;
+    changed take-focus => {
+        if self.take-focus {
+            self.focus();
+            self.select-all();
+        }
+    }
+}
+
+// The options of a question that takes one answer. One Tab stop, and the
+// arrow keys move the pick.
+component Choices {
+    in property <[string]> options;
+    in-out property <int> current;
+    in property <bool> take-focus;
+    callback accepted();
+
+    changed take-focus => {
+        if self.take-focus {
+            keys.focus();
+        }
+    }
+
+    property <length> row-height: 36px;
+
+    function pick(index: int) {
+        root.current = max(0, min(root.options.length - 1, index));
+        if root.current * root.row-height < -view.content-y {
+            view.content-y = -root.current * root.row-height;
+        } else if (root.current + 1) * root.row-height > view.visible-height - view.content-y {
+            view.content-y = view.visible-height - (root.current + 1) * root.row-height;
+        }
+    }
+
+    height: min(288px, root.options.length * root.row-height + 4px);
+    forward-focus: keys;
+    accessible-role: list;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.UpArrow {
+                root.pick(root.current - 1);
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                root.pick(root.current + 1);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    view := ScrollView {
+        content-width: self.visible-width;
+        content-height: root.options.length * root.row-height;
+        for option[i] in root.options: Rectangle {
+            x: 0px;
+            y: i * root.row-height;
+            width: view.visible-width;
+            height: root.row-height;
+            border-radius: 4px;
+            background: touch.has-hover ? Palette.control-background : transparent;
+            border-width: keys.has-focus && i == root.current ? 1px : 0px;
+            border-color: Palette.foreground;
+            accessible-role: radio-button;
+            accessible-label: option;
+            accessible-checkable: true;
+            accessible-checked: i == root.current;
+            touch := TouchArea {
+                clicked => {
+                    keys.focus();
+                    root.pick(i);
+                }
+                double-clicked => {
+                    root.accepted();
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 18px;
+                        height: 18px;
+                        border-radius: 9px;
+                        border-width: i == root.current ? 5px : 1px;
+                        border-color: i == root.current ? Palette.accent-background : Tones.muted;
+                    }
+                }
+
+                Text {
+                    text: option;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "linux-simracing-utils";
     preferred-width: 1000px;
@@ -178,12 +294,20 @@ export component AppWindow inherits Window {
     // 0 none, 1 confirm, 2 choose, 3 input, 4 select
     in property <int> prompt-kind;
     in property <string> prompt-title;
+    in property <string> prompt-detail;
     // What the job said just before asking, which the question often needs.
     in property <string> prompt-context;
-    in property <bool> prompt-default-yes;
-    in property <[StandardListViewItem]> prompt-options;
-    in property <int> prompt-default-index;
-    in property <string> prompt-default-text;
+    // The button that goes ahead, and the one that does not. A question
+    // that cannot be cancelled has no label for the second.
+    in property <string> prompt-ok;
+    in property <string> prompt-cancel;
+    // Which of the two has the focus at first and takes Enter.
+    in property <bool> prompt-default-ok;
+    // The question is a job's, so the dialog also offers to stop the job.
+    in property <bool> prompt-stoppable;
+    in property <[string]> prompt-options;
+    in-out property <int> prompt-index;
+    in-out property <string> prompt-text;
     in property <[SelectRow]> prompt-items;
 
     callback install();
@@ -203,11 +327,40 @@ export component AppWindow inherits Window {
     callback answer-index(index: int);
     callback answer-text(text: string);
     callback answer-flags();
-    callback answer-default();
+    callback answer-cancel();
     callback select-toggled(index: int, checked: bool);
 
     in property <string> log-text;
     in property <styled-text> log;
+
+    public function show-prompt() {
+        prompt.close();
+        prompt.show();
+    }
+
+    public function hide-prompt() {
+        prompt.close();
+    }
+
+    function prompt-accept() {
+        if root.prompt-kind == 1 {
+            root.answer-bool(true);
+        } else if root.prompt-kind == 2 {
+            root.answer-index(root.prompt-index);
+        } else if root.prompt-kind == 3 {
+            root.answer-text(root.prompt-text);
+        } else {
+            root.answer-flags();
+        }
+    }
+
+    function prompt-decline() {
+        if root.prompt-kind == 1 {
+            root.answer-bool(false);
+        } else {
+            root.answer-cancel();
+        }
+    }
 
     public function log-appended() {
         if root.follow {
@@ -993,177 +1146,161 @@ export component AppWindow inherits Window {
         }
     }
 
-    // A question from the running job. It covers the window, so nothing
-    // behind it can be clicked until it is answered.
-    if root.prompt-kind != 0: Rectangle {
-        background: #000000b0;
-        TouchArea { }
+    // A question. A popup has a focus chain of its own, so Tab stays in it,
+    // and it covers the window, so nothing behind it can be clicked.
+    prompt := PopupWindow {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        close-policy: no-auto-close;
 
-        VerticalLayout {
-            alignment: center;
-            HorizontalLayout {
+        Rectangle {
+            background: #000000b0;
+        }
+
+        // Takes the keys no control in the dialog used.
+        frame := FocusScope {
+            property <bool> opened;
+
+            focus-on-tab-navigation: false;
+            Timer {
+                interval: 1ms;
+                running: !frame.opened;
+                triggered => {
+                    frame.opened = true;
+                }
+            }
+
+            key-pressed(event) => {
+                if event.text == Key.Return {
+                    if root.prompt-default-ok {
+                        root.prompt-accept();
+                    } else {
+                        root.prompt-decline();
+                    }
+                    return accept;
+                }
+                if event.text == Key.Escape {
+                    if root.prompt-cancel != "" {
+                        root.prompt-decline();
+                    }
+                    return accept;
+                }
+                reject
+            }
+
+            VerticalLayout {
                 alignment: center;
-                Rectangle {
-                    width: min(600px, root.width - 64px);
-                    background: Palette.background;
-                    border-radius: 8px;
-                    border-width: 1px;
-                    border-color: Palette.border;
-                    VerticalBox {
-                        padding: 20px;
-                        spacing: 16px;
-                        if root.prompt-context != "": Text {
-                            text: root.prompt-context;
-                            color: Tones.muted;
-                            wrap: word-wrap;
-                        }
-                        Text {
-                            text: root.prompt-title;
-                            wrap: word-wrap;
-                            font-size: 15px;
-                        }
-
-                        if root.prompt-kind == 1: HorizontalLayout {
-                            alignment: end;
-                            spacing: 8px;
-                            Button {
-                                text: "No";
-                                primary: !root.prompt-default-yes;
-                                min-width: 90px;
-                                // Enter then takes the default.
-                                init => {
-                                    if !root.prompt-default-yes {
-                                        self.focus();
-                                    }
-                                }
-                                clicked => {
-                                    root.answer-bool(false);
-                                }
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: min(560px, root.width - 64px);
+                        background: Palette.background;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: Palette.border;
+                        VerticalBox {
+                            padding: 20px;
+                            spacing: 14px;
+                            if root.prompt-context != "": Text {
+                                text: root.prompt-context;
+                                color: Tones.muted;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.prompt-title;
+                                wrap: word-wrap;
+                                font-weight: 600;
                             }
 
-                            Button {
-                                text: "Yes";
-                                primary: root.prompt-default-yes;
-                                min-width: 90px;
-                                init => {
-                                    if root.prompt-default-yes {
-                                        self.focus();
+                            if root.prompt-detail != "": Text {
+                                text: root.prompt-detail;
+                                wrap: word-wrap;
+                            }
+                            if root.prompt-kind == 2: Choices {
+                                options: root.prompt-options;
+                                current <=> root.prompt-index;
+                                take-focus: frame.opened;
+                                accepted => {
+                                    root.prompt-accept();
+                                }
+                            }
+                            if root.prompt-kind == 3: DialogField {
+                                text <=> root.prompt-text;
+                                take-focus: frame.opened;
+                                accepted => {
+                                    root.prompt-accept();
+                                }
+                            }
+                            // Space ticks a box, so Enter is kept for OK.
+                            if root.prompt-kind == 4: FocusScope {
+                                height: min(320px, root.prompt-items.length * 38px + 4px);
+                                enabled: false;
+                                capture-key-pressed(event) => {
+                                    if event.text == Key.Return {
+                                        root.prompt-accept();
+                                        return accept;
                                     }
+                                    reject
                                 }
-                                clicked => {
-                                    root.answer-bool(true);
-                                }
-                            }
-                        }
-                        if root.prompt-kind == 2: VerticalLayout {
-                            spacing: 16px;
-                            options := StandardListView {
-                                model: root.prompt-options;
-                                height: min(280px, root.prompt-options.length * 40px + 12px);
-                                init => {
-                                    self.set-current-item(root.prompt-default-index);
-                                }
-                            }
+                                ListView {
+                                    for item[i] in root.prompt-items: HorizontalLayout {
+                                        spacing: 12px;
+                                        height: 38px;
+                                        CheckBox {
+                                            text: item.label;
+                                            checked: item.checked;
+                                            toggled => {
+                                                root.select-toggled(i, self.checked);
+                                            }
+                                        }
 
-                            HorizontalLayout {
-                                alignment: end;
-                                spacing: 8px;
-                                Button {
-                                    text: "Keep the default";
-                                    clicked => {
-                                        root.answer-default();
-                                    }
-                                }
+                                        Text {
+                                            text: item.status;
+                                            color: Tones.muted;
+                                            vertical-alignment: center;
+                                        }
 
-                                Button {
-                                    text: "OK";
-                                    primary: true;
-                                    min-width: 90px;
-                                    clicked => {
-                                        root.answer-index(options.current-item);
-                                    }
-                                }
-                            }
-                        }
-                        if root.prompt-kind == 3: VerticalLayout {
-                            spacing: 16px;
-                            field := LineEdit {
-                                placeholder-text: root.prompt-default-text;
-                                init => {
-                                    self.focus();
-                                }
-                                accepted(text) => {
-                                    root.answer-text(text);
-                                }
-                            }
-
-                            HorizontalLayout {
-                                alignment: end;
-                                spacing: 8px;
-                                Button {
-                                    text: root.prompt-default-text == "" ? "Cancel" : "Use the default";
-                                    clicked => {
-                                        root.answer-default();
-                                    }
-                                }
-
-                                Button {
-                                    text: "OK";
-                                    primary: true;
-                                    min-width: 90px;
-                                    clicked => {
-                                        root.answer-text(field.text);
-                                    }
-                                }
-                            }
-                        }
-                        if root.prompt-kind == 4: VerticalLayout {
-                            spacing: 16px;
-                            ListView {
-                                height: min(320px, root.prompt-items.length * 40px + 12px);
-                                for item[i] in root.prompt-items: HorizontalLayout {
-                                    spacing: 12px;
-                                    height: 38px;
-                                    CheckBox {
-                                        text: item.label;
-                                        checked: item.checked;
-                                        toggled => {
-                                            root.select-toggled(i, self.checked);
+                                        Text {
+                                            text: item.description;
+                                            color: Tones.muted;
+                                            overflow: elide;
+                                            horizontal-stretch: 1;
+                                            vertical-alignment: center;
                                         }
                                     }
-
-                                    Text {
-                                        text: item.status;
-                                        color: Tones.muted;
-                                        vertical-alignment: center;
-                                    }
-
-                                    Text {
-                                        text: item.description;
-                                        color: Tones.muted;
-                                        overflow: elide;
-                                        horizontal-stretch: 1;
-                                        vertical-alignment: center;
-                                    }
                                 }
                             }
 
                             HorizontalLayout {
-                                alignment: end;
                                 spacing: 8px;
-                                Button {
-                                    text: "Keep as it was";
+                                if root.prompt-stoppable: Button {
+                                    text: "Stop job...";
                                     clicked => {
-                                        root.answer-default();
+                                        root.stop();
                                     }
                                 }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                }
 
-                                Button {
-                                    text: "OK";
-                                    primary: true;
+                                if root.prompt-cancel != "": DialogButton {
+                                    text: root.prompt-cancel;
+                                    primary: !root.prompt-default-ok;
                                     min-width: 90px;
+                                    take-focus: frame.opened && !root.prompt-default-ok;
                                     clicked => {
-                                        root.answer-flags();
+                                        root.prompt-decline();
+                                    }
+                                }
+                                DialogButton {
+                                    text: root.prompt-ok;
+                                    primary: root.prompt-default-ok;
+                                    min-width: 90px;
+                                    take-focus: frame.opened && root.prompt-default-ok && (root.prompt-kind == 1 || root.prompt-kind == 4);
+                                    clicked => {
+                                        root.prompt-accept();
                                     }
                                 }
                             }

@@ -18,7 +18,7 @@ use std::time::Duration;
 use clap::Parser;
 use lsu_core::frontend::Level;
 use lsu_core::plugins::Row;
-use slint::{CloseRequestResponse, ComponentHandle, ModelRc, StandardListViewItem, VecModel};
+use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::bridge::{Answer, Bridge, Event, Prompt, Replies, Sink};
 use crate::jobs::{Action, Env, Outcome};
@@ -71,6 +71,8 @@ struct App {
     /// Counts plugin list loads, so a stale one is told from the newest.
     load: u64,
     local: Option<Local>,
+    /// The question a job is waiting on, with what the job said before it.
+    asked: Option<(Prompt, String)>,
     /// The ticks of the select dialog that is open.
     select: Vec<bool>,
     /// What the job said since its last question. A question is often only
@@ -109,14 +111,6 @@ impl Sink for UiSink {
             self.0.abandon();
         }
     }
-}
-
-fn list(texts: &[String]) -> ModelRc<StandardListViewItem> {
-    let items: Vec<StandardListViewItem> = texts
-        .iter()
-        .map(|text| StandardListViewItem::from(text.as_str()))
-        .collect();
-    ModelRc::new(VecModel::from(items))
 }
 
 impl App {
@@ -186,33 +180,49 @@ impl App {
                 // A job's question replaces one the window was asking.
                 self.local = None;
                 let context = std::mem::take(&mut self.recent).join("\n");
-                ui.set_prompt_context(context.into());
-                self.prompt(ui, prompt);
+                self.asked = Some((prompt.clone(), context.clone()));
+                self.prompt(ui, prompt, &context);
             }
         }
     }
 
-    fn prompt(&mut self, ui: &AppWindow, prompt: Prompt) {
-        match prompt {
-            Prompt::Confirm { question, default } => {
-                ui.set_prompt_title(question.into());
-                ui.set_prompt_default_yes(default);
-                ui.set_prompt_kind(1);
-            }
+    /// Opens the dialog for `prompt`, in place of any that is open.
+    fn prompt(&mut self, ui: &AppWindow, prompt: Prompt, context: &str) {
+        let cancel = |offered| if offered { "Cancel" } else { "" };
+        let (kind, title, detail, ok, no, default_ok) = match prompt {
+            Prompt::Confirm {
+                question,
+                detail,
+                yes,
+                no,
+                default,
+            } => (1, question, detail, yes, no, default),
             Prompt::Choose {
                 title,
                 options,
                 default,
+                cancel: offered,
             } => {
-                ui.set_prompt_title(title.into());
-                ui.set_prompt_options(list(&options));
-                ui.set_prompt_default_index(default as i32);
-                ui.set_prompt_kind(2);
+                let options: Vec<SharedString> = options.iter().map(Into::into).collect();
+                ui.set_prompt_options(ModelRc::new(VecModel::from(options)));
+                ui.set_prompt_index(default as i32);
+                (
+                    2,
+                    title,
+                    String::new(),
+                    "OK".into(),
+                    cancel(offered).into(),
+                    true,
+                )
             }
-            Prompt::Input { prompt, default } => {
-                ui.set_prompt_title(prompt.into());
-                ui.set_prompt_default_text(default.into());
-                ui.set_prompt_kind(3);
+            Prompt::Input {
+                prompt,
+                detail,
+                default,
+                cancel: offered,
+            } => {
+                ui.set_prompt_text(default.into());
+                (3, prompt, detail, "OK".into(), cancel(offered).into(), true)
             }
             Prompt::Select {
                 title,
@@ -230,37 +240,62 @@ impl App {
                     })
                     .collect();
                 self.select = selected;
-                ui.set_prompt_title(title.into());
                 ui.set_prompt_items(ModelRc::new(VecModel::from(rows)));
-                ui.set_prompt_kind(4);
+                (4, title, String::new(), "OK".into(), String::new(), true)
             }
-        }
+        };
+        ui.set_prompt_title(title.into());
+        ui.set_prompt_detail(detail.into());
+        ui.set_prompt_context(context.into());
+        ui.set_prompt_ok(ok.into());
+        ui.set_prompt_cancel(no.into());
+        ui.set_prompt_default_ok(default_ok);
+        ui.set_prompt_stoppable(self.local.is_none());
+        ui.set_prompt_kind(kind);
+        ui.invoke_show_prompt();
+    }
+
+    fn close_prompt(&mut self, ui: &AppWindow) {
+        ui.invoke_hide_prompt();
+        ui.set_prompt_kind(0);
     }
 
     fn answer(&mut self, ui: &AppWindow, answer: Answer) {
-        ui.set_prompt_kind(0);
+        self.close_prompt(ui);
         match self.local.take() {
             Some(Local::Stop) if answer == Answer::Bool(true) => stop_everything(),
-            Some(Local::Stop) => {}
+            // The job's question was put aside for this one, and is still open.
+            Some(Local::Stop) => {
+                if let Some((prompt, context)) = self.asked.clone() {
+                    self.prompt(ui, prompt, &context);
+                }
+            }
             None => {
+                self.asked = None;
                 self.replies.answer(answer);
             }
         }
     }
 
     fn ask_to_stop(&mut self, ui: &AppWindow) {
-        // A job's own question comes first, it is already waiting.
-        if ui.get_prompt_kind() != 0 {
+        if self.local.is_some() {
             return;
         }
+        // The ticks made so far come back with the job's question.
+        if let Some((Prompt::Select { selected, .. }, _)) = &mut self.asked {
+            selected.clone_from(&self.select);
+        }
         self.local = Some(Local::Stop);
-        ui.set_prompt_context("".into());
         self.prompt(
             ui,
             Prompt::Confirm {
-                question: "Stop the running job? lsu-gui closes, and what the job started is ended. An install or update stopped half way may need to be run again.".to_owned(),
+                question: "Stop the running job?".to_owned(),
+                detail: "lsu-gui closes, and what the job started is ended. An install or update stopped half way may need to be run again.".to_owned(),
+                yes: "Stop and close".to_owned(),
+                no: "Keep running".to_owned(),
                 default: false,
             },
+            "",
         );
     }
 
@@ -324,9 +359,9 @@ impl App {
         self.push(Some(finish.level), &finish.text);
         ui.set_job_state(finish.state);
         ui.set_busy(false);
-        if self.local.take().is_some() {
-            ui.set_prompt_kind(0);
-        }
+        self.local = None;
+        self.asked = None;
+        self.close_prompt(ui);
         self.refresh_facts(ui);
         // Any job may have saved or removed shortcuts.
         self.load_apps(ui);
@@ -535,7 +570,7 @@ fn connect(ui: &AppWindow) {
 
     ui.on_answer_bool(|yes| with_app(|app, ui| app.answer(ui, Answer::Bool(yes))));
     ui.on_answer_index(|index| {
-        let answer = usize::try_from(index).map_or(Answer::Default, Answer::Index);
+        let answer = usize::try_from(index).map_or(Answer::Cancelled, Answer::Index);
         with_app(|app, ui| app.answer(ui, answer));
     });
     ui.on_answer_text(|text| {
@@ -547,7 +582,7 @@ fn connect(ui: &AppWindow) {
             app.answer(ui, Answer::Flags(flags));
         });
     });
-    ui.on_answer_default(|| with_app(|app, ui| app.answer(ui, Answer::Default)));
+    ui.on_answer_cancel(|| with_app(|app, ui| app.answer(ui, Answer::Cancelled)));
     ui.on_select_toggled(|index, checked| {
         with_app(|app, _| {
             if let Some(flag) = usize::try_from(index)
@@ -603,6 +638,7 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
             apps: Vec::new(),
             load: 0,
             local: None,
+            asked: None,
             select: Vec::new(),
             recent: Vec::new(),
             back_to: 0,
@@ -614,9 +650,35 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
         app.load_plugins(ui);
     });
 
+    #[cfg(debug_assertions)]
+    show_test_dialog();
+
     let result = ui.run();
     APP.with(|app| app.borrow_mut().take());
     result
+}
+
+/// Opens a dialog no job of a stub install reaches, to look at it in a debug build.
+#[cfg(debug_assertions)]
+fn show_test_dialog() {
+    if std::env::var_os("LSU_GUI_SHOW_SELECT").is_none() {
+        return;
+    }
+    let item = |label: &str, status: &str, description: &str| {
+        (label.to_owned(), status.to_owned(), description.to_owned())
+    };
+    let prompt = Prompt::Select {
+        title: "Programs to install".to_owned(),
+        items: vec![
+            item("SimHub", "9.7.2", "Dashboards, bass shakers and wind"),
+            item("CrewChief", "not installed", "A spotter and race engineer"),
+            item("Pit House", "not installed", "Settings for Moza hardware"),
+        ],
+        selected: vec![true, false, true],
+    };
+    slint::Timer::single_shot(Duration::from_millis(300), move || {
+        with_app(|app, ui| app.event(ui, Event::Prompt(prompt)));
+    });
 }
 
 fn main() -> ExitCode {

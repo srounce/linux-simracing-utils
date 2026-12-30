@@ -16,16 +16,26 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub enum Prompt {
     Confirm {
         question: String,
+        /// What going ahead does, when the question alone does not say.
+        detail: String,
+        /// The label of the button for each answer.
+        yes: String,
+        no: String,
         default: bool,
     },
     Choose {
         title: String,
         options: Vec<String>,
         default: usize,
+        /// Whether the dialog has a Cancel button.
+        cancel: bool,
     },
     Input {
         prompt: String,
+        /// What to type, when the prompt alone does not say.
+        detail: String,
         default: String,
+        cancel: bool,
     },
     Select {
         title: String,
@@ -40,8 +50,22 @@ pub enum Answer {
     Index(usize),
     Text(String),
     Flags(Vec<bool>),
-    /// The user dismissed the question, which takes its default.
-    Default,
+    /// The user cancelled a question that offers that.
+    Cancelled,
+}
+
+/// Questions the window words itself. Unlike the core's, they name their
+/// buttons and can be cancelled.
+pub trait Ask: Frontend {
+    /// Asks before doing something. `yes` labels the button that goes ahead,
+    /// and Cancel is the default.
+    fn decide(&self, question: &str, detail: &str, yes: &str) -> bool;
+
+    /// The index of the option picked, or `None` when cancelled.
+    fn pick(&self, title: &str, options: &[String]) -> Option<usize>;
+
+    /// The text typed, or `None` when cancelled. `detail` says what to type.
+    fn text(&self, prompt: &str, detail: &str, default: &str) -> Option<String>;
 }
 
 /// What a job tells the window.
@@ -96,7 +120,46 @@ impl<S: Sink> Bridge<S> {
         let (tx, rx) = mpsc::channel();
         *lock(&self.replies.0) = Some(tx);
         self.sink.send(Event::Prompt(prompt));
-        rx.recv().unwrap_or(Answer::Default)
+        rx.recv().unwrap_or(Answer::Cancelled)
+    }
+}
+
+impl<S: Sink> Ask for Bridge<S> {
+    fn decide(&self, question: &str, detail: &str, yes: &str) -> bool {
+        let prompt = Prompt::Confirm {
+            question: question.to_owned(),
+            detail: detail.to_owned(),
+            yes: yes.to_owned(),
+            no: "Cancel".to_owned(),
+            default: false,
+        };
+        self.ask(prompt) == Answer::Bool(true)
+    }
+
+    fn pick(&self, title: &str, options: &[String]) -> Option<usize> {
+        let prompt = Prompt::Choose {
+            title: title.to_owned(),
+            options: options.to_vec(),
+            default: 0,
+            cancel: true,
+        };
+        match self.ask(prompt) {
+            Answer::Index(index) if index < options.len() => Some(index),
+            _ => None,
+        }
+    }
+
+    fn text(&self, prompt: &str, detail: &str, default: &str) -> Option<String> {
+        let ask = Prompt::Input {
+            prompt: prompt.to_owned(),
+            detail: detail.to_owned(),
+            default: default.to_owned(),
+            cancel: true,
+        };
+        match self.ask(ask) {
+            Answer::Text(text) => Some(text),
+            _ => None,
+        }
     }
 }
 
@@ -108,6 +171,9 @@ impl<S: Sink> Frontend for Bridge<S> {
     fn confirm(&self, question: &str, default: bool) -> bool {
         let prompt = Prompt::Confirm {
             question: question.to_owned(),
+            detail: String::new(),
+            yes: "Yes".to_owned(),
+            no: "No".to_owned(),
             default,
         };
         match self.ask(prompt) {
@@ -121,6 +187,7 @@ impl<S: Sink> Frontend for Bridge<S> {
             title: title.to_owned(),
             options: options.to_vec(),
             default,
+            cancel: false,
         };
         match self.ask(prompt) {
             Answer::Index(index) if index < options.len() => index,
@@ -131,7 +198,9 @@ impl<S: Sink> Frontend for Bridge<S> {
     fn input(&self, prompt: &str, default: &str) -> Option<String> {
         let ask = Prompt::Input {
             prompt: prompt.to_owned(),
+            detail: String::new(),
             default: default.to_owned(),
+            cancel: false,
         };
         Some(match self.ask(ask) {
             Answer::Text(text) if !text.is_empty() => text,
@@ -210,6 +279,20 @@ impl Frontend for Quiet {
     fn output(&self, _line: &str) {}
 
     fn progress(&self, _text: &str, _current: Option<u64>, _total: Option<u64>) {}
+}
+
+impl Ask for Quiet {
+    fn decide(&self, _question: &str, _detail: &str, _yes: &str) -> bool {
+        false
+    }
+
+    fn pick(&self, _title: &str, _options: &[String]) -> Option<usize> {
+        None
+    }
+
+    fn text(&self, _prompt: &str, _detail: &str, _default: &str) -> Option<String> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -298,11 +381,11 @@ mod tests {
     }
 
     #[test]
-    fn a_dismissed_or_bad_answer_is_the_default() {
+    fn a_bad_answer_is_the_default() {
         let (ui, _) = bridge(vec![
-            Answer::Default,
+            Answer::Cancelled,
             Answer::Index(9),
-            Answer::Default,
+            Answer::Cancelled,
             Answer::Text(String::new()),
             Answer::Flags(vec![true]),
         ]);
@@ -323,6 +406,70 @@ mod tests {
     }
 
     #[test]
+    fn the_windows_own_questions_name_their_buttons_and_can_be_cancelled() {
+        let (ui, events) = bridge(vec![
+            Answer::Bool(true),
+            Answer::Bool(false),
+            Answer::Index(1),
+            Answer::Cancelled,
+            Answer::Text(String::new()),
+            Answer::Cancelled,
+        ]);
+        assert!(ui.decide("Remove x?", "It is deleted.", "Remove"));
+        assert!(!ui.decide("Remove x?", "", "Remove"));
+        let options = ["a".to_owned(), "b".to_owned()];
+        assert_eq!(ui.pick("Which?", &options), Some(1));
+        assert_eq!(ui.pick("Which?", &options), None);
+        assert_eq!(ui.text("Arguments", "", "x").as_deref(), Some(""));
+        assert_eq!(ui.text("Arguments", "", "x"), None);
+
+        let events = lock(&events);
+        assert_eq!(
+            events[0],
+            Event::Prompt(Prompt::Confirm {
+                question: "Remove x?".into(),
+                detail: "It is deleted.".into(),
+                yes: "Remove".into(),
+                no: "Cancel".into(),
+                default: false,
+            })
+        );
+        assert!(matches!(
+            events[2],
+            Event::Prompt(Prompt::Choose { cancel: true, .. })
+        ));
+        assert!(matches!(
+            events[4],
+            Event::Prompt(Prompt::Input { cancel: true, .. })
+        ));
+    }
+
+    #[test]
+    fn the_cores_questions_cannot_be_cancelled() {
+        let (ui, events) = bridge(vec![
+            Answer::Bool(false),
+            Answer::Index(0),
+            Answer::Text("t".into()),
+        ]);
+        ui.confirm("Sure?", true);
+        ui.choose("Which?", &["a".to_owned()], 0);
+        ui.input("Name", "x");
+        let events = lock(&events);
+        assert!(matches!(
+            &events[0],
+            Event::Prompt(Prompt::Confirm { yes, no, default: true, .. }) if yes == "Yes" && no == "No"
+        ));
+        assert!(matches!(
+            events[1],
+            Event::Prompt(Prompt::Choose { cancel: false, .. })
+        ));
+        assert!(matches!(
+            events[2],
+            Event::Prompt(Prompt::Input { cancel: false, .. })
+        ));
+    }
+
+    #[test]
     fn a_window_that_is_gone_answers_with_the_default() {
         struct Gone(Replies);
         impl Sink for Gone {
@@ -333,6 +480,8 @@ mod tests {
         let replies = Replies::default();
         let ui = Bridge::new(Gone(replies.clone()), replies.clone());
         assert!(!ui.confirm("Sure?", false));
+        assert!(!ui.decide("Remove x?", "", "Remove"));
+        assert_eq!(ui.pick("Which?", &["a".to_owned()]), None);
         assert!(!replies.answer(Answer::Bool(true)));
     }
 }

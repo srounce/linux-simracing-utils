@@ -12,7 +12,7 @@ use lsu_core::layout::{self, Choice, Kind};
 use lsu_core::plugins::{Plugins, Refresh, Row, Source};
 use lsu_core::{action, apps, hidraw, install, migrate, run, self_update, session};
 
-use crate::bridge::{lock, Quiet};
+use crate::bridge::{lock, Ask, Quiet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -169,14 +169,14 @@ pub fn words(text: &str) -> Vec<String> {
     words
 }
 
-/// An answer the user typed, or `None` when they left it empty.
-fn typed(ui: &dyn Frontend, prompt: &str) -> Option<String> {
-    ui.input(prompt, "")
+/// An answer the user typed, or `None` when they cancelled or left it empty.
+fn typed(ui: &impl Ask, prompt: &str, detail: &str) -> Option<String> {
+    ui.text(prompt, detail, "")
         .map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty())
 }
 
-fn install(env: &Env, ui: &dyn Frontend) -> Outcome {
+fn install(env: &Env, ui: &impl Ask) -> Outcome {
     let (layout, choice) = layout::resolve(env.target().as_deref())?;
     // Without lsu on PATH the folder is the user's to pick, once.
     if choice == Choice::DefaultPortable {
@@ -184,7 +184,11 @@ fn install(env: &Env, ui: &dyn Frontend) -> Outcome {
         let dir = if layout.is_install() || env.unattended {
             default
         } else {
-            ui.input("Install directory", &default).unwrap_or(default)
+            match ui.text("Install directory", "", &default) {
+                Some(dir) if !dir.trim().is_empty() => dir,
+                Some(_) => default,
+                None => return Ok(None),
+            }
         };
         *lock(&env.target) = Some(layout::normalise_target(Path::new(&dir))?);
     }
@@ -200,10 +204,11 @@ fn install(env: &Env, ui: &dyn Frontend) -> Outcome {
     Ok(Some(ok))
 }
 
-fn add_source(env: &Env, ui: &dyn Frontend) -> Outcome {
+fn add_source(env: &Env, ui: &impl Ask) -> Outcome {
     let Some(source) = typed(
         ui,
-        "Plugin source: a git URL (with #branch-or-tag if wanted), the URL or path of a .tar.gz, .tar.xz or .zip, or the path of a folder",
+        "Plugin source",
+        "A git URL (with #branch-or-tag if wanted), the URL or path of a .tar.gz, .tar.xz or .zip, or the path of a folder.",
     ) else {
         return Ok(None);
     };
@@ -221,22 +226,50 @@ fn add_source(env: &Env, ui: &dyn Frontend) -> Outcome {
     action::run(env.options(), command, ui).map(Some)
 }
 
-fn remove(env: &Env, ui: &dyn Frontend, name: String, label: &str) -> Outcome {
-    let options = [
-        "Cancel".to_owned(),
-        format!("Remove {label}"),
-        format!("Remove {label} even if its remove step fails"),
-    ];
-    let force = match ui.choose(&format!("Remove the {label} plugin?"), &options, 0) {
-        1 => false,
-        2 => true,
-        _ => return Ok(None),
+/// The core's hint that a failed remove would go through when forced.
+const FORCE_HINT: &str = "--force removes the plugin regardless.";
+
+/// The question to ask after a remove failed with `error`, when forcing it
+/// would help.
+fn force_question(error: &str, label: &str) -> Option<String> {
+    if !error.contains(FORCE_HINT) {
+        return None;
+    }
+    Some(if error.contains("remove step failed") {
+        format!("The remove step of {label} failed. Delete the plugin anyway?")
+    } else {
+        format!("{label} cannot run its remove step. Delete the plugin anyway?")
+    })
+}
+
+/// Asks, then removes with `run`, which is told whether to force it. Forcing
+/// is offered only once a remove has failed.
+fn remove(ui: &impl Ask, label: &str, run: impl Fn(bool) -> Result<bool>) -> Outcome {
+    if !ui.decide(
+        &format!("Remove {label}?"),
+        "Its remove step runs first, then the plugin is deleted.",
+        "Remove",
+    ) {
+        return Ok(None);
+    }
+    let err = match run(false) {
+        Ok(removed) => return Ok(Some(removed)),
+        Err(err) => err,
     };
-    let command = action::Command::Remove {
-        plugin: name,
-        force,
+    let text = format!("{err:#}");
+    let Some(question) = force_question(&text, label) else {
+        return Err(err);
     };
-    action::run(env.options(), command, ui).map(Some)
+    ui.message(Level::Error, &text.replace(&format!(" {FORCE_HINT}"), ""));
+    if ui.decide(
+        &question,
+        "What it installed in the Wine prefix may stay behind.",
+        "Delete anyway",
+    ) {
+        run(true).map(Some)
+    } else {
+        Ok(Some(false))
+    }
 }
 
 fn start_wine(env: &Env, ui: &dyn Frontend, args: &[String]) -> Outcome {
@@ -269,18 +302,21 @@ fn start_app(env: &Env, ui: &dyn Frontend, name: &str) -> Outcome {
     Ok(Some(true))
 }
 
-fn hidraw_job(env: &Env, ui: &dyn Frontend, action: &Action) -> Outcome {
+fn hidraw_job(env: &Env, ui: &impl Ask, action: &Action) -> Outcome {
     let layout = session::installed(env.target().as_deref())?;
     let session = session::open(layout, ui, env.unattended, env.debug)?;
     let ctx = &session.ctx;
 
     let (change, vid, pid) = match action {
         Action::HidrawAdd => {
-            let Some(vid) = typed(ui, "Vendor ID, 4 hex digits as lsusb shows them, e.g. 1209")
-            else {
+            let Some(vid) = typed(
+                ui,
+                "Vendor ID",
+                "4 hex digits as lsusb shows them, for example 1209.",
+            ) else {
                 return Ok(None);
             };
-            let Some(pid) = typed(ui, "Product ID, e.g. ffb0") else {
+            let Some(pid) = typed(ui, "Product ID", "For example ffb0.") else {
                 return Ok(None);
             };
             (hidraw::Action::Add, vid, pid)
@@ -295,11 +331,8 @@ fn hidraw_job(env: &Env, ui: &dyn Frontend, action: &Action) -> Outcome {
                 ui.message(Level::Plain, &devices.join("\n"));
                 return Ok(Some(true));
             }
-            let mut options = vec!["Cancel".to_owned()];
-            options.extend(devices.iter().cloned());
-            let picked = ui.choose("Remove which device?", &options, 0);
-            let Some((vid, pid)) = picked
-                .checked_sub(1)
+            let Some((vid, pid)) = ui
+                .pick("Remove which device?", &devices)
                 .and_then(|i| devices.get(i))
                 .and_then(|device| device.split_once(':'))
             else {
@@ -312,7 +345,7 @@ fn hidraw_job(env: &Env, ui: &dyn Frontend, action: &Action) -> Outcome {
     Ok(Some(true))
 }
 
-pub fn run_action(action: Action, env: &Env, ui: &dyn Frontend) -> Outcome {
+pub fn run_action(action: Action, env: &Env, ui: &impl Ask) -> Outcome {
     let plugins = |command| action::run(env.options(), command, ui).map(Some);
     match action {
         Action::Install => install(env, ui),
@@ -325,21 +358,26 @@ pub fn run_action(action: Action, env: &Env, ui: &dyn Frontend) -> Outcome {
         Action::PluginUpdate { name } => plugins(action::Command::Update {
             plugins: name.into_iter().collect(),
         }),
-        Action::PluginMove { base } => match typed(ui, "Branch or tag to move to") {
+        Action::PluginMove { base } => match typed(ui, "Branch or tag to move to", "") {
             Some(reference) => plugins(action::Command::Update {
                 plugins: vec![format!("{base}#{reference}")],
             }),
             None => Ok(None),
         },
-        Action::PluginRemove { name, label } => remove(env, ui, name, &label),
+        Action::PluginRemove { name, label } => remove(ui, &label, |force| {
+            let plugin = name.clone();
+            action::run(env.options(), action::Command::Remove { plugin, force }, ui)
+        }),
         Action::PluginDo {
             name,
             action,
             ask_args,
         } => {
             let args = if ask_args {
-                let prompt = format!("Arguments for {action}");
-                words(&ui.input(&prompt, "").unwrap_or_default())
+                match ui.text(&format!("Arguments for {action}"), "", "") {
+                    Some(line) => words(&line),
+                    None => return Ok(None),
+                }
             } else {
                 Vec::new()
             };
@@ -352,7 +390,7 @@ pub fn run_action(action: Action, env: &Env, ui: &dyn Frontend) -> Outcome {
         Action::AppStart { name } => start_app(env, ui, &name),
         Action::WineProgram(args) => start_wine(env, ui, &args),
         Action::WineCommand => {
-            let line = typed(ui, "Wine command line, e.g. notepad or control");
+            let line = typed(ui, "Wine command line", "For example notepad or control.");
             match line.map(|line| words(&line)) {
                 Some(args) if !args.is_empty() => start_wine(env, ui, &args),
                 _ => Ok(None),
@@ -360,9 +398,10 @@ pub fn run_action(action: Action, env: &Env, ui: &dyn Frontend) -> Outcome {
         }
         Action::StopWineserver => {
             let layout = session::installed(env.target().as_deref())?;
-            if !ui.confirm(
-                "Stop the wineserver? This ends every program running in the prefix.",
-                false,
+            if !ui.decide(
+                "Stop the wineserver?",
+                "This ends every program running in the prefix.",
+                "Stop",
             ) {
                 return Ok(None);
             }
@@ -515,6 +554,158 @@ mod tests {
         assert!(!Action::StopWineserver.needs_lsu());
         assert!(!Action::SelfUpdate { check: true }.needs_lsu());
         assert!(!Action::HidrawList.changes_plugins());
+    }
+
+    /// Answers each `decide` with the next answer given, and keeps what it
+    /// was asked and told.
+    #[derive(Default)]
+    struct Script {
+        answers: Mutex<Vec<bool>>,
+        asked: Mutex<Vec<String>>,
+        said: Mutex<Vec<String>>,
+    }
+
+    impl Script {
+        fn answering(answers: &[bool]) -> Self {
+            Self {
+                answers: Mutex::new(answers.to_vec()),
+                ..Self::default()
+            }
+        }
+    }
+
+    impl Frontend for Script {
+        fn message(&self, _level: Level, text: &str) {
+            lock(&self.said).push(text.to_owned());
+        }
+
+        fn confirm(&self, _question: &str, default: bool) -> bool {
+            default
+        }
+
+        fn choose(&self, _title: &str, _options: &[String], default: usize) -> usize {
+            default
+        }
+
+        fn input(&self, _prompt: &str, _default: &str) -> Option<String> {
+            None
+        }
+
+        fn select(
+            &self,
+            _title: &str,
+            _items: &[lsu_core::frontend::SelectItem],
+            selected: Vec<bool>,
+        ) -> Vec<bool> {
+            selected
+        }
+
+        fn summary(&self, _rows: &[lsu_core::frontend::SummaryRow]) {}
+
+        fn output(&self, _line: &str) {}
+
+        fn progress(&self, _text: &str, _current: Option<u64>, _total: Option<u64>) {}
+    }
+
+    impl Ask for Script {
+        fn decide(&self, question: &str, _detail: &str, yes: &str) -> bool {
+            lock(&self.asked).push(format!("{question} [{yes}]"));
+            lock(&self.answers).remove(0)
+        }
+
+        fn pick(&self, _title: &str, _options: &[String]) -> Option<usize> {
+            None
+        }
+
+        fn text(&self, _prompt: &str, _detail: &str, _default: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// Runs `remove` on a plugin whose unforced remove gives `first`. Gives
+    /// the outcome and the `force` of each remove that ran.
+    fn removing(ui: &Script, first: fn() -> Result<bool>) -> (Outcome, Vec<bool>) {
+        let runs = Mutex::new(Vec::new());
+        let outcome = remove(ui, "Demo", |force| {
+            lock(&runs).push(force);
+            if force {
+                Ok(true)
+            } else {
+                first()
+            }
+        });
+        let runs = lock(&runs).clone();
+        (outcome, runs)
+    }
+
+    fn step_failed() -> Result<bool> {
+        Err(anyhow::anyhow!(
+            "Demo's remove step failed (exit 1), see install.log. Nothing was removed. {FORCE_HINT}"
+        ))
+    }
+
+    #[test]
+    fn a_remove_is_confirmed_first() {
+        let ui = Script::answering(&[false]);
+        let (outcome, runs) = removing(&ui, || Ok(true));
+        assert_eq!(outcome.unwrap(), None);
+        assert!(runs.is_empty());
+        assert_eq!(*lock(&ui.asked), ["Remove Demo? [Remove]"]);
+
+        let ui = Script::answering(&[true]);
+        let (outcome, runs) = removing(&ui, || Ok(true));
+        assert_eq!(outcome.unwrap(), Some(true));
+        assert_eq!(runs, [false]);
+        assert_eq!(lock(&ui.asked).len(), 1);
+    }
+
+    #[test]
+    fn forcing_is_offered_only_after_a_remove_failed() {
+        let ui = Script::answering(&[true, true]);
+        let (outcome, runs) = removing(&ui, step_failed);
+        assert_eq!(outcome.unwrap(), Some(true));
+        assert_eq!(runs, [false, true]);
+        assert_eq!(
+            lock(&ui.asked)[1],
+            "The remove step of Demo failed. Delete the plugin anyway? [Delete anyway]"
+        );
+        // The log gets the failure without the hint at a command line flag.
+        assert_eq!(
+            *lock(&ui.said),
+            ["Demo's remove step failed (exit 1), see install.log. Nothing was removed."]
+        );
+
+        // Declining leaves the plugin, and the job counts as failed.
+        let ui = Script::answering(&[true, false]);
+        let (outcome, runs) = removing(&ui, step_failed);
+        assert_eq!(outcome.unwrap(), Some(false));
+        assert_eq!(runs, [false]);
+    }
+
+    #[test]
+    fn a_failure_that_forcing_does_not_fix_is_not_asked_about() {
+        let ui = Script::answering(&[true]);
+        let (outcome, runs) = removing(&ui, || {
+            Err(anyhow::anyhow!("demo is needed by other. Remove it first."))
+        });
+        assert!(outcome.unwrap_err().to_string().contains("needed by"));
+        assert_eq!(runs, [false]);
+        assert_eq!(lock(&ui.asked).len(), 1);
+
+        assert!(force_question("anything else", "Demo").is_none());
+        let unreadable = format!("The fetched copy of demo cannot be read. {FORCE_HINT}");
+        assert_eq!(
+            force_question(&unreadable, "Demo").unwrap(),
+            "Demo cannot run its remove step. Delete the plugin anyway?"
+        );
+    }
+
+    /// The follow-up depends on how the core words these two failures.
+    #[test]
+    fn the_core_still_words_a_forcible_failure_this_way() {
+        let core = include_str!("../../lsu-core/src/plugins/mod.rs");
+        assert_eq!(core.matches(FORCE_HINT).count(), 2);
+        assert!(core.contains("remove step failed (exit {code})"));
     }
 
     fn env(dir: &Path) -> Env {
