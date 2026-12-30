@@ -19,7 +19,7 @@ No system Wine, winetricks or cabextract is needed. `lsu` installs its own copy 
 curl -fsSL https://raw.githubusercontent.com/srounce/linux-simracing-utils/master/install.sh | bash
 ```
 
-This downloads `lsu` and `lsu-tui` to `~/.local/bin`, checks them against the release's `SHA256SUMS` and runs `lsu install`. It depends on a tagged release, and none has been published yet. Until one is, build from source or use the flake.
+This downloads `lsu`, `lsu-tui` and `lsu-gui` to `~/.local/bin`, checks them against the release's `SHA256SUMS` and runs `lsu install`. Where `lsu-gui` cannot start it says so and installs the other two. It depends on a tagged release, and none has been published yet. Until one is, build from source or use the flake.
 
 With nix:
 
@@ -36,7 +36,7 @@ nix develop -c cargo build --release
 ./target/release/lsu install
 ```
 
-All three give you both `lsu` and `lsu-tui`.
+These two give you `lsu` and `lsu-tui`. For `lsu-gui` see [below](#lsu-gui-experimental).
 
 `lsu install` sets up Wine, winetricks, the prefix and Winecarte. It asks which Wine channel to follow (see [Wine channel](#wine-channel)). Programs are added afterwards:
 
@@ -62,7 +62,9 @@ It needs a terminal, and the `lsu` program next to it or on PATH, because launch
 nix run .#lsu-gui
 ```
 
-`lsu-gui` is the same again as a desktop window, built with [Slint](https://slint.dev). It is a prototype and is not part of releases yet. From a checkout without the flake package, `nix develop -c cargo run -p lsu-gui` builds and starts it. Like `lsu-tui` it needs `lsu` next to it or on PATH, and takes `--target-dir` and `--plugin-index`. Its Apps page starts the programs in the prefix.
+`lsu-gui` is the same again as a desktop window, built with [Slint](https://slint.dev). It is a prototype. From a checkout without the flake package, `nix develop -c cargo run -p lsu-gui` builds and starts it. Like `lsu-tui` it needs `lsu` next to it or on PATH, and takes `--target-dir` and `--plugin-index`. Its Apps page starts the programs in the prefix.
+
+The `lsu-gui` in releases needs glibc 2.35 or newer, fontconfig, libxkbcommon and the client libraries of Wayland (libwayland-client) or X11 (libX11, libxcb, libXcursor, libXi, libxkbcommon-x11).
 
 ## Using the programs
 
@@ -91,7 +93,7 @@ lsu hidraw add <vid> <pid>       # expose a USB device to Wine through hidraw in
 lsu hidraw remove <vid> <pid>
 lsu fix launchers                # write missing launchers and repoint all of this install's launchers
 lsu fix migrate                  # move a portable install into the XDG directories
-lsu self-update [--check]        # replace lsu, and lsu-tui next to it, with the newest release
+lsu self-update [--check]        # replace lsu, and lsu-tui and lsu-gui next to it, with the newest release
 ```
 
 Every command takes `--target-dir DIR` to work on a portable install.
