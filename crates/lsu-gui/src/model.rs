@@ -96,14 +96,30 @@ pub fn line_kind(level: Option<Level>) -> i32 {
     }
 }
 
-/// What starts a log line in place of a colour, which the log cannot show.
-pub fn line_mark(level: Option<Level>) -> &'static str {
-    match level {
-        Some(Level::Success) => "✓ ",
-        Some(Level::Warn) => "! ",
-        Some(Level::Error) => "✗ ",
-        _ => "",
+/// The log as runs of lines of one kind, each run one piece of text. Joined
+/// by newlines the runs give the log back, so an empty line goes with the
+/// run after it and no run ends in one.
+pub fn blocks<'a>(lines: impl Iterator<Item = (i32, &'a str)>) -> Vec<(i32, String)> {
+    let mut blocks: Vec<(i32, String)> = Vec::new();
+    let mut empty = 0;
+    for (kind, line) in lines {
+        if line.is_empty() {
+            empty += 1;
+            continue;
+        }
+        match blocks.last_mut() {
+            Some((last, text)) if *last == kind => {
+                text.push_str(&"\n".repeat(empty + 1));
+                text.push_str(line);
+            }
+            _ => blocks.push((kind, "\n".repeat(empty) + line)),
+        }
+        empty = 0;
     }
+    if let Some((_, text)) = blocks.last_mut() {
+        text.push_str(&"\n".repeat(empty));
+    }
+    blocks
 }
 
 /// Progress as a fraction, when the step says how far along it is.
@@ -217,5 +233,30 @@ mod tests {
         assert_eq!(clean("a\tb\u{7}"), "a    b");
         assert_eq!(line_kind(None), 6);
         assert_eq!(line_kind(Some(Level::Error)), 4);
+    }
+
+    #[test]
+    fn blocks_join_back_into_the_log() {
+        let lines = [
+            (1, "a"),
+            (1, "b"),
+            (5, ""),
+            (5, "Head"),
+            (6, "x"),
+            (6, ""),
+            (6, "y"),
+        ];
+        let blocks = blocks(lines.into_iter());
+        assert_eq!(
+            blocks,
+            [
+                (1, "a\nb".to_owned()),
+                (5, "\nHead".to_owned()),
+                (6, "x\n\ny".to_owned())
+            ]
+        );
+        let joined: Vec<&str> = blocks.iter().map(|(_, text)| text.as_str()).collect();
+        let log: Vec<&str> = lines.iter().map(|(_, line)| *line).collect();
+        assert_eq!(joined.join("\n"), log.join("\n"));
     }
 }

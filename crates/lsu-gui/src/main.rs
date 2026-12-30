@@ -60,7 +60,7 @@ struct App {
     ui: slint::Weak<AppWindow>,
     env: Env,
     replies: Replies,
-    log: VecDeque<String>,
+    log: VecDeque<(i32, String)>,
     /// Whether the log has lines the window does not show yet.
     log_stale: bool,
     /// The plugin list as the core gave it, and as it is shown.
@@ -120,15 +120,14 @@ fn list(texts: &[String]) -> ModelRc<StandardListViewItem> {
 impl App {
     fn push(&mut self, level: Option<Level>, text: &str) {
         if level == Some(Level::Heading) && !self.log.is_empty() {
-            self.log.push_back(String::new());
+            self.log.push_back((model::line_kind(level), String::new()));
         }
         for line in text.lines() {
             let line = model::clean(line);
             if level.is_some_and(|l| l != Level::Heading) && !line.is_empty() {
                 self.recent.push(line.clone());
             }
-            self.log
-                .push_back(format!("{}{line}", model::line_mark(level)));
+            self.log.push_back((model::line_kind(level), line));
         }
         let old = self.recent.len().saturating_sub(CONTEXT_LINES);
         self.recent.drain(..old);
@@ -140,8 +139,17 @@ impl App {
     /// Laying out the whole log is too slow to do for every line.
     fn show_log(&mut self, ui: &AppWindow) {
         if std::mem::take(&mut self.log_stale) {
-            let lines: Vec<&str> = self.log.iter().map(String::as_str).collect();
+            let lines: Vec<&str> = self.log.iter().map(|(_, line)| line.as_str()).collect();
             ui.set_log_text(lines.join("\n").into());
+            let blocks = model::blocks(self.log.iter().map(|(kind, line)| (*kind, line.as_str())));
+            let blocks: Vec<LogBlock> = blocks
+                .into_iter()
+                .map(|(kind, text)| LogBlock {
+                    text: text.into(),
+                    kind,
+                })
+                .collect();
+            ui.set_log(ModelRc::new(VecModel::from(blocks)));
             ui.invoke_log_appended();
         }
     }
@@ -290,6 +298,7 @@ impl App {
         self.log.clear();
         self.log_stale = false;
         ui.set_log_text("".into());
+        ui.set_log(ModelRc::default());
         ui.set_summary(ModelRc::default());
         ui.set_progress_text("".into());
         ui.set_progress_known(false);
