@@ -141,15 +141,15 @@ impl App {
         if std::mem::take(&mut self.log_stale) {
             let lines: Vec<&str> = self.log.iter().map(|(_, line)| line.as_str()).collect();
             ui.set_log_text(lines.join("\n").into());
-            let blocks = model::blocks(self.log.iter().map(|(kind, line)| (*kind, line.as_str())));
-            let blocks: Vec<LogBlock> = blocks
-                .into_iter()
-                .map(|(kind, text)| LogBlock {
-                    text: text.into(),
-                    kind,
-                })
+            let markup: Vec<String> = self
+                .log
+                .iter()
+                .map(|(kind, line)| model::markup(*kind, line))
                 .collect();
-            ui.set_log(ModelRc::new(VecModel::from(blocks)));
+            // Every line is escaped, so a failure would be a fault in Slint.
+            let styled = slint::StyledText::from_markdown(&markup.join("\n"))
+                .unwrap_or_else(|_| slint::StyledText::from_plain_text(&lines.join("\n")));
+            ui.set_log(styled);
             ui.invoke_log_appended();
         }
     }
@@ -298,7 +298,7 @@ impl App {
         self.log.clear();
         self.log_stale = false;
         ui.set_log_text("".into());
-        ui.set_log(ModelRc::default());
+        ui.set_log(slint::StyledText::default());
         ui.set_summary(ModelRc::default());
         ui.set_progress_text("".into());
         ui.set_progress_known(false);

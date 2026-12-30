@@ -23,13 +23,6 @@ export struct PluginRow {
     actions: [PluginAction],
 }
 
-// A run of log lines of one kind.
-export struct LogBlock {
-    text: string,
-    // 0 plain, 1 info, 2 success, 3 warning, 4 error, 5 heading, 6 plugin output
-    kind: int,
-}
-
 export struct SummaryLine {
     name: string,
     text: string,
@@ -209,7 +202,7 @@ export component AppWindow inherits Window {
     callback select-toggled(index: int, checked: bool);
 
     in property <string> log-text;
-    in property <[LogBlock]> log;
+    in property <styled-text> log;
 
     public function log-appended() {
         if root.follow {
@@ -789,23 +782,7 @@ export component AppWindow inherits Window {
                             width: parent.width - 16px;
                             height: parent.height - 12px;
                             content-width: self.visible-width;
-                            content-height: max(self.visible-height, log-colours.preferred-height);
-
-                            // The colours. TextInput has one colour, so it is laid
-                            // over this with clear text and gives the selection.
-                            log-colours := VerticalLayout {
-                                x: 0px;
-                                y: 0px;
-                                alignment: start;
-                                width: log-view.visible-width;
-                                height: self.preferred-height;
-                                for block in root.log: Text {
-                                    text: block.text;
-                                    color: Tones.of-line(block.kind);
-                                    font-family: "monospace";
-                                    wrap: word-wrap;
-                                }
-                            }
+                            content-height: max(self.visible-height, log-lines.preferred-height);
 
                             ContextMenuArea {
                                 x: 0px;
@@ -815,37 +792,28 @@ export component AppWindow inherits Window {
                                 Menu {
                                     MenuItem {
                                         title: "Copy";
-                                        enabled: log-input.has-selection;
+                                        enabled: log-lines.has-selection;
                                         activated => {
-                                            log-input.copy();
+                                            log-lines.copy();
                                         }
                                     }
 
                                     MenuItem {
                                         title: "Select All";
                                         activated => {
-                                            log-input.select-all();
+                                            log-lines.select-all();
                                         }
                                     }
                                 }
 
-                                log-input := TextInput {
-                                    text: root.log-text;
-                                    read-only: true;
-                                    single-line: false;
-                                    wrap: word-wrap;
-                                    font-family: "monospace";
-                                    color: transparent;
-                                    selection-foreground-color: Palette.selection-foreground;
-                                    selection-background-color: Palette.selection-background;
-                                    page-height: log-view.visible-height;
-                                    cursor-position-changed(at) => {
-                                        if at.y + log-view.content-y < 0px {
-                                            log-view.content-y = min(0px, -at.y);
-                                        } else if at.y + log-view.content-y > log-view.visible-height - 20px {
-                                            log-view.content-y = max(log-view.visible-height - log-view.content-height, log-view.visible-height - 20px - at.y);
-                                        }
-                                    }
+                                log-lines := StyledText {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: parent.width;
+                                    height: self.preferred-height;
+                                    text: root.log;
+                                    default-font-family: "monospace";
+                                    selectable: true;
                                 }
                             }
                         }

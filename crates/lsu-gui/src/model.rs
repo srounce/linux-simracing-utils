@@ -96,30 +96,38 @@ pub fn line_kind(level: Option<Level>) -> i32 {
     }
 }
 
-/// The log as runs of lines of one kind, each run one piece of text. Joined
-/// by newlines the runs give the log back, so an empty line goes with the
-/// run after it and no run ends in one.
-pub fn blocks<'a>(lines: impl Iterator<Item = (i32, &'a str)>) -> Vec<(i32, String)> {
-    let mut blocks: Vec<(i32, String)> = Vec::new();
-    let mut empty = 0;
-    for (kind, line) in lines {
-        if line.is_empty() {
-            empty += 1;
-            continue;
-        }
-        match blocks.last_mut() {
-            Some((last, text)) if *last == kind => {
-                text.push_str(&"\n".repeat(empty + 1));
-                text.push_str(line);
-            }
-            _ => blocks.push((kind, "\n".repeat(empty) + line)),
-        }
-        empty = 0;
+/// One log line as a line of the markdown that Slint's styled text reads,
+/// in the colour of its kind and with nothing in it read as markup.
+pub fn markup(kind: i32, line: &str) -> String {
+    let text = line.trim_start_matches([' ', '\t']);
+    let mut out = String::with_capacity(line.len() + 40);
+    // Markdown drops spaces that start a line, and an empty line.
+    for space in line[..line.len() - text.len()].chars() {
+        out.push_str(if space == '\t' { "&#9;" } else { "&#32;" });
     }
-    if let Some((_, text)) = blocks.last_mut() {
-        text.push_str(&"\n".repeat(empty));
+    if text.is_empty() {
+        return if out.is_empty() { "&#32;".into() } else { out };
     }
-    blocks
+    let (open, close) = match kind {
+        1 => ("<font color=\"#7cc4ff\">", "</font>"),
+        2 => ("<font color=\"#6ccb5f\">", "</font>"),
+        3 => ("<font color=\"#f2c94c\">", "</font>"),
+        4 => ("<font color=\"#ff8a8a\">", "</font>"),
+        5 => ("**", "**"),
+        6 => ("<font color=\"#9a9a9a\">", "</font>"),
+        _ => ("", ""),
+    };
+    out.push_str(open);
+    for c in text.trim_end().chars() {
+        match c {
+            // Slint's own mark for a value to fill in.
+            '\u{e541}' => {}
+            c if c.is_ascii_punctuation() => out.extend(['\\', c]),
+            c => out.push(c),
+        }
+    }
+    out.push_str(close);
+    out
 }
 
 /// Progress as a fraction, when the step says how far along it is.
@@ -236,27 +244,28 @@ mod tests {
     }
 
     #[test]
-    fn blocks_join_back_into_the_log() {
-        let lines = [
-            (1, "a"),
-            (1, "b"),
-            (5, ""),
-            (5, "Head"),
-            (6, "x"),
-            (6, ""),
-            (6, "y"),
-        ];
-        let blocks = blocks(lines.into_iter());
+    fn markup_keeps_a_line_as_it_is() {
+        assert_eq!(markup(0, ""), "&#32;");
+        assert_eq!(markup(0, "  a  b"), "&#32;&#32;a  b");
+        assert_eq!(markup(5, "Head"), "**Head**");
         assert_eq!(
-            blocks,
-            [
-                (1, "a\nb".to_owned()),
-                (5, "\nHead".to_owned()),
-                (6, "x\n\ny".to_owned())
-            ]
+            markup(4, "1. *x* <y>"),
+            "<font color=\"#ff8a8a\">1\\. \\*x\\* \\<y\\></font>"
         );
-        let joined: Vec<&str> = blocks.iter().map(|(_, text)| text.as_str()).collect();
-        let log: Vec<&str> = lines.iter().map(|(_, line)| *line).collect();
-        assert_eq!(joined.join("\n"), log.join("\n"));
+        let lines = [
+            "- [a](b) `c` # d & e_f",
+            "",
+            "\tg {0}",
+            "> h ~~i~~ \\ 2) ===",
+        ];
+        let md: Vec<String> = lines.iter().map(|line| markup(1, line)).collect();
+        let styled = slint::StyledText::from_markdown(&md.join("\n")).unwrap();
+        let shown = format!("{styled:?}");
+        for line in lines.iter().filter(|line| !line.is_empty()) {
+            assert!(
+                shown.contains(&format!("text: {line:?}")),
+                "{line} in {shown}"
+            );
+        }
     }
 }
