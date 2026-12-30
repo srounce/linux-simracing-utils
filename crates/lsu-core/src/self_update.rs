@@ -1,5 +1,5 @@
 //! `lsu self-update`: replaces the running executable, and the release's
-//! other program when it sits next to it, with the newest release.
+//! other programs that sit next to it, with the newest release.
 
 use std::cmp::Ordering;
 use std::ffi::CString;
@@ -16,8 +16,14 @@ use crate::{net, version};
 
 /// The release asset for the one platform the bundled Wine supports.
 pub const ASSET: &str = "lsu-x86_64-linux";
+/// Releases from before lsu-gui was published do not have this one.
+const GUI_ASSET: &str = "lsu-gui-x86_64-linux";
 /// Each program a release ships, with its asset.
-const PROGRAMS: [(&str, &str); 2] = [("lsu", ASSET), ("lsu-tui", "lsu-tui-x86_64-linux")];
+const PROGRAMS: [(&str, &str); 3] = [
+    ("lsu", ASSET),
+    ("lsu-tui", "lsu-tui-x86_64-linux"),
+    ("lsu-gui", GUI_ASSET),
+];
 const SUMS: &str = "SHA256SUMS";
 pub(crate) const DEFAULT_REPO: &str = "srounce/linux-simracing-utils";
 
@@ -77,13 +83,19 @@ fn replace(new: &Path, sums: &str, exe: &Path) -> Result<()> {
 }
 
 /// The release's programs that sit in `dir`, each with its asset. Whichever
-/// one runs the update, lsu and lsu-tui stay the same version.
+/// one runs the update, they all stay the same version.
 fn programs_in(dir: &Path) -> Vec<(PathBuf, &'static str)> {
     PROGRAMS
         .iter()
         .map(|(name, asset)| (dir.join(name), *asset))
         .filter(|(installed, _)| installed.is_file())
         .collect()
+}
+
+/// Whether the release whose checksums are `sums` ships `asset`. Only
+/// lsu-gui may be absent. The others then fail their checksum.
+fn in_release(asset: &str, sums: &str) -> bool {
+    asset != GUI_ASSET || net::checksum_for(sums, asset).is_some()
 }
 
 /// `Ok(false)` only with `check`, when a newer release exists.
@@ -130,15 +142,22 @@ fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
     // All are fetched before any is replaced.
     let mut fetched = Vec::new();
     for (installed, asset) in programs_in(dir) {
+        if !in_release(asset, &sums) {
+            ui.message(
+                Level::Warn,
+                &format!("{latest} has no lsu-gui, which stays at {current}."),
+            );
+            continue;
+        }
         let new = staging.path().join(asset);
         net::download(&format!("{base}/{asset}"), &new, stop)?;
         net::verify_checksum(&new, &sums, stop)?;
         fetched.push((new, installed));
     }
     if fetched.is_empty() {
-        bail!("Neither lsu nor lsu-tui is in {}.", dir.display());
+        bail!("No lsu program is in {}.", dir.display());
     }
-    // Past this check both are replaced, so they stay the same version.
+    // Past this check all are replaced, so they stay the same version.
     stop.check()?;
     for (new, installed) in &fetched {
         replace(new, &sums, installed)?;
@@ -184,6 +203,30 @@ mod tests {
         fs::write(dir.path().join("lsu-tui"), "").unwrap();
         let assets: Vec<_> = programs_in(dir.path()).into_iter().map(|p| p.1).collect();
         assert_eq!(assets, [ASSET, "lsu-tui-x86_64-linux"]);
+
+        fs::write(dir.path().join("lsu-gui"), "").unwrap();
+        let assets: Vec<_> = programs_in(dir.path()).into_iter().map(|p| p.1).collect();
+        assert_eq!(assets, [ASSET, "lsu-tui-x86_64-linux", GUI_ASSET]);
+    }
+
+    #[test]
+    fn leaves_out_the_programs_that_are_not_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("lsu"), "").unwrap();
+        fs::write(dir.path().join("lsu-gui"), "").unwrap();
+        let assets: Vec<_> = programs_in(dir.path()).into_iter().map(|p| p.1).collect();
+        assert_eq!(assets, [ASSET, GUI_ASSET]);
+    }
+
+    #[test]
+    fn a_release_without_lsu_gui_still_updates_the_others() {
+        let old = "aaa  lsu-x86_64-linux\nbbb  lsu-tui-x86_64-linux\n";
+        assert!(in_release(ASSET, old));
+        assert!(in_release("lsu-tui-x86_64-linux", old));
+        assert!(!in_release(GUI_ASSET, old));
+        assert!(in_release(GUI_ASSET, &format!("{old}ccc  {GUI_ASSET}\n")));
+        // A release missing lsu or lsu-tui is left to fail the checksum.
+        assert!(in_release(ASSET, ""));
     }
 
     #[test]

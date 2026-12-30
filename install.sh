@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Downloads lsu and lsu-tui into ~/.local/bin and runs `lsu install` with the
-# arguments given:
+# Downloads lsu, lsu-tui and lsu-gui into ~/.local/bin and runs `lsu install`
+# with the arguments given:
 #   curl -fsSL https://raw.githubusercontent.com/srounce/linux-simracing-utils/master/install.sh | bash
 set -euo pipefail
 
@@ -25,20 +25,34 @@ fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+listed() {
+  grep -q " [ *]$1-x86_64-linux\$" "${tmp}/SHA256SUMS"
+}
+
 echo "Downloading lsu..."
 curl -fsSL -o "${tmp}/SHA256SUMS" "${base}/SHA256SUMS"
-for program in lsu lsu-tui; do
+programs=(lsu lsu-tui)
+# Releases from before lsu-gui was published do not list it.
+! listed lsu-gui || programs+=(lsu-gui)
+for program in "${programs[@]}"; do
   curl -fsSL -o "${tmp}/${program}-x86_64-linux" "${base}/${program}-x86_64-linux"
   # A file the list does not name would pass the check below unverified.
-  grep -q " [ *]${program}-x86_64-linux\$" "${tmp}/SHA256SUMS" || {
+  listed "$program" || {
     echo "The release has no checksum for ${program}." >&2
     exit 1
   }
 done
 (cd "$tmp" && sha256sum --check --quiet SHA256SUMS)
 
-for program in lsu lsu-tui; do
+for program in "${programs[@]}"; do
   install -Dm755 "${tmp}/${program}-x86_64-linux" "${bindir}/${program}"
+  # Unlike the other two, lsu-gui needs glibc 2.35 and system libraries.
+  if [[ "$program" == lsu-gui ]] && ! reason="$("${bindir}/lsu-gui" --version 2>&1 > /dev/null)"; then
+    rm -f "${bindir}/lsu-gui"
+    reason="${reason%%$'\n'*}"
+    echo "lsu-gui cannot start on this system and was not installed: ${reason#"${bindir}/lsu-gui: "}" >&2
+    continue
+  fi
   echo "Installed ${bindir}/${program}"
 done
 
