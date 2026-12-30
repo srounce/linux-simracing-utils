@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 
 use lsu_core::frontend::{Cancelled, Frontend, Level, Question, SelectItem, SummaryRow};
+use lsu_core::stop::Stop;
 
 use crate::term::lock;
 use crate::view::{Answer, Prompt, State};
@@ -18,9 +19,34 @@ pub struct Shared {
     /// The view changed since it was last drawn.
     pub dirty: AtomicBool,
     reply: Mutex<Option<Sender<Answer>>>,
+    /// Ends the action that is running, or the last one that ran.
+    stop: Mutex<Option<Stop>>,
 }
 
 impl Shared {
+    /// Gives the action about to start a stop signal of its own.
+    pub fn begin(&self) {
+        *lock(&self.stop) = Some(Stop::new());
+    }
+
+    /// Ends the running action and keeps the program open: the core stops
+    /// what it is doing and the action returns `Cancelled`. No key does this yet.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn stop(&self) {
+        // Raised under the view's lock, as `ask` checks it there.
+        self.update(|view| {
+            if let Some(stop) = &*lock(&self.stop) {
+                stop.raise();
+            }
+            view.close_prompt();
+        });
+        self.answer(Answer::Cancelled);
+    }
+
+    fn stopped(&self) -> bool {
+        lock(&self.stop).as_ref().is_some_and(Stop::raised)
+    }
+
     pub fn update(&self, change: impl FnOnce(&mut State)) {
         change(&mut lock(&self.view));
         self.dirty.store(true, Ordering::SeqCst);
@@ -38,12 +64,22 @@ impl Shared {
     fn ask(&self, question: Question, prompt: Prompt) -> Result<Option<Answer>, Cancelled> {
         let (tx, rx) = mpsc::channel();
         *lock(&self.reply) = Some(tx);
+        // A stopped action asks nothing more. Checked with the reply channel
+        // in place, so a stop from here on finds it.
+        let mut stopped = false;
         self.update(|view| {
+            stopped = self.stopped();
+            if stopped {
+                return;
+            }
             if !question.detail.is_empty() {
                 view.push(Some(question.level), question.detail);
             }
             view.set_prompt(prompt);
         });
+        if stopped {
+            return Err(Cancelled);
+        }
         match rx.recv() {
             Ok(Answer::Cancelled) => Err(Cancelled),
             answer => Ok(answer.ok()),
@@ -127,6 +163,10 @@ impl Frontend for Handle {
     fn progress(&self, text: &str, current: Option<u64>, total: Option<u64>) {
         self.0
             .update(|view| view.set_progress(text, current, total));
+    }
+
+    fn stop(&self) -> Stop {
+        lock(&self.0.stop).clone().unwrap_or_else(Stop::never)
     }
 }
 
@@ -223,6 +263,47 @@ mod tests {
         assert_eq!(answered(input, Answer::Cancelled).0, Err(Cancelled));
         let select = |ui: &Handle| ui.select("Which?".into(), &[], Vec::new());
         assert_eq!(answered(select, Answer::Cancelled).0, Err(Cancelled));
+    }
+
+    #[test]
+    fn a_stop_ends_the_running_action_and_keeps_the_rest_going() {
+        let shared = Arc::new(Shared::default());
+        shared.begin();
+
+        // An action that is waiting for a program in the core.
+        let handle = Handle(Arc::clone(&shared));
+        let worker = thread::spawn(move || {
+            let mut sleep = std::process::Command::new("sleep");
+            lsu_core::proc::status(sleep.arg("60"), &handle.stop()).unwrap()
+        });
+        thread::sleep(Duration::from_millis(200));
+        let started = std::time::Instant::now();
+        shared.stop();
+        assert_eq!(worker.join().unwrap(), Err(Cancelled));
+        assert!(started.elapsed() < lsu_core::proc::GRACE);
+
+        // Once stopped it asks nothing more.
+        let handle = Handle(Arc::clone(&shared));
+        assert_eq!(handle.confirm("Go on?".into(), true), Err(Cancelled));
+        assert!(!lock(&shared.view).asking());
+
+        // The next action starts with a signal of its own.
+        shared.begin();
+        assert!(handle.stop().can_be_raised() && !handle.stop().raised());
+    }
+
+    #[test]
+    fn a_stop_cancels_the_question_an_action_waits_on() {
+        let shared = Arc::new(Shared::default());
+        shared.begin();
+        let handle = Handle(Arc::clone(&shared));
+        let worker = thread::spawn(move || handle.confirm("Go on?".into(), true));
+        while !lock(&shared.view).asking() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        shared.stop();
+        assert_eq!(worker.join().unwrap(), Err(Cancelled));
+        assert!(!lock(&shared.view).asking());
     }
 
     #[test]

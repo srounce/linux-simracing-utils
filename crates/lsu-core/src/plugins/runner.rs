@@ -21,6 +21,7 @@ use crate::context::Ctx;
 use crate::frontend::{Cancelled, Level, Question};
 use crate::launchers;
 use crate::layout::{on_path, Kind, ON_PATH_ENV};
+use crate::proc::{Running, GRACE};
 
 /// Tells a plugin which installed plugin it is, as `<id>@<origin>#<ref>`.
 pub const IDENTITY_ENV: &str = "LSU_PLUGIN_IDENTITY";
@@ -32,9 +33,6 @@ pub const EXIT_UNMET: i32 = 4;
 /// How long to keep collecting output once the plugin has exited. Programs it
 /// started can hold its pipes open long after.
 const DRAIN: Duration = Duration::from_millis(200);
-
-/// How long a cancelled plugin gets to clean up and exit before it is killed.
-const GRACE: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone)]
 pub struct Program {
@@ -103,7 +101,8 @@ fn append_log(ctx: &Ctx, line: &str) {
 }
 
 /// Runs `verb` with the environment the contract promises. A cancel at one
-/// of the plugin's questions stops the plugin and comes back as the error.
+/// of the plugin's questions stops the plugin and comes back as the error,
+/// and so does a stop of the run.
 pub fn run(
     ctx: &Ctx,
     program: &Program,
@@ -238,6 +237,9 @@ fn run_plugin(
     args: &[String],
     quiet: bool,
 ) -> io::Result<Result<Outcome, Cancelled>> {
+    if ctx.stopped() {
+        return Ok(Err(Cancelled));
+    }
     let program = manifest.program(dir);
     ensure_executable(&program)?;
 
@@ -274,16 +276,16 @@ fn run_plugin(
         });
     }
 
-    let mut child = cmd.spawn()?;
+    let mut plugin = Running::spawn(&mut cmd, &ctx.stop)?;
     drop(event_tx);
     drop(reply_rx);
 
     let (tx, rx) = mpsc::channel();
     forward(event_rx, tx.clone(), Incoming::Event);
-    if let Some(stdout) = child.stdout.take() {
+    if let Some(stdout) = plugin.child().stdout.take() {
         forward(stdout, tx.clone(), Incoming::Output);
     }
-    if let Some(stderr) = child.stderr.take() {
+    if let Some(stderr) = plugin.child().stderr.take() {
         forward(stderr, tx.clone(), Incoming::Output);
     }
     drop(tx);
@@ -292,10 +294,20 @@ fn run_plugin(
     let mut status = None;
     let ask = !quiet && !ctx.unattended;
     let mut reply_tx = Some(reply_tx);
-    // Set once the user cancels a prompt: when to stop waiting for the exit.
+    // Set once the user cancels a prompt or stops the run: when to stop
+    // waiting for the exit.
     let mut cancelled: Option<Instant> = None;
 
     loop {
+        // A stop ends the plugin the way a cancel at its question does.
+        if cancelled.is_none() && ctx.stopped() {
+            plugin.signal(libc::SIGTERM);
+            reply_tx = None;
+            cancelled = Some(Instant::now() + GRACE);
+        }
+        if cancelled.is_some_and(|deadline| Instant::now() > deadline) {
+            break;
+        }
         let wait = if status.is_some() {
             DRAIN
         } else {
@@ -304,10 +316,7 @@ fn run_plugin(
         let incoming = match rx.recv_timeout(wait) {
             Ok(incoming) => incoming,
             Err(RecvTimeoutError::Timeout) if status.is_none() => {
-                status = child.try_wait()?;
-                if status.is_none() && cancelled.is_some_and(|deadline| Instant::now() > deadline) {
-                    let _ = child.kill();
-                }
+                status = plugin.child().try_wait()?;
                 continue;
             }
             Err(_) => break,
@@ -347,7 +356,7 @@ fn run_plugin(
                         // Published plugins know no cancel reply, and take
                         // their default when the reply channel just closes.
                         Err(Cancelled) => {
-                            unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+                            plugin.signal(libc::SIGTERM);
                             reply_tx = None;
                             cancelled = Some(Instant::now() + GRACE);
                         }
@@ -361,13 +370,15 @@ fn run_plugin(
         }
     }
 
-    let status = match status {
-        Some(status) => status,
-        None => child.wait()?,
-    };
-    if cancelled.is_some() {
+    // What a cancelled plugin started gets the rest of its time, then is killed.
+    if let Some(deadline) = cancelled {
+        plugin.end(deadline)?;
         return Ok(Err(Cancelled));
     }
+    let status = match status {
+        Some(status) => status,
+        None => plugin.child().wait()?,
+    };
     if status.code().is_none() {
         ctx.ui.message(
             Level::Error,
@@ -432,6 +443,7 @@ mod tests {
     use super::testing::{asker, asker_runs};
     use super::*;
     use crate::frontend::testing::Scripted;
+    use crate::stop::Stop;
 
     #[test]
     fn a_plugin_gets_the_answer_to_its_question() {
@@ -464,6 +476,66 @@ mod tests {
         // It never read a reply, so it did not go on with its default.
         assert!(!ctx.layout.var.join("asker.answered").exists());
         assert!(ui.said.borrow().is_empty());
+    }
+
+    const SLEEPER: &str = r#"#!/bin/sh
+sleep 60 &
+echo $! > "$LSU_VARDIR/child.pid"
+echo $$ > "$LSU_VARDIR/plugin.pid"
+wait
+"#;
+
+    fn pid_in(file: &Path) -> Option<libc::pid_t> {
+        fs::read_to_string(file).ok()?.trim().parse().ok()
+    }
+
+    #[test]
+    fn a_stop_ends_the_plugin_and_what_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let stop = Stop::new();
+        let ui = Scripted::stopped_by(&stop);
+        let ctx = Ctx::for_test(dir.path(), &ui);
+        let folder = dir.path().join("sleeper");
+        fs::create_dir_all(&folder).unwrap();
+        let manifest = "api = 2\nid = \"sleeper\"\nname = \"Sleeper\"\nexec = \"run.sh\"\n";
+        fs::write(folder.join("plugin.toml"), manifest).unwrap();
+        fs::write(folder.join("run.sh"), SLEEPER).unwrap();
+        let program = Program {
+            manifest: Manifest::load(&folder).unwrap(),
+            dir: folder,
+        };
+        let identity = Identity::parse("sleeper@example.org/sleeper").unwrap();
+
+        // Raised once the plugin and the program it started are both running.
+        let (plugin_pid, child_pid) = (
+            ctx.layout.var.join("plugin.pid"),
+            ctx.layout.var.join("child.pid"),
+        );
+        let raiser = {
+            let (stop, written) = (stop.clone(), plugin_pid.clone());
+            thread::spawn(move || {
+                while pid_in(&written).is_none() {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                stop.raise();
+                Instant::now()
+            })
+        };
+        let stopped = run(&ctx, &program, &identity, "install", &[]);
+        let took = raiser.join().unwrap().elapsed();
+        assert_eq!(stopped.err(), Some(Cancelled));
+        assert!(took < GRACE, "{took:?}");
+        for file in [plugin_pid, child_pid] {
+            let pid = pid_in(&file).unwrap();
+            assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "{pid} is still running");
+        }
+
+        // A stopped run starts no further step.
+        assert_eq!(
+            run(&ctx, &program, &identity, "fixup", &[]).err(),
+            Some(Cancelled)
+        );
+        assert_eq!(report(&ctx, &program, &identity, "status").code, 1);
     }
 
     #[test]

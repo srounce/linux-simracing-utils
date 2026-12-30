@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context as _, Result};
 
 use crate::context::Ctx;
+use crate::proc::Running;
+use crate::stop::POLL;
 use crate::{launchers, winetricks};
 
 const DWORD: &str = "REG_DWORD";
@@ -79,7 +81,7 @@ const SERVICES: Duration = Duration::from_secs(90);
 /// Waits for the wineserver, which writes the registry to disk on exit. One
 /// that outlives the wait has the user's programs in it, so the run goes on.
 fn wait_for_wineserver(ctx: &Ctx) {
-    if !wait(ctx, SERVICES) {
+    if !wait(ctx, SERVICES) && !ctx.stopped() {
         ctx.warn(
             "Programs are still running in the Wine prefix, continuing without waiting for them.",
         );
@@ -96,49 +98,45 @@ pub fn settle_registry(ctx: &Ctx) {
     wait(ctx, LINGER);
 }
 
-/// `wineserver -w` for at most `limit`. True when the wineserver is gone.
+/// `wineserver -w` for at most `limit`, or until the run is stopped. True
+/// when the wineserver is gone.
 fn wait(ctx: &Ctx, limit: Duration) -> bool {
     let wineserver = ctx.layout.bin.join("wineserver");
     if !wineserver.exists() {
         return true;
     }
-    let Ok(mut waiter) = ctx
-        .cmd(wineserver)
+    let mut waiter = ctx.cmd(wineserver);
+    waiter
         .arg("-w")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
+        .stderr(Stdio::null());
+    let Ok(mut waiter) = Running::spawn(&mut waiter, &ctx.stop) else {
         return true;
     };
 
     let deadline = Instant::now() + limit;
-    while Instant::now() < deadline {
-        if !matches!(waiter.try_wait(), Ok(None)) {
+    while Instant::now() < deadline && !ctx.stopped() {
+        if !matches!(waiter.child().try_wait(), Ok(None)) {
             return true;
         }
-        thread::sleep(Duration::from_millis(100));
+        thread::sleep(POLL);
     }
-    let _ = waiter.kill();
-    let _ = waiter.wait();
+    let _ = waiter.child().kill();
+    let _ = waiter.child().wait();
     false
 }
 
-fn create(ctx: &Ctx) -> Result<()> {
-    let pfx = &ctx.layout.pfx;
-    ctx.info(format!("Setting up prefix at {}...", pfx.display()));
-    fs::create_dir_all(pfx)?;
-
+fn boot(ctx: &Ctx) -> Result<()> {
     // winemenubuilder is off from the start, see launchers::disable_menubuilder.
     let log = prefix_log(ctx)?;
-    let status = ctx
-        .wine()
-        .env("WINEDLLOVERRIDES", "mscoree,mshtml=;winemenubuilder.exe=d")
-        .args(["wineboot.exe", "--init"])
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .status()?;
+    let status = ctx.status(
+        ctx.wine()
+            .env("WINEDLLOVERRIDES", "mscoree,mshtml=;winemenubuilder.exe=d")
+            .args(["wineboot.exe", "--init"])
+            .stdout(log.try_clone()?)
+            .stderr(log),
+    )?;
     if !status.success() {
         bail!(
             "Creating the prefix failed, see {}",
@@ -146,6 +144,23 @@ fn create(ctx: &Ctx) -> Result<()> {
         );
     }
     wait_for_wineserver(ctx);
+    Ok(ctx.check()?)
+}
+
+fn create(ctx: &Ctx) -> Result<()> {
+    let pfx = &ctx.layout.pfx;
+    ctx.info(format!("Setting up prefix at {}...", pfx.display()));
+    let new = !pfx.exists();
+    fs::create_dir_all(pfx)?;
+
+    let booted = boot(ctx);
+    // Wine would finish a half-made prefix on its next start, with none of
+    // the settings a new one gets here, so a stopped run takes it away.
+    if ctx.stopped() && new {
+        ctx.end_wine();
+        fs::remove_dir_all(pfx).with_context(|| format!("removing {}", pfx.display()))?;
+    }
+    booted?;
 
     ctx.success(format!("Prefix successfully created at {}", pfx.display()));
     Ok(())
@@ -156,12 +171,12 @@ fn set_registry_entries(ctx: &Ctx) -> Result<()> {
 
     for (key, name, kind, data) in REGISTRY {
         let log = prefix_log(ctx)?;
-        let status = ctx
-            .wine()
-            .args(["reg", "add", key, "/v", name, "/t", kind, "/d", data, "/f"])
-            .stdout(log.try_clone()?)
-            .stderr(log)
-            .status()?;
+        let status = ctx.status(
+            ctx.wine()
+                .args(["reg", "add", key, "/v", name, "/t", kind, "/d", data, "/f"])
+                .stdout(log.try_clone()?)
+                .stderr(log),
+        )?;
         if !status.success() {
             bail!(
                 "Setting {key}\\{name} failed, see {}",
@@ -174,6 +189,7 @@ fn set_registry_entries(ctx: &Ctx) -> Result<()> {
 
     // Flush the registry to disk before winetricks reads the prefix.
     wait_for_wineserver(ctx);
+    ctx.check()?;
 
     ctx.info("Registry entries updated successfully");
     Ok(())

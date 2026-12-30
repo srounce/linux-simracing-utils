@@ -47,7 +47,7 @@ impl Source {
             }
             Source::Remote(base) => {
                 let part = ctx.tmp.join("index.part");
-                net::download(&format!("{base}/plugins/index"), &part).is_ok()
+                net::download(&format!("{base}/plugins/index"), &part, &ctx.stop).is_ok()
                     && fs::copy(&part, &dest).is_ok()
             }
         }

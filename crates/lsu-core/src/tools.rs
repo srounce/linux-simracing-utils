@@ -1,7 +1,5 @@
 //! Checks on the programs the rest of a run depends on.
 
-use std::process::Stdio;
-
 use anyhow::{bail, Result};
 
 use crate::context::Ctx;
@@ -43,16 +41,11 @@ pub fn check(ctx: &Ctx) -> Result<()> {
         );
     }
 
-    let output = |cmd: &mut std::process::Command| {
-        cmd.arg("--version")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-            .unwrap_or_default()
-    };
-
-    let wine_version = output(&mut ctx.wine());
+    let wine_version = ctx
+        .stdout(ctx.wine().arg("--version"))
+        .map(|printed| printed.trim().to_owned())
+        .unwrap_or_default();
+    ctx.check()?;
     if !first_number(&wine_version).is_some_and(|major| major >= 11) {
         bail!(
             "Wine 11 or newer is required (found: {}). Run this again to reinstall the bundled Wine.",

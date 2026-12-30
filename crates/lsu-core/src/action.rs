@@ -47,6 +47,10 @@ pub enum Command {
 
 /// `Ok(false)` means the command ran and something in it failed.
 pub fn run(opts: Options, command: Command, ui: &dyn Frontend) -> Result<bool> {
+    ui.stop().outcome(steps(opts, command, ui))
+}
+
+fn steps(opts: Options, command: Command, ui: &dyn Frontend) -> Result<bool> {
     let layout = session::installed(opts.target_dir.as_deref())?;
     let session = session::open(layout, ui, opts.unattended, opts.debug)?;
     let ctx = &session.ctx;

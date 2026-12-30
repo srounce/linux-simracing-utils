@@ -333,6 +333,8 @@ impl<'a> Plugins<'a> {
             .source
             .fetch(self.ctx, &dir, request.link)
             .and_then(|()| Manifest::load(&dir));
+        // A fetch that was cut short is not made up for with the old copy.
+        self.ctx.check()?;
 
         match (fetched, existing) {
             (Ok(manifest), _) => Ok((Some(scratch), Program { dir, manifest })),
@@ -474,6 +476,7 @@ impl<'a> Plugins<'a> {
     ) -> Result<Vec<String>> {
         let mut identities = Vec::new();
         for dependency in manifest.dependencies() {
+            self.ctx.check()?;
             let identity = match dependency {
                 Dependency::Id(dep) => {
                     if stack.contains(&dep) {
@@ -598,6 +601,8 @@ impl<'a> Plugins<'a> {
         stack.truncate(stack.len() - 2);
         let depends = depends?;
         self.check_min_wine(&manifest)?;
+        // The last point at which nothing of this plugin is in place yet.
+        ctx.check()?;
 
         let dest = self.folder(&identity);
         if scratch.is_some() {
@@ -649,8 +654,11 @@ impl<'a> Plugins<'a> {
         let (before, available) = (status.get("installed"), status.get("available"));
         let current = before.is_some() && before == available;
 
-        let mut cancelled = false;
-        let (kept, text) = if current && !request.force_install {
+        // A status step cut short by a stop reports nothing, like a cancel.
+        let mut cancelled = ctx.stopped();
+        let (kept, text) = if cancelled {
+            (before.is_some(), "cancelled".to_owned())
+        } else if current && !request.force_install {
             (true, status_text(before.as_deref(), available.as_deref()))
         } else {
             ctx.ui.message(Level::Heading, &format!("== {name} =="));
@@ -916,6 +924,7 @@ impl<'a> Plugins<'a> {
                 .map(Installed::identity)
                 .collect();
             for identity in &all {
+                self.ctx.check()?;
                 self.update_one(identity, None, false)?;
             }
             return Ok(());
@@ -928,6 +937,7 @@ impl<'a> Plugins<'a> {
             targets.push((self.record.plugins[i].identity(), reference));
         }
         for (identity, reference) in &targets {
+            self.ctx.check()?;
             self.update_one(identity, reference.as_deref(), true)?;
         }
         Ok(())
@@ -1079,6 +1089,7 @@ impl<'a> Plugins<'a> {
     fn prune(&mut self, mut kept: Vec<Identity>) -> Result<()> {
         let ctx = self.ctx;
         while let Some(unused) = self.record.unused_dependency(&kept) {
+            ctx.check()?;
             let (identity, kind) = (unused.identity(), unused.kind);
             ctx.info(format!(
                 "Pruning {identity}, which no installed plugin needs any more."
@@ -1121,6 +1132,7 @@ impl<'a> Plugins<'a> {
         }
         ctx.info("Patching desktop launchers...");
         launchers::update(ctx, false);
+        ctx.check()?;
         self.fixup()?;
 
         let rows = self.summary();
@@ -1186,13 +1198,17 @@ impl<'a> Plugins<'a> {
             ctx.info("Checking for installed programs...");
             prefix::settle_registry(ctx);
             for id in candidates {
+                ctx.check()?;
                 let Some(entry) = self.registry.get(&id).cloned() else {
                     continue;
                 };
                 if let Err(err) = self.adopt(&entry.source, &id) {
+                    ctx.check()?;
                     ctx.warn(format!("Unable to check for {}: {err:#}", entry.name));
                 }
             }
+            // Not saved after a stop, so the next run checks them all again.
+            ctx.check()?;
             self.record.save()?;
             self.prune(Vec::new())?;
         }

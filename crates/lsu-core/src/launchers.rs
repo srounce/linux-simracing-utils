@@ -14,6 +14,7 @@ use anyhow::Result;
 
 use crate::context::Ctx;
 use crate::layout::{self, which_in, Kind, Layout};
+use crate::shortcut;
 
 const STAMP_NAME: &str = ".lsu-launchers";
 const LEGACY_WRAPPER: &str = "/bin/lsu-launch-wrapper";
@@ -33,6 +34,7 @@ pub fn disable_menubuilder(ctx: &Ctx) -> Result<()> {
         "",
         "/f",
     ]));
+    ctx.check()?;
 
     let stamp = ctx.layout.pfx.join(STAMP_NAME);
     if !stamp.exists() {
@@ -47,11 +49,8 @@ fn home() -> PathBuf {
 
 fn desktop_dir(ctx: &Ctx) -> PathBuf {
     let reported = ctx
-        .cmd("xdg-user-dir")
-        .arg("DESKTOP")
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .stdout(ctx.cmd("xdg-user-dir").arg("DESKTOP"))
+        .map(|printed| printed.trim().to_owned())
         .unwrap_or_default();
     if reported.is_empty() || Path::new(&reported) == home() {
         home().join("Desktop")
@@ -398,15 +397,24 @@ fn shortcut_roots(pfx: &Path) -> Vec<PathBuf> {
     roots
 }
 
-/// Every shortcut in the prefix's Start Menu and Desktop folders.
+/// The prefix's shortcuts in its Start Menu and Desktop folders. The user's
+/// Desktop links to the real desktop, which every prefix saves to, so a
+/// shortcut outside the prefix counts only if it points at a file inside.
 pub(crate) fn shortcuts(pfx: &Path) -> Vec<PathBuf> {
+    let Ok(drive_c) = fs::canonicalize(pfx.join("drive_c")) else {
+        return Vec::new();
+    };
     let mut found = Vec::new();
     for root in shortcut_roots(pfx) {
-        // The root itself may be a link: the user's Desktop is one.
         if root.is_dir() {
             files_with_extension(&root, "lnk", &mut found);
         }
     }
+    found.retain(|lnk| {
+        fs::canonicalize(lnk).is_ok_and(|file| file.starts_with(&drive_c))
+            || windows_path(pfx, lnk)
+                .is_some_and(|windows| shortcut::target_on_c(pfx, lnk, &windows).is_some())
+    });
     found
 }
 
@@ -466,6 +474,9 @@ fn generate(ctx: &Ctx) -> (bool, Vec<PathBuf>) {
             if launcher.exists() {
                 written.push(launcher);
             }
+        } else if ctx.stopped() {
+            failed = true;
+            break;
         } else {
             ctx.warn(format!(
                 "Unable to write a launcher for {windows}, see {}",
@@ -495,6 +506,9 @@ fn refresh_desktop_database(ctx: &Ctx) {
 
     let mut any = false;
     for (tool, args) in tools {
+        if ctx.stopped() {
+            return;
+        }
         if let Some(program) = which_in(tool, &ctx.path_env()) {
             ctx.run(ctx.cmd(program).args(args));
             any = true;
@@ -508,10 +522,13 @@ fn refresh_desktop_database(ctx: &Ctx) {
 /// Writes launchers for new shortcuts and points every launcher for this
 /// prefix at the bundled Wine through `lsu run`, or with `only_new`
 /// just the ones it wrote. Patching all of them also repoints the launchers
-/// of an install that was moved.
+/// of an install that was moved. A stopped run leaves the rest for the next.
 pub fn update(ctx: &Ctx, only_new: bool) {
     let (ran, written) = generate(ctx);
     let mut changed = ran;
+    if ctx.stopped() {
+        return;
+    }
 
     if only_new {
         for launcher in &written {

@@ -1,6 +1,8 @@
 //! The boundary between the core and whatever shows it to the user. Every
 //! type here is plain data so the trait can later be served over a protocol.
 
+use crate::stop::Stop;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
     Info,
@@ -27,7 +29,7 @@ pub struct SummaryRow {
     pub level: Level,
 }
 
-/// The user backed out of a prompt, which ends the run it belongs to.
+/// The user backed out of a prompt or stopped the run, which ends it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cancelled;
 
@@ -116,6 +118,13 @@ pub trait Frontend {
 
     /// What a plugin is doing now, optionally as step `current` of `total`.
     fn progress(&self, text: &str, current: Option<u64>, total: Option<u64>);
+
+    /// The signal that ends the run, asked for as each operation starts. A
+    /// front end that can stop one returns clones of a `Stop` it keeps, and
+    /// answers every prompt with `Cancelled` once it has raised it.
+    fn stop(&self) -> Stop {
+        Stop::never()
+    }
 }
 
 /// Writes what a run says to a log file, for runs nobody is watching.
@@ -200,6 +209,8 @@ pub(crate) mod testing {
         /// Each prompt as (text, detail).
         pub asked: RefCell<Vec<(String, String)>>,
         pub said: RefCell<Vec<String>>,
+        /// Handed to the core when set.
+        stop: Option<Stop>,
     }
 
     impl Scripted {
@@ -207,6 +218,14 @@ pub(crate) mod testing {
         pub fn new(answers: impl IntoIterator<Item = bool>) -> Self {
             Self {
                 answers: RefCell::new(answers.into_iter().collect()),
+                ..Self::default()
+            }
+        }
+
+        /// Cancels every prompt and hands `stop` to the core.
+        pub fn stopped_by(stop: &Stop) -> Self {
+            Self {
+                stop: Some(stop.clone()),
                 ..Self::default()
             }
         }
@@ -260,6 +279,10 @@ pub(crate) mod testing {
         }
 
         fn progress(&self, _text: &str, _current: Option<u64>, _total: Option<u64>) {}
+
+        fn stop(&self) -> Stop {
+            self.stop.clone().unwrap_or_else(Stop::never)
+        }
     }
 }
 

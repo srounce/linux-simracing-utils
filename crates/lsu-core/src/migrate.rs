@@ -7,7 +7,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context as _, Result};
@@ -15,8 +14,9 @@ use anyhow::{bail, Context as _, Result};
 use crate::frontend::{is_cancel, Cancelled, Frontend, Level, Question};
 use crate::layout::{self, Kind, Layout};
 use crate::settings::{self, conf_get, conf_set};
+use crate::stop::Stop;
 use crate::wine::Wine;
-use crate::{launchers, prefix, run, scripts, session};
+use crate::{launchers, prefix, proc, run, scripts, session};
 
 /// Set in the user's settings once the offer has been answered.
 const OFFER_KEY: &str = "LSU_MIGRATE_OFFER";
@@ -104,8 +104,8 @@ fn remove(path: &Path) -> std::io::Result<()> {
 }
 
 /// A rename, or across filesystems a copy that is removed from the source
-/// only once it is complete.
-fn move_entry(src: &Path, dest: &Path) -> Result<()> {
+/// only once it is complete. A stop ends the copy and removes it.
+fn move_entry(src: &Path, dest: &Path, stop: &Stop) -> Result<()> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -115,15 +115,12 @@ fn move_entry(src: &Path, dest: &Path) -> Result<()> {
     match fs::rename(src, dest) {
         Ok(()) => Ok(()),
         Err(err) if err.raw_os_error() == Some(libc::EXDEV) => {
-            let status = Command::new("cp")
-                .arg("-a")
-                .arg("--")
-                .arg(src)
-                .arg(dest)
-                .status()
-                .context("running cp")?;
-            if !status.success() {
+            let mut copy = Command::new("cp");
+            copy.arg("-a").arg("--").arg(src).arg(dest);
+            let status = proc::status(&mut copy, stop).context("running cp")?;
+            if !status.is_ok_and(|status| status.success()) {
                 let _ = remove(dest);
+                stop.check()?;
                 bail!("copying {} failed", src.display());
             }
             remove(src).with_context(|| format!("removing {}", src.display()))
@@ -160,8 +157,9 @@ fn require_idle(from: &Layout, ui: &dyn Frontend, unattended: bool) -> Result<()
     // The manager writes launchers for a moment after the wineserver exits.
     let deadline = Instant::now() + Duration::from_secs(10);
     while run::manager_running(from) && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(200));
+        session.ctx.stop.sleep(Duration::from_millis(200))?;
     }
+    session.ctx.check()?;
     if prefix::server_running(&from.pfx) || run::manager_running(from) {
         bail!("Programs are running in the Wine prefix. Close them and try again.");
     }
@@ -223,6 +221,7 @@ fn rebuild(to: &Layout, ui: &dyn Frontend, unattended: bool) -> Result<()> {
     Wine::new(ctx, settings::load(&to.conf(), env)?).install_bin_entries()?;
 
     launchers::update(ctx, false);
+    ctx.check()?;
     scripts::remove_retired(to);
     Ok(())
 }
@@ -237,8 +236,10 @@ pub fn source(target_dir: Option<&Path>) -> Result<Layout> {
 }
 
 /// Moves the portable install `from` into the XDG directories and returns
-/// its new layout. An error means nothing was moved.
+/// its new layout. An error means nothing was moved, a stop included. A stop
+/// once everything has moved only cuts short the setup at the new place.
 pub fn run(from: Layout, ui: &dyn Frontend, unattended: bool) -> Result<Layout> {
+    let stop = &ui.stop();
     let to = Layout::xdg();
     let list = moves(&from, &to);
 
@@ -255,9 +256,14 @@ pub fn run(from: Layout, ui: &dyn Frontend, unattended: bool) -> Result<Layout> 
         ),
     );
     for (done, (src, dest)) in list.iter().enumerate() {
-        if let Err(err) = move_entry(src, dest) {
+        let moved = stop
+            .check()
+            .map_err(Into::into)
+            .and_then(|()| move_entry(src, dest, stop));
+        if let Err(err) = moved {
+            // Moved back whole even after a stop, so the install stays in one place.
             for (src, dest) in list[..done].iter().rev() {
-                let _ = move_entry(dest, src);
+                let _ = move_entry(dest, src, &Stop::never());
             }
             return Err(err);
         }
@@ -364,7 +370,7 @@ mod tests {
         write(&src.join("f"), "x");
         fs::create_dir_all(&dest).unwrap();
 
-        move_entry(&src, &dest).unwrap();
+        move_entry(&src, &dest, &Stop::never()).unwrap();
         assert_eq!(fs::read_to_string(dest.join("f")).unwrap(), "x");
         assert!(!src.exists());
     }

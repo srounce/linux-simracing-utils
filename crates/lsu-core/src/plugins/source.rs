@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::context::Ctx;
 use crate::layout::which_in;
 use crate::net;
+use crate::stop::Stop;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -199,7 +200,7 @@ impl PluginSource {
                     copy_dir(path, dest).with_context(|| format!("copying {}", path.display()))
                 }
             }
-            Location::LocalArchive { path, format } => unpack(path, *format, dest),
+            Location::LocalArchive { path, format } => unpack(path, *format, dest, &ctx.stop),
             Location::RemoteArchive { url, format } => download_and_unpack(ctx, url, *format, dest),
             Location::Git { url, .. } => match self.github_archive() {
                 Some(archive) => download_and_unpack(ctx, &archive, Format::TarGz, dest),
@@ -219,6 +220,7 @@ impl PluginSource {
         }
         clone.arg("--").arg(url).arg(dest);
         if !ctx.run(&mut clone) {
+            ctx.check()?;
             bail!(
                 "git clone of {url} failed, see {}",
                 ctx.layout.install_log().display()
@@ -310,18 +312,19 @@ fn download_and_unpack(ctx: &Ctx, url: &str, format: Format, dest: &Path) -> Res
     let archive = tempfile::Builder::new()
         .prefix("plugin.")
         .tempfile_in(&ctx.tmp)?;
-    net::download(url, archive.path())?;
-    unpack(archive.path(), format, dest)
+    net::download(url, archive.path(), &ctx.stop)?;
+    unpack(archive.path(), format, dest, &ctx.stop)
 }
 
 /// Unpacks an archive into `dest`. An archive that holds one folder and
 /// nothing else, as a forge's download does, gives that folder's contents.
-fn unpack(archive: &Path, format: Format, dest: &Path) -> Result<()> {
+fn unpack(archive: &Path, format: Format, dest: &Path, stop: &Stop) -> Result<()> {
     let parent = dest.parent().context("the target has no parent")?;
     let staging = tempfile::Builder::new()
         .prefix(".lsu-extract.")
         .tempdir_in(parent)?;
     let file = File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
+    let file = stop.reader(file);
 
     let unpacked = match format {
         Format::Zip => zip::ZipArchive::new(file)
@@ -337,6 +340,7 @@ fn unpack(archive: &Path, format: Format, dest: &Path) -> Result<()> {
                 .map_err(anyhow::Error::from)
         }
     };
+    stop.check()?;
     unpacked.with_context(|| format!("extracting {}", archive.display()))?;
 
     let entries: Vec<PathBuf> = fs::read_dir(staging.path())?
@@ -582,14 +586,8 @@ mod tests {
         }
 
         fn ctx(&self) -> Ctx<'_> {
-            Ctx {
-                layout: Layout::portable(self.path("install")),
-                ui: &self.ui,
-                unattended: true,
-                debug: false,
-                winedebug: String::new(),
-                tmp: self.path("tmp"),
-            }
+            let layout = Layout::portable(self.path("install"));
+            Ctx::new(layout, &self.ui, true, false, self.path("tmp"))
         }
 
         /// A plugin folder with a script, a link and a `.git` folder.

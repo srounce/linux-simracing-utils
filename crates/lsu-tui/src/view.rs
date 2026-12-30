@@ -243,6 +243,19 @@ impl State {
         self.prompt = Some(prompt);
     }
 
+    /// Takes down a question nobody will answer any more.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn close_prompt(&mut self) {
+        if self.asking() {
+            self.prompt = None;
+        }
+    }
+
+    /// Whether a question is open.
+    pub fn asking(&self) -> bool {
+        !matches!(self.prompt, None | Some(Prompt::Finished))
+    }
+
     /// Ends the action: the status line says how it went, and the screen
     /// stays until a key closes it.
     pub fn finish(&mut self, worked: Option<bool>) {
@@ -770,7 +783,7 @@ impl State {
 
         let margin = Margin::new(2.min(area.width / 8), 0);
         let log = log.inner(margin);
-        let asking = !matches!(self.prompt, None | Some(Prompt::Finished));
+        let asking = self.asking();
         self.draw_log(frame, log, asking);
         if summary_height > 0 {
             self.draw_summary(frame, summary.inner(margin));
