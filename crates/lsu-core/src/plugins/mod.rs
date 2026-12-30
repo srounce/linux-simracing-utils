@@ -64,6 +64,26 @@ pub struct Row {
     pub actions: Vec<(String, String)>,
 }
 
+/// A remove that failed where `lsu plugin remove --force` would go through.
+/// `downcast_ref` on the error finds it under any context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NeedsForce {
+    /// What went wrong, without the advice to force it.
+    pub why: String,
+}
+
+impl std::fmt::Display for NeedsForce {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} `lsu plugin remove --force` removes the plugin regardless.",
+            self.why
+        )
+    }
+}
+
+impl std::error::Error for NeedsForce {}
+
 /// When to fetch the plugin list before reading it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refresh {
@@ -1031,10 +1051,13 @@ impl<'a> Plugins<'a> {
                     code if force => ctx.warn(format!(
                         "{name}'s remove step failed (exit {code}), removing the plugin anyway."
                     )),
-                    code => bail!(
-                        "{name}'s remove step failed (exit {code}), see {}. It stays installed. `lsu plugin remove --force` removes the plugin regardless.",
-                        self.install_log()
-                    ),
+                    code => {
+                        let why = format!(
+                            "{name}'s remove step failed (exit {code}), see {}. It stays installed.",
+                            self.install_log()
+                        );
+                        return Err(NeedsForce { why }.into());
+                    }
                 }
                 if outcome.code == EXIT_UNSUPPORTED {
                     ctx.warn(format!(
@@ -1048,10 +1071,9 @@ impl<'a> Plugins<'a> {
                 installed.id.clone()
             }
             Err(err) => {
-                return Err(err.context(format!(
-                    "The fetched copy of {} cannot be read. `lsu plugin remove --force` removes the plugin regardless.",
-                    installed.id
-                )))
+                return Err(err.context(NeedsForce {
+                    why: format!("The fetched copy of {} cannot be read.", installed.id),
+                }))
             }
         };
 
@@ -1701,6 +1723,49 @@ mod tests {
             let record = Record::load(&ctx.layout.plugins).unwrap();
             assert_eq!(record.plugins.len(), 2);
         }
+    }
+
+    #[test]
+    fn a_remove_that_force_would_carry_through_says_so_in_its_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let ui = Scripted::default();
+        let ctx = Ctx::for_test(dir.path(), &ui);
+        // Recorded as installed, with no fetched copy to run a remove step from.
+        let mut record = Record::load(&ctx.layout.plugins).unwrap();
+        record.upsert(Installed {
+            id: "app".to_owned(),
+            origin: "example.org/app".to_owned(),
+            reference: String::new(),
+            source: "https://example.org/app".to_owned(),
+            kind: Kind::Program,
+            requested: Requested::User,
+            linked: false,
+            pinned: false,
+            depends: Vec::new(),
+        });
+        record.save().unwrap();
+
+        let mut plugins = open(&ctx);
+        let err = plugins.remove("app", false, false).unwrap_err();
+        assert!(format!("{err:#}").starts_with(
+            "The fetched copy of app cannot be read. `lsu plugin remove --force` removes the plugin regardless.: "
+        ));
+        let err = err.context("removing app");
+        let needs = err.downcast_ref::<NeedsForce>().unwrap();
+        assert_eq!(needs.why, "The fetched copy of app cannot be read.");
+        assert!(plugins.remove("app", true, false).unwrap());
+
+        let failed = NeedsForce {
+            why: "App's remove step failed (exit 1), see install.log. It stays installed."
+                .to_owned(),
+        };
+        assert_eq!(
+            anyhow::Error::from(failed).to_string(),
+            "App's remove step failed (exit 1), see install.log. It stays installed. `lsu plugin remove --force` removes the plugin regardless."
+        );
+        assert!(anyhow::anyhow!("other")
+            .downcast_ref::<NeedsForce>()
+            .is_none());
     }
 
     #[test]
