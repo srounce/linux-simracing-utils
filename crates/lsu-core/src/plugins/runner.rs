@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -18,7 +18,7 @@ use super::manifest::Manifest;
 use super::protocol::{self, Event, PromptKind};
 use super::source::Identity;
 use crate::context::Ctx;
-use crate::frontend::Level;
+use crate::frontend::{Cancelled, Level, Question};
 use crate::launchers;
 use crate::layout::{on_path, Kind, ON_PATH_ENV};
 
@@ -32,6 +32,9 @@ pub const EXIT_UNMET: i32 = 4;
 /// How long to keep collecting output once the plugin has exited. Programs it
 /// started can hold its pipes open long after.
 const DRAIN: Duration = Duration::from_millis(200);
+
+/// How long a cancelled plugin gets to clean up and exit before it is killed.
+const GRACE: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone)]
 pub struct Program {
@@ -99,22 +102,38 @@ fn append_log(ctx: &Ctx, line: &str) {
     }
 }
 
-/// Runs `verb` with the environment the contract promises. A quiet run, for
-/// verbs that only report, sends what the plugin prints to the log.
+/// Runs `verb` with the environment the contract promises. A cancel at one
+/// of the plugin's questions stops the plugin and comes back as the error.
 pub fn run(
     ctx: &Ctx,
     program: &Program,
     identity: &Identity,
     verb: &str,
     args: &[String],
+) -> Result<Outcome, Cancelled> {
+    run_checked(ctx, program, identity, verb, args, false)
+}
+
+/// Runs a verb that only reports, such as `status`. What the plugin prints
+/// goes to the log and its questions get their default, so nothing is asked.
+pub fn report(ctx: &Ctx, program: &Program, identity: &Identity, verb: &str) -> Outcome {
+    run_checked(ctx, program, identity, verb, &[], true).unwrap_or_else(|_| Outcome::failed())
+}
+
+fn run_checked(
+    ctx: &Ctx,
+    program: &Program,
+    identity: &Identity,
+    verb: &str,
+    args: &[String],
     quiet: bool,
-) -> Outcome {
+) -> Result<Outcome, Cancelled> {
     let Program { dir, manifest } = program;
     let mut outcome =
         run_plugin(ctx, dir, manifest, identity, verb, args, quiet).unwrap_or_else(|err| {
             append_log(ctx, &format!("{identity} {verb}: {err}"));
-            Outcome::failed()
-        });
+            Ok(Outcome::failed())
+        })?;
 
     // Bash itself exits 2 on a syntax error, so 2, 3 and 4 only count when
     // the plugin also reported the matching status.
@@ -127,7 +146,7 @@ pub fn run(
     if expected.is_some() && outcome.results.get("status").map(String::as_str) != expected {
         outcome.code = 1;
     }
-    outcome
+    Ok(outcome)
 }
 
 enum Incoming {
@@ -176,31 +195,38 @@ fn answer(
     text: &str,
     default: Value,
     options: &[String],
-) -> Value {
-    match kind {
+) -> Result<Value, Cancelled> {
+    let question = Question::new(text);
+    Ok(match kind {
         PromptKind::Confirm => {
             let default = default.as_bool().unwrap_or(false);
             Value::Bool(if ask {
-                ctx.ui.confirm(text, default)
+                ctx.ui.confirm(question, default)?
             } else {
                 default
             })
         }
         PromptKind::Input => {
             // null tells the plugin nobody answered, so it can stop asking.
-            let reply = ask.then(|| ctx.ui.input(text, default.as_str().unwrap_or_default()));
-            reply.flatten().map_or(Value::Null, Value::String)
+            let reply = if ask {
+                ctx.ui
+                    .input(question, default.as_str().unwrap_or_default())?
+            } else {
+                None
+            };
+            reply.map_or(Value::Null, Value::String)
         }
         PromptKind::Choice => {
             let default = default.as_u64().unwrap_or(0) as usize;
             let picked = if ask && !options.is_empty() {
-                ctx.ui.choose(text, options, default.min(options.len() - 1))
+                ctx.ui
+                    .choose(question, options, default.min(options.len() - 1))?
             } else {
                 default
             };
             Value::from(picked)
         }
-    }
+    })
 }
 
 fn run_plugin(
@@ -211,12 +237,12 @@ fn run_plugin(
     verb: &str,
     args: &[String],
     quiet: bool,
-) -> io::Result<Outcome> {
+) -> io::Result<Result<Outcome, Cancelled>> {
     let program = manifest.program(dir);
     ensure_executable(&program)?;
 
     let (event_rx, event_tx) = io::pipe()?;
-    let (reply_rx, mut reply_tx) = io::pipe()?;
+    let (reply_rx, reply_tx) = io::pipe()?;
     let (event_fd, reply_fd) = (event_tx.as_raw_fd(), reply_rx.as_raw_fd());
 
     let mut cmd = base_command(ctx, &program);
@@ -265,6 +291,9 @@ fn run_plugin(
     let mut results = HashMap::new();
     let mut status = None;
     let ask = !quiet && !ctx.unattended;
+    let mut reply_tx = Some(reply_tx);
+    // Set once the user cancels a prompt: when to stop waiting for the exit.
+    let mut cancelled: Option<Instant> = None;
 
     loop {
         let wait = if status.is_some() {
@@ -276,6 +305,9 @@ fn run_plugin(
             Ok(incoming) => incoming,
             Err(RecvTimeoutError::Timeout) if status.is_none() => {
                 status = child.try_wait()?;
+                if status.is_none() && cancelled.is_some_and(|deadline| Instant::now() > deadline) {
+                    let _ = child.kill();
+                }
                 continue;
             }
             Err(_) => break,
@@ -305,8 +337,21 @@ fn run_plugin(
                     default,
                     options,
                 }) => {
-                    let value = answer(ctx, ask, kind, &text, default, &options);
-                    let _ = writeln!(reply_tx, "{}", protocol::reply(id, &value));
+                    let Some(reply) = reply_tx.as_mut() else {
+                        continue;
+                    };
+                    match answer(ctx, ask, kind, &text, default, &options) {
+                        Ok(value) => {
+                            let _ = writeln!(reply, "{}", protocol::reply(id, &value));
+                        }
+                        // Published plugins know no cancel reply, and take
+                        // their default when the reply channel just closes.
+                        Err(Cancelled) => {
+                            unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+                            reply_tx = None;
+                            cancelled = Some(Instant::now() + GRACE);
+                        }
+                    }
                 }
                 Err(err) => append_log(
                     ctx,
@@ -320,6 +365,9 @@ fn run_plugin(
         Some(status) => status,
         None => child.wait()?,
     };
+    if cancelled.is_some() {
+        return Ok(Err(Cancelled));
+    }
     if status.code().is_none() {
         ctx.ui.message(
             Level::Error,
@@ -327,15 +375,111 @@ fn run_plugin(
         );
     }
 
-    Ok(Outcome {
+    Ok(Ok(Outcome {
         code: status.code().unwrap_or(1),
         results,
-    })
+    }))
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    const MANIFEST: &str = r#"api = 2
+id = "asker"
+name = "Asker"
+description = "Asks before it installs"
+exec = "asker.sh"
+"#;
+
+    // Started through sh, as bash has no fixed path on every system.
+    const START: &str = "#!/bin/sh\nexec bash \"$LSU_PLUGIN_DIR/asker.bash\" \"$@\"\n";
+
+    const BODY: &str = r#"case "$1" in
+  status) printf '{"type":"result","key":"installed","value":""}\n' >&"$LSU_EVENT_FD" ;;
+  *)
+    echo $$ > "$LSU_VARDIR/asker.pid"
+    printf '{"type":"prompt","id":1,"kind":"confirm","text":"Go on?","default":true}\n' >&"$LSU_EVENT_FD"
+    IFS= read -r -u "$LSU_REPLY_FD" reply
+    echo "$reply" > "$LSU_VARDIR/asker.answered"
+    ;;
+esac
+"#;
+
+    /// Writes a plugin into `dir` whose every step but status asks one
+    /// question, then records the reply in var/asker.answered.
+    pub fn asker(dir: &Path) -> Program {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("plugin.toml"), MANIFEST).unwrap();
+        fs::write(dir.join("asker.sh"), START).unwrap();
+        fs::write(dir.join("asker.bash"), BODY).unwrap();
+        Program {
+            dir: dir.to_owned(),
+            manifest: Manifest::load(dir).unwrap(),
+        }
+    }
+
+    /// Whether the asker that last ran in `ctx` is still a process.
+    pub fn asker_runs(ctx: &Ctx) -> bool {
+        let pid = fs::read_to_string(ctx.layout.var.join("asker.pid")).unwrap();
+        let pid: libc::pid_t = pid.trim().parse().unwrap();
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::testing::{asker, asker_runs};
     use super::*;
+    use crate::frontend::testing::Scripted;
+
+    #[test]
+    fn a_plugin_gets_the_answer_to_its_question() {
+        let dir = tempfile::tempdir().unwrap();
+        let ui = Scripted::new([false]);
+        let ctx = Ctx::for_test(dir.path(), &ui);
+        let program = asker(&dir.path().join("asker"));
+        let identity = Identity::parse("asker@example.org/asker").unwrap();
+
+        let outcome = run(&ctx, &program, &identity, "install", &[]).unwrap();
+        assert_eq!(outcome.code, 0);
+        assert_eq!(ui.asked.borrow()[0].0, "Go on?");
+        let answered = fs::read_to_string(ctx.layout.var.join("asker.answered")).unwrap();
+        assert_eq!(answered.trim(), r#"{"id":1,"value":false}"#);
+    }
+
+    #[test]
+    fn a_cancel_at_its_question_stops_the_plugin() {
+        let dir = tempfile::tempdir().unwrap();
+        let ui = Scripted::default();
+        let ctx = Ctx::for_test(dir.path(), &ui);
+        let program = asker(&dir.path().join("asker"));
+        let identity = Identity::parse("asker@example.org/asker").unwrap();
+
+        assert_eq!(
+            run(&ctx, &program, &identity, "install", &[]).err(),
+            Some(Cancelled)
+        );
+        assert!(!asker_runs(&ctx));
+        // It never read a reply, so it did not go on with its default.
+        assert!(!ctx.layout.var.join("asker.answered").exists());
+        assert!(ui.said.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_step_that_only_reports_asks_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ui = Scripted::default();
+        let ctx = Ctx::for_test(dir.path(), &ui);
+        let program = asker(&dir.path().join("asker"));
+        let identity = Identity::parse("asker@example.org/asker").unwrap();
+
+        let outcome = report(&ctx, &program, &identity, "fixup");
+        assert_eq!(outcome.code, 0);
+        assert!(ui.asked.borrow().is_empty());
+        let answered = fs::read_to_string(ctx.layout.var.join("asker.answered")).unwrap();
+        assert_eq!(answered.trim(), r#"{"id":1,"value":true}"#);
+    }
 
     #[test]
     fn results_last_value_wins() {

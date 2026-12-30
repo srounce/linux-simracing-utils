@@ -26,9 +26,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use lsu_core::frontend::{Frontend, Level};
+use lsu_core::frontend::{is_cancel, Frontend, Level};
 use lsu_core::install::{self, Options};
 use lsu_core::{action, apps, hidraw, layout, migrate, run, session};
+
+/// The exit status of a run the user cancelled at a prompt. A shell reports
+/// the same for a program that Ctrl-C ended.
+const EXIT_CANCELLED: u8 = 130;
 
 #[derive(Parser)]
 #[command(name = "lsu", version, about = "Sim racing utilities for Linux")]
@@ -385,6 +389,10 @@ fn main() -> ExitCode {
     match result {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
+        Err(err) if is_cancel(&err) => {
+            ui.message(Level::Warn, "Cancelled.");
+            ExitCode::from(EXIT_CANCELLED)
+        }
         Err(err) => {
             ui.message(Level::Error, &format!("{err:#}"));
             ExitCode::FAILURE

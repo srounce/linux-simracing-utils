@@ -46,7 +46,7 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     let (mut layout, choice) = layout::resolve(opts.target_dir.as_deref())?;
 
     if choice == Choice::LegacyPortable {
-        if let Some(moved) = migrate::offer(&layout, ui, opts.unattended) {
+        if let Some(moved) = migrate::offer(&layout, ui, opts.unattended)? {
             layout = moved;
         }
     }
@@ -54,7 +54,7 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     // Without lsu on PATH there is one folder to pick, as with install.sh.
     if choice == Choice::DefaultPortable && !opts.unattended {
         let default = layout.target.display().to_string();
-        if let Some(reply) = ui.input("Install directory", &default) {
+        if let Some(reply) = ui.input("Install directory".into(), &default)? {
             layout = Layout::portable(normalise_target(Path::new(&reply))?);
         }
     } else {
@@ -110,7 +110,7 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     ctx.info("Desktop launchers successfully patched.");
     // Only once no launcher names them any more.
     scripts::remove_retired(&ctx.layout);
-    plugins.fixup();
+    plugins.fixup()?;
 
     ui.message(Level::Plain, POSTINSTALL_NOTE);
 

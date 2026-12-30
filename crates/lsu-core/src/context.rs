@@ -85,6 +85,25 @@ impl Ctx<'_> {
     }
 }
 
+#[cfg(test)]
+impl<'a> Ctx<'a> {
+    /// An empty portable install under `dir`, with no Wine in it.
+    pub(crate) fn for_test(dir: &Path, ui: &'a dyn Frontend) -> Self {
+        let layout = Layout::portable(dir.to_owned());
+        for folder in [&layout.var, &layout.log, &layout.plugins] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        Self {
+            ui,
+            unattended: false,
+            debug: false,
+            winedebug: "-all".to_owned(),
+            tmp: dir.join("tmp"),
+            layout,
+        }
+    }
+}
+
 /// WINEDEBUG as the user set it, else quiet unless debugging.
 pub fn winedebug(debug: bool) -> String {
     std::env::var("WINEDEBUG")

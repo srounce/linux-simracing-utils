@@ -27,20 +27,87 @@ pub struct SummaryRow {
     pub level: Level,
 }
 
+/// The user backed out of a prompt, which ends the run it belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Cancelled.")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
+/// Whether `err` is a cancel, however much context it gathered on the way.
+pub fn is_cancel(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| cause.is::<Cancelled>())
+}
+
+/// What a prompt asks, with the lines that explain it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Question<'a> {
+    pub text: &'a str,
+    /// Shown with the question, empty when it needs none.
+    pub detail: &'a str,
+    /// How `detail` reads: `Info`, or `Warn` for a warning.
+    pub level: Level,
+}
+
+impl<'a> Question<'a> {
+    pub fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            detail: "",
+            level: Level::Info,
+        }
+    }
+
+    pub fn detail(self, detail: &'a str) -> Self {
+        Self { detail, ..self }
+    }
+
+    pub fn warning(self, detail: &'a str) -> Self {
+        Self {
+            detail,
+            level: Level::Warn,
+            ..self
+        }
+    }
+}
+
+impl<'a> From<&'a str> for Question<'a> {
+    fn from(text: &'a str) -> Self {
+        Self::new(text)
+    }
+}
+
+/// Every prompt returns `Err(Cancelled)` when the user backs out of it.
+/// With nobody to ask, as on a closed stdin, it returns its default.
 pub trait Frontend {
     fn message(&self, level: Level, text: &str);
 
     /// `default` is the answer when the user gives none.
-    fn confirm(&self, question: &str, default: bool) -> bool;
+    fn confirm(&self, question: Question, default: bool) -> Result<bool, Cancelled>;
 
     /// Returns the index of the option picked.
-    fn choose(&self, title: &str, options: &[String], default: usize) -> usize;
+    fn choose(
+        &self,
+        question: Question,
+        options: &[String],
+        default: usize,
+    ) -> Result<usize, Cancelled>;
 
-    /// `None` when there is nobody to answer, as on a closed stdin.
-    fn input(&self, prompt: &str, default: &str) -> Option<String>;
+    /// `Ok(None)` when there is nobody to answer, as on a closed stdin.
+    fn input(&self, question: Question, default: &str) -> Result<Option<String>, Cancelled>;
 
     /// `selected` holds one flag per item and is returned as the user left it.
-    fn select(&self, title: &str, items: &[SelectItem], selected: Vec<bool>) -> Vec<bool>;
+    fn select(
+        &self,
+        question: Question,
+        items: &[SelectItem],
+        selected: Vec<bool>,
+    ) -> Result<Vec<bool>, Cancelled>;
 
     fn summary(&self, rows: &[SummaryRow]);
 
@@ -77,20 +144,30 @@ impl Frontend for LogFrontend {
         self.line(text);
     }
 
-    fn confirm(&self, _question: &str, default: bool) -> bool {
-        default
+    fn confirm(&self, _question: Question, default: bool) -> Result<bool, Cancelled> {
+        Ok(default)
     }
 
-    fn choose(&self, _title: &str, _options: &[String], default: usize) -> usize {
-        default
+    fn choose(
+        &self,
+        _question: Question,
+        _options: &[String],
+        default: usize,
+    ) -> Result<usize, Cancelled> {
+        Ok(default)
     }
 
-    fn input(&self, _prompt: &str, _default: &str) -> Option<String> {
-        None
+    fn input(&self, _question: Question, _default: &str) -> Result<Option<String>, Cancelled> {
+        Ok(None)
     }
 
-    fn select(&self, _title: &str, _items: &[SelectItem], selected: Vec<bool>) -> Vec<bool> {
-        selected
+    fn select(
+        &self,
+        _question: Question,
+        _items: &[SelectItem],
+        selected: Vec<bool>,
+    ) -> Result<Vec<bool>, Cancelled> {
+        Ok(selected)
     }
 
     fn summary(&self, rows: &[SummaryRow]) {
@@ -105,5 +182,115 @@ impl Frontend for LogFrontend {
 
     fn progress(&self, text: &str, _current: Option<u64>, _total: Option<u64>) {
         self.line(text);
+    }
+}
+
+/// A frontend for tests: it records what it is told, answers each yes or no
+/// question from a script, and cancels every other prompt.
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+
+    use super::*;
+
+    #[derive(Default)]
+    pub struct Scripted {
+        answers: RefCell<VecDeque<bool>>,
+        /// Each prompt as (text, detail).
+        pub asked: RefCell<Vec<(String, String)>>,
+        pub said: RefCell<Vec<String>>,
+    }
+
+    impl Scripted {
+        /// Cancels once `answers` runs out.
+        pub fn new(answers: impl IntoIterator<Item = bool>) -> Self {
+            Self {
+                answers: RefCell::new(answers.into_iter().collect()),
+                ..Self::default()
+            }
+        }
+
+        fn note(&self, question: Question) {
+            self.asked
+                .borrow_mut()
+                .push((question.text.to_owned(), question.detail.to_owned()));
+        }
+    }
+
+    impl Frontend for Scripted {
+        fn message(&self, _level: Level, text: &str) {
+            self.said.borrow_mut().push(text.to_owned());
+        }
+
+        fn confirm(&self, question: Question, _default: bool) -> Result<bool, Cancelled> {
+            self.note(question);
+            self.answers.borrow_mut().pop_front().ok_or(Cancelled)
+        }
+
+        fn choose(
+            &self,
+            question: Question,
+            _options: &[String],
+            _default: usize,
+        ) -> Result<usize, Cancelled> {
+            self.note(question);
+            Err(Cancelled)
+        }
+
+        fn input(&self, question: Question, _default: &str) -> Result<Option<String>, Cancelled> {
+            self.note(question);
+            Err(Cancelled)
+        }
+
+        fn select(
+            &self,
+            question: Question,
+            _items: &[SelectItem],
+            _selected: Vec<bool>,
+        ) -> Result<Vec<bool>, Cancelled> {
+            self.note(question);
+            Err(Cancelled)
+        }
+
+        fn summary(&self, _rows: &[SummaryRow]) {}
+
+        fn output(&self, line: &str) {
+            self.said.borrow_mut().push(line.to_owned());
+        }
+
+        fn progress(&self, _text: &str, _current: Option<u64>, _total: Option<u64>) {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::Context as _;
+
+    use super::*;
+
+    #[test]
+    fn a_cancel_is_found_under_any_context() {
+        let asked: Result<bool, Cancelled> = Err(Cancelled);
+        let err = (|| -> anyhow::Result<bool> { Ok(asked?) })()
+            .context("a needs b")
+            .context("adding a")
+            .unwrap_err();
+        assert!(is_cancel(&err));
+        assert_eq!(Cancelled.to_string(), "Cancelled.");
+        assert!(!is_cancel(&anyhow::anyhow!("Cancelled.")));
+    }
+
+    #[test]
+    fn a_question_carries_its_detail() {
+        let plain: Question = "Add it?".into();
+        assert_eq!((plain.detail, plain.level), ("", Level::Info));
+        let warned = plain.warning("It runs its own code.");
+        assert_eq!(warned.text, "Add it?");
+        assert_eq!(
+            (warned.detail, warned.level),
+            ("It runs its own code.", Level::Warn)
+        );
+        assert_eq!(plain.detail("Why").level, Level::Info);
     }
 }

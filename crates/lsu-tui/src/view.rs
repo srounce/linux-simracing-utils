@@ -28,13 +28,11 @@ pub struct LogLine {
 pub enum Prompt {
     Confirm {
         question: String,
-        default: bool,
         yes: bool,
     },
     Choose {
         title: String,
         options: Vec<String>,
-        default: usize,
         cursor: usize,
     },
     Input {
@@ -45,7 +43,6 @@ pub enum Prompt {
     Select {
         title: String,
         items: Vec<SelectItem>,
-        initial: Vec<bool>,
         selected: Vec<bool>,
         cursor: usize,
     },
@@ -59,6 +56,8 @@ pub enum Answer {
     Index(usize),
     Text(String),
     Flags(Vec<bool>),
+    /// Esc at a question: the action it belongs to stops.
+    Cancelled,
     Closed,
 }
 
@@ -301,17 +300,16 @@ impl State {
             }
             return None;
         }
+        if key.code == KeyCode::Esc {
+            self.prompt = None;
+            return Some(Outcome::Answer(Answer::Cancelled));
+        }
         let prompt = self.prompt.as_mut()?;
         let answer = match prompt {
-            Prompt::Confirm {
-                default,
-                yes: choice,
-                ..
-            } => match key.code {
+            Prompt::Confirm { yes: choice, .. } => match key.code {
                 KeyCode::Char('y' | 'Y') => Some(Answer::Bool(true)),
                 KeyCode::Char('n' | 'N') => Some(Answer::Bool(false)),
                 KeyCode::Enter => Some(Answer::Bool(*choice)),
-                KeyCode::Esc => Some(Answer::Bool(*default)),
                 KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::Char('h' | 'l') => {
                     *choice = !*choice;
                     None
@@ -319,10 +317,7 @@ impl State {
                 _ => None,
             },
             Prompt::Choose {
-                options,
-                default,
-                cursor,
-                ..
+                options, cursor, ..
             } => match key.code {
                 _ if up => {
                     *cursor = cursor.saturating_sub(1);
@@ -340,13 +335,11 @@ impl State {
                     None
                 }
                 KeyCode::Enter => Some(Answer::Index(*cursor)),
-                KeyCode::Esc => Some(Answer::Index(*default)),
                 _ => None,
             },
             Prompt::Input { default, value, .. } => match key.code {
                 KeyCode::Enter if value.is_empty() => Some(Answer::Text(default.clone())),
                 KeyCode::Enter => Some(Answer::Text(value.trim().to_owned())),
-                KeyCode::Esc => Some(Answer::Text(default.clone())),
                 KeyCode::Backspace => {
                     value.pop();
                     None
@@ -363,7 +356,6 @@ impl State {
             },
             Prompt::Select {
                 items,
-                initial,
                 selected,
                 cursor,
                 ..
@@ -391,7 +383,6 @@ impl State {
                     None
                 }
                 KeyCode::Enter => Some(Answer::Flags(selected.clone())),
-                KeyCode::Esc => Some(Answer::Flags(initial.clone())),
                 _ => None,
             },
             Prompt::Finished => None,
@@ -416,19 +407,19 @@ impl State {
                 ("y", "yes"),
                 ("n", "no"),
                 ("enter", "accept"),
-                ("esc", "default"),
+                ("esc", "cancel"),
             ],
             Some(Prompt::Choose { .. }) => vec![
                 ("pgup/pgdn", "scroll"),
                 ("↑/↓", "move"),
                 ("enter", "accept"),
-                ("esc", "default"),
+                ("esc", "cancel"),
             ],
             Some(Prompt::Input { .. }) => vec![
                 ("pgup/pgdn", "scroll"),
                 ("ctrl+u", "clear"),
                 ("enter", "accept"),
-                ("esc", "default"),
+                ("esc", "cancel"),
             ],
             Some(Prompt::Select { .. }) => vec![
                 ("a", "all"),
@@ -436,7 +427,7 @@ impl State {
                 ("↑/↓", "move"),
                 ("space", "toggle"),
                 ("enter", "accept"),
-                ("esc", "keep"),
+                ("esc", "cancel"),
             ],
             Some(Prompt::Finished) => vec![
                 ("pgup/pgdn", "scroll"),
@@ -964,7 +955,6 @@ mod tests {
     fn confirm_takes_letters_enter_and_esc() {
         let confirm = |default| Prompt::Confirm {
             question: "Restart wineserver?".to_owned(),
-            default,
             yes: default,
         };
         let mut state = State::default();
@@ -997,7 +987,8 @@ mod tests {
 
         state.set_prompt(confirm(true));
         state.key(press(KeyCode::Left));
-        assert_eq!(answer(&mut state, KeyCode::Esc), Some(Answer::Bool(true)));
+        assert_eq!(answer(&mut state, KeyCode::Esc), Some(Answer::Cancelled));
+        assert!(state.prompt.is_none());
     }
 
     #[test]
@@ -1007,7 +998,6 @@ mod tests {
         state.push(Some(Level::Error), "broken");
         state.set_prompt(Prompt::Confirm {
             question: "Continue?".to_owned(),
-            default: false,
             yes: false,
         });
         let mut terminal = Terminal::new(TestBackend::new(60, 16)).unwrap();
@@ -1030,7 +1020,6 @@ mod tests {
         let choose = || Prompt::Choose {
             title: "Wine channel".to_owned(),
             options: vec!["release".to_owned(), "prerelease".to_owned()],
-            default: 1,
             cursor: 1,
         };
         let mut state = State::default();
@@ -1052,7 +1041,7 @@ mod tests {
 
         state.set_prompt(choose());
         typed(&mut state, "1");
-        assert_eq!(answer(&mut state, KeyCode::Esc), Some(Answer::Index(1)));
+        assert_eq!(answer(&mut state, KeyCode::Esc), Some(Answer::Cancelled));
     }
 
     #[test]
@@ -1088,18 +1077,14 @@ mod tests {
         typed(&mut state, "abc");
         state.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         typed(&mut state, "z");
-        assert_eq!(
-            answer(&mut state, KeyCode::Esc),
-            Some(Answer::Text("/home/u/lsu".to_owned()))
-        );
+        assert_eq!(answer(&mut state, KeyCode::Esc), Some(Answer::Cancelled));
     }
 
     #[test]
-    fn select_toggles_and_esc_keeps_what_was_given() {
+    fn select_toggles_and_esc_cancels() {
         let select = || Prompt::Select {
             title: "Programs".to_owned(),
             items: items(&["SimHub", "CrewChief", "Pit House"]),
-            initial: vec![true, false, false],
             selected: vec![true, false, false],
             cursor: 0,
         };
@@ -1133,10 +1118,7 @@ mod tests {
 
         state.set_prompt(select());
         typed(&mut state, "n");
-        assert_eq!(
-            answer(&mut state, KeyCode::Esc),
-            Some(Answer::Flags(vec![true, false, false]))
-        );
+        assert_eq!(answer(&mut state, KeyCode::Esc), Some(Answer::Cancelled));
     }
 
     #[test]
@@ -1147,7 +1129,6 @@ mod tests {
         state.set_prompt(Prompt::Select {
             title: "Programs".to_owned(),
             items: items(&labels),
-            initial: vec![false; 30],
             selected: vec![false; 30],
             cursor: 0,
         });
@@ -1167,7 +1148,6 @@ mod tests {
         }
         state.set_prompt(Prompt::Confirm {
             question: "Continue?".to_owned(),
-            default: true,
             yes: true,
         });
         screen(&mut state, 60, 12);
@@ -1212,6 +1192,49 @@ mod tests {
         assert!(rows
             .iter()
             .any(|row| row.contains("│          install here")));
+    }
+
+    #[test]
+    fn esc_cancels_every_question_and_the_footer_says_so() {
+        let prompts = [
+            Prompt::Confirm {
+                question: "Add it?".to_owned(),
+                yes: true,
+            },
+            Prompt::Choose {
+                title: "Wine channel".to_owned(),
+                options: vec!["release".to_owned(), "prerelease".to_owned()],
+                cursor: 1,
+            },
+            Prompt::Input {
+                prompt: "Install directory".to_owned(),
+                default: "/home/u/lsu".to_owned(),
+                value: "typed".to_owned(),
+            },
+            Prompt::Select {
+                title: "Programs".to_owned(),
+                items: items(&["SimHub"]),
+                selected: vec![true],
+                cursor: 0,
+            },
+        ];
+        let mut state = State::default();
+        for prompt in prompts {
+            state.set_prompt(prompt);
+            let rows = screen(&mut state, 100, 14);
+            assert!(rows[13].contains("esc cancel"), "{}", rows[13]);
+            assert!(rows[13].contains("enter accept"), "{}", rows[13]);
+            assert_eq!(
+                state.key(press(KeyCode::Esc)),
+                Some(Outcome::Answer(Answer::Cancelled))
+            );
+            assert!(state.prompt.is_none());
+        }
+
+        // With no question open there is nothing to cancel.
+        assert_eq!(state.key(press(KeyCode::Esc)), None);
+        state.set_prompt(Prompt::Finished);
+        assert_eq!(answer(&mut state, KeyCode::Esc), Some(Answer::Closed));
     }
 
     #[test]
@@ -1268,7 +1291,6 @@ mod tests {
         state.push(Some(Level::Success), "installed");
         state.set_prompt(Prompt::Confirm {
             question: "Go on?".to_owned(),
-            default: true,
             yes: true,
         });
         let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();

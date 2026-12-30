@@ -157,6 +157,10 @@ With `lsu` on `PATH`, `lsu install` offers once to move that install into the XD
 
 The `LSU_WINE_*` settings are saved in `lsu.conf` and apply to later runs.
 
+### Cancelling
+
+Ctrl-C or Ctrl-D at any question cancels the run. `lsu` stops there, prints `Cancelled.` and exits with status 130. A plugin that asked the question is stopped. Answering no to whether an add, a removal or a move should go ahead ends the run the same way. In `lsu-tui`, Escape cancels a question and Enter takes its default. When input is piped and runs out, questions take their defaults.
+
 ### Wine channel
 
 `lsu install` asks which channel to follow, with your last choice as the default:
