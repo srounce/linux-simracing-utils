@@ -2,6 +2,7 @@
 //! and receive every message and question through [`frontend::Frontend`].
 
 pub mod action;
+pub mod apps;
 pub mod context;
 pub mod frontend;
 pub mod hidraw;

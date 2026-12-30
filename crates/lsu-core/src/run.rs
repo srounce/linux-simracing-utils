@@ -73,6 +73,41 @@ pub fn spawn_detached(layout: &Layout, args: &[OsString]) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// The command that starts the winehub manager for this install.
+fn manager(layout: &Layout) -> Result<Command> {
+    let lsu = crate::layout::lsu_exe().context("the lsu program was not found")?;
+    let mut manager = Command::new(lsu);
+    if layout.kind == Kind::Portable {
+        manager.arg("--target-dir").arg(&layout.target);
+    }
+    manager
+        .arg("winehub-manager")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    Ok(manager)
+}
+
+/// `spawn_detached` with winehub alongside, as `run` gives a program.
+pub fn start_detached(layout: &Layout, args: &[OsString]) -> Result<PathBuf> {
+    let mut manager = manager(layout)?;
+    let pidfile = pidfile(layout);
+    let wanted = !pid_running(&pidfile);
+    if wanted {
+        let _ = fs::remove_file(&pidfile);
+    }
+    let log = spawn_detached(layout, args)?;
+    if wanted {
+        if let Ok(mut child) = manager.process_group(0).spawn() {
+            // Reaped, or its pid would still look alive after it exits.
+            thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+    }
+    Ok(log)
+}
+
 /// Stops the prefix's wineserver, and with it every program in the prefix.
 pub fn stop_wineserver(layout: &Layout) -> Result<()> {
     let wineserver = layout.bin.join("wineserver");
@@ -102,18 +137,8 @@ pub fn run(target_dir: Option<&Path>, args: &[OsString]) -> Result<i32> {
         .spawn()
         .with_context(|| format!("starting {}", wine.display()))?;
 
-    let lsu = crate::layout::lsu_exe().context("the lsu program was not found")?;
-    let mut manager = Command::new(lsu);
-    if layout.kind == Kind::Portable {
-        manager.arg("--target-dir").arg(&layout.target);
-    }
     // A manager that fails to start costs the session winehub, not the program.
-    let _ = manager
-        .arg("winehub-manager")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    let _ = manager(&layout)?.spawn();
 
     let status = program.wait()?;
     Ok(status

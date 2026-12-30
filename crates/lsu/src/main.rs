@@ -28,7 +28,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use lsu_core::frontend::{Frontend, Level};
 use lsu_core::install::{self, Options};
-use lsu_core::{action, hidraw, layout, migrate, run, session};
+use lsu_core::{action, apps, hidraw, layout, migrate, run, session};
 
 #[derive(Parser)]
 #[command(name = "lsu", version, about = "Sim racing utilities for Linux")]
@@ -78,6 +78,12 @@ enum Command {
         /// A Windows program or shortcut and its arguments, as for wine
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
+    },
+
+    /// List and start the programs that have a shortcut in the prefix
+    App {
+        #[command(subcommand)]
+        command: App,
     },
 
     /// Run the bundled Wine in the prefix, without winehub, e.g. lsu wine winecfg
@@ -167,6 +173,22 @@ enum Plugin {
 }
 
 #[derive(Subcommand)]
+enum App {
+    /// Print the name of every app, one per line
+    List,
+
+    /// Start an app as `lsu run` would, with winehub
+    Run {
+        /// A name from `lsu app list`, or the start of one. Case is ignored
+        name: String,
+
+        /// Given to Wine after the app's shortcut
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
+}
+
+#[derive(Subcommand)]
 enum Hidraw {
     /// Add a device, e.g. lsu hidraw add 0x1209 0xffb0
     Add {
@@ -230,6 +252,14 @@ fn print_dep(target_dir: Option<&Path>, id: &str, from: Option<&Path>) -> anyhow
     Ok(true)
 }
 
+fn print_apps(target_dir: Option<&Path>) -> anyhow::Result<bool> {
+    let layout = session::installed(target_dir)?;
+    for app in apps::list(&layout) {
+        println!("{}", app.name);
+    }
+    Ok(true)
+}
+
 fn flag(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| v == "1")
 }
@@ -286,6 +316,13 @@ fn main() -> ExitCode {
             },
         ),
         Command::Run { args } => match run::run(target_dir.as_deref(), &args) {
+            Ok(code) => return ExitCode::from(code.clamp(0, 255) as u8),
+            Err(err) => Err(err),
+        },
+        Command::App { command: App::List } => print_apps(target_dir.as_deref()),
+        Command::App {
+            command: App::Run { name, args },
+        } => match apps::run(target_dir.as_deref(), &name, &args) {
             Ok(code) => return ExitCode::from(code.clamp(0, 255) as u8),
             Err(err) => Err(err),
         },

@@ -43,6 +43,10 @@ pub enum Action {
         action: String,
         ask_args: bool,
     },
+    /// An app of the prefix, by the name it is listed under.
+    AppStart {
+        name: String,
+    },
     WineProgram(Vec<String>),
     /// A command line that is asked for.
     WineCommand,
@@ -70,6 +74,7 @@ impl Action {
             Action::PluginMove { base } => format!("Move {} to another branch or tag", id(base)),
             Action::PluginRemove { label, .. } => format!("Remove {label}"),
             Action::PluginDo { name, action, .. } => format!("{}: {action}", id(name)),
+            Action::AppStart { name } => format!("Start {name}"),
             Action::WineProgram(args) => format!("Start {}", args.join(" ")),
             Action::WineCommand => "Run a Wine program".to_owned(),
             Action::StopWineserver => "Stop the wineserver".to_owned(),
@@ -90,7 +95,8 @@ impl Action {
         )
     }
 
-    /// Whether it writes launchers or runs plugins, both of which call lsu.
+    /// Whether it writes launchers, runs plugins or starts winehub, all of
+    /// which call lsu.
     fn needs_lsu(&self) -> bool {
         matches!(
             self,
@@ -101,6 +107,7 @@ impl Action {
                 | Action::PluginMove { .. }
                 | Action::PluginRemove { .. }
                 | Action::PluginDo { .. }
+                | Action::AppStart { .. }
                 | Action::FixLaunchers
                 | Action::Migrate
         )
@@ -135,6 +142,7 @@ pub enum Screen {
     Plugins,
     /// What can be done with one plugin of the list.
     Plugin(Row),
+    Apps,
     Tools,
     Details,
     /// The log, progress and prompts of an action, drawn by `view`.
@@ -190,15 +198,17 @@ impl Entry {
 enum HomeItem {
     Install,
     Plugins,
+    Apps,
     Tools,
     Details,
     Log,
     Quit,
 }
 
-const HOME: [HomeItem; 6] = [
+const HOME: [HomeItem; 7] = [
     HomeItem::Install,
     HomeItem::Plugins,
+    HomeItem::Apps,
     HomeItem::Tools,
     HomeItem::Details,
     HomeItem::Log,
@@ -217,6 +227,7 @@ enum PluginItem {
 const NO_INSTALL: &str = "Nothing is installed yet. Choose Install on the home screen first.";
 const NO_LSU: &str = "The lsu program was not found next to lsu-tui or on PATH. \
     Launchers and plugins call it, so this cannot run without it.";
+const NO_APPS: &str = "No apps yet. Add a program under Plugins on the home screen.";
 
 fn tools() -> Vec<(Entry, Action)> {
     let tool = |label: &str, detail: &str, action: Action| (Entry::new(label, detail), action);
@@ -372,6 +383,9 @@ pub struct App {
     list: usize,
     item: usize,
     tool: usize,
+    app: usize,
+    /// The names of the prefix's apps, `None` until read or when out of date.
+    apps: Option<Vec<String>>,
     pub plugins: Plugins,
     pub facts: Facts,
     /// A line for the user about the last key, gone on the next one.
@@ -393,6 +407,8 @@ impl App {
             list: 0,
             item: 0,
             tool: 0,
+            app: 0,
+            apps: None,
             plugins: Plugins::Unloaded,
             facts,
             notice: None,
@@ -441,6 +457,25 @@ impl App {
         self.plugins == Plugins::Unloaded && self.screen() == &Screen::Plugins
     }
 
+    /// Whether the app list should be read now.
+    pub fn wants_apps(&self) -> bool {
+        self.apps.is_none() && self.screen() == &Screen::Apps
+    }
+
+    pub fn set_apps(&mut self, names: Vec<String>) {
+        self.app = self.app.min(names.len().saturating_sub(1));
+        self.apps = Some(names);
+    }
+
+    /// The app list is stale, as after an action that may have saved shortcuts.
+    pub fn apps_changed(&mut self) {
+        self.apps = None;
+    }
+
+    fn app_names(&self) -> &[String] {
+        self.apps.as_deref().unwrap_or_default()
+    }
+
     fn back(&mut self) -> Option<Request> {
         if self.stack.len() > 1 {
             self.stack.pop();
@@ -482,6 +517,10 @@ impl App {
             HomeItem::Plugins => needs_install(Entry::new(
                 "Plugins",
                 "Add, update and remove programs such as SimHub, and run their actions.",
+            )),
+            HomeItem::Apps => needs_install(Entry::new(
+                "Apps",
+                "Start the programs in the prefix, with winehub.",
             )),
             HomeItem::Tools => Entry::new(
                 "Tools",
@@ -610,6 +649,10 @@ impl App {
                 match item {
                     HomeItem::Install => return self.gate(Action::Install),
                     HomeItem::Plugins => self.stack.push(Screen::Plugins),
+                    HomeItem::Apps => {
+                        self.apps = None;
+                        self.stack.push(Screen::Apps);
+                    }
                     HomeItem::Tools => self.stack.push(Screen::Tools),
                     HomeItem::Details => {
                         self.details = 0;
@@ -634,6 +677,18 @@ impl App {
                     }
                     _ => None,
                 }
+            }
+            Screen::Apps => {
+                if key.code == KeyCode::Char('g') {
+                    self.apps = None;
+                    return None;
+                }
+                let len = self.app_names().len();
+                if step(&mut self.app, len, key.code) || key.code != KeyCode::Enter {
+                    return None;
+                }
+                let name = self.app_names().get(self.app)?.clone();
+                self.gate(Action::AppStart { name })
             }
             Screen::Tools => {
                 let mut tools = tools();
@@ -670,6 +725,7 @@ impl App {
                 vec!["Plugins".to_owned(), format!("{} {}", row.id, row.label)]
             }
             Screen::Plugin(row) => vec!["Plugins".to_owned(), row.label.clone()],
+            Screen::Apps => one("Apps"),
             Screen::Tools => one("Tools"),
             Screen::Details => one("Install details"),
             Screen::Log => one("Log"),
@@ -696,6 +752,7 @@ impl App {
                 ("enter", "run"),
                 ("e", "run with arguments"),
             ],
+            Screen::Apps => vec![("↑/↓", "move"), ("enter", "start"), ("g", "reload")],
             Screen::Details => vec![("↑/↓", "scroll")],
             Screen::Log => Vec::new(),
         };
@@ -1024,6 +1081,11 @@ impl App {
                 .nth(self.item)
                 .map(|(entry, _)| of(entry))
                 .unwrap_or_default(),
+            Screen::Apps => match self.app_names().get(self.app) {
+                Some(name) => format!("Starts {name} in the prefix, with winehub."),
+                None if self.apps.is_some() => NO_APPS.to_owned(),
+                None => String::new(),
+            },
             Screen::Details | Screen::Log => String::new(),
         }
     }
@@ -1082,6 +1144,15 @@ impl App {
                     format!("{} ({})", row.label, row.id)
                 };
                 Self::draw_menu(frame, body, &title, &entries, self.item)
+            }
+            Screen::Apps => {
+                let entries: Vec<Entry> = self
+                    .app_names()
+                    .iter()
+                    .map(|name| Entry::new(name, ""))
+                    .collect();
+                Self::draw_menu(frame, body, "Apps", &entries, self.app);
+                false
             }
             Screen::Tools => {
                 let entries: Vec<Entry> = tools().into_iter().map(|(e, _)| e).collect();
@@ -1269,7 +1340,7 @@ mod tests {
         assert_eq!(press(&mut app, KeyCode::Enter), None);
 
         // Tools that neither write launchers nor run plugins still work.
-        typed(&mut app, "jj");
+        typed(&mut app, "jjj");
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.screen(), &Screen::Tools);
         assert_eq!(
@@ -1286,7 +1357,7 @@ mod tests {
     #[test]
     fn every_tool_is_reachable() {
         let mut app = installed();
-        typed(&mut app, "jj");
+        typed(&mut app, "jjj");
         press(&mut app, KeyCode::Enter);
         let mut seen = Vec::new();
         for _ in 0..tools().len() {
@@ -1299,6 +1370,77 @@ mod tests {
         let all: Vec<Action> = tools().into_iter().map(|(_, action)| action).collect();
         assert_eq!(seen, all);
         assert!(all.contains(&Action::Migrate) && all.contains(&Action::HidrawRemove));
+    }
+
+    #[test]
+    fn apps_are_listed_and_enter_starts_one() {
+        let mut app = installed();
+        let rows = screen(&app, 80, 24);
+        let at = |label: &str| rows.iter().position(|row| row.contains(label)).unwrap();
+        assert!(at("  Plugins") < at("  Apps") && at("  Apps") < at("  Tools"));
+
+        typed(&mut app, "jj");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.screen(), &Screen::Apps);
+        assert!(app.wants_apps());
+        app.set_apps(vec!["CrewChief".to_owned(), "SimHub".to_owned()]);
+        assert!(!app.wants_apps());
+
+        let rows = screen(&app, 80, 24);
+        assert!(rows[0].contains("┄ Apps"));
+        assert!(find(&rows, &["▌ CrewChief"]).is_some());
+        assert!(find(&rows, &["  SimHub"]).is_some());
+        assert!(find(&rows, &["Starts CrewChief in the prefix, with winehub."]).is_some());
+        assert!(rows[23].contains("enter start") && rows[23].contains("g reload"));
+
+        press(&mut app, KeyCode::Down);
+        let start = Action::AppStart {
+            name: "SimHub".to_owned(),
+        };
+        assert_eq!(start.title(), "Start SimHub");
+        assert_eq!(press(&mut app, KeyCode::Enter), Some(Request::Run(start)));
+
+        // A shorter list keeps the cursor on an app.
+        app.apps_changed();
+        assert!(app.wants_apps());
+        app.set_apps(vec!["SimHub".to_owned()]);
+        assert!(find(&screen(&app, 80, 24), &["▌ SimHub"]).is_some());
+        typed(&mut app, "g");
+        assert!(app.wants_apps());
+    }
+
+    #[test]
+    fn an_empty_app_list_points_at_plugins() {
+        let mut app = installed();
+        typed(&mut app, "jj");
+        press(&mut app, KeyCode::Enter);
+        app.set_apps(Vec::new());
+        let rows = screen(&app, 80, 24);
+        assert!(find(&rows, &["No apps yet. Add a program under Plugins"]).is_some());
+        assert_eq!(press(&mut app, KeyCode::Enter), None);
+        assert_eq!(app.screen(), &Screen::Apps);
+    }
+
+    #[test]
+    fn apps_need_an_install_and_lsu() {
+        let mut app = App::new(Facts {
+            lsu: true,
+            ..Facts::default()
+        });
+        typed(&mut app, "jj");
+        assert_eq!(press(&mut app, KeyCode::Enter), None);
+        assert_eq!(app.screen(), &Screen::Home);
+
+        let mut app = App::new(Facts {
+            installed: true,
+            ..Facts::default()
+        });
+        typed(&mut app, "jj");
+        press(&mut app, KeyCode::Enter);
+        app.set_apps(vec!["SimHub".to_owned()]);
+        assert_eq!(press(&mut app, KeyCode::Enter), None);
+        let rows = screen(&app, 80, 24);
+        assert!(find(&rows, &["lsu program was not found"]).is_some());
     }
 
     #[test]
@@ -1433,7 +1575,7 @@ mod tests {
 
     #[test]
     fn back_and_quit_work_from_every_screen() {
-        for open in ["j\n", "jj\n", "jjj\n"] {
+        for open in ["j\n", "jj\n", "jjj\n", "jjjj\n"] {
             let mut app = with_plugins();
             typed(&mut app, "q");
             assert_eq!(app.screen(), &Screen::Home);
@@ -1579,7 +1721,7 @@ mod tests {
         assert!(hints.chars().count() <= 80);
 
         typed(&mut app, "q");
-        typed(&mut app, "j");
+        typed(&mut app, "jj");
         press(&mut app, KeyCode::Enter);
         let rows = screen(&app, 80, 24);
         assert!(find(&rows, &["Update lsu"]).is_some());
@@ -1600,7 +1742,7 @@ mod tests {
         app.facts.details = (0..30)
             .map(|i| (format!("NAME_{i}"), format!("value {i}")))
             .collect();
-        for _ in 0..3 {
+        for _ in 0..4 {
             press(&mut app, KeyCode::Down);
         }
         press(&mut app, KeyCode::Enter);
