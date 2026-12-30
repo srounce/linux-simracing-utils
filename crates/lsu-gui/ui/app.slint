@@ -794,6 +794,9 @@ export component AppWindow inherits Window {
                             // The colours. TextInput has one colour, so it is laid
                             // over this with clear text and gives the selection.
                             log-colours := VerticalLayout {
+                                x: 0px;
+                                y: 0px;
+                                alignment: start;
                                 width: log-view.visible-width;
                                 height: self.preferred-height;
                                 for block in root.log: Text {
@@ -805,6 +808,8 @@ export component AppWindow inherits Window {
                             }
 
                             ContextMenuArea {
+                                x: 0px;
+                                y: 0px;
                                 width: log-view.visible-width;
                                 height: log-view.content-height;
                                 Menu {
