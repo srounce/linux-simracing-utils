@@ -10,7 +10,7 @@ use anyhow::Result;
 use lsu_core::frontend::{Frontend, Level};
 use lsu_core::layout::{self, Choice, Kind};
 use lsu_core::plugins::{Plugins, Refresh, Row, Source};
-use lsu_core::{action, hidraw, install, migrate, run, self_update, session};
+use lsu_core::{action, apps, hidraw, install, migrate, run, self_update, session};
 
 use crate::bridge::{lock, Quiet};
 
@@ -37,6 +37,10 @@ pub enum Action {
         name: String,
         action: String,
         ask_args: bool,
+    },
+    /// An app of the prefix, by the name it is listed under.
+    AppStart {
+        name: String,
     },
     WineProgram(Vec<String>),
     /// A command line that is asked for.
@@ -65,6 +69,7 @@ impl Action {
             Action::PluginMove { base } => format!("Move {} to another branch or tag", id(base)),
             Action::PluginRemove { label, .. } => format!("Remove {label}"),
             Action::PluginDo { name, action, .. } => format!("{} {action}", id(name)),
+            Action::AppStart { name } => format!("Start {name}"),
             Action::WineProgram(args) => format!("Start {}", args.join(" ")),
             Action::WineCommand => "Run a Wine program".to_owned(),
             Action::StopWineserver => "Stop the wineserver".to_owned(),
@@ -92,9 +97,13 @@ impl Action {
         )
     }
 
-    /// Launchers and plugins call `lsu`, so these cannot run without it.
+    /// Launchers, plugins and winehub call `lsu`, so these cannot run without it.
     pub fn needs_lsu(&self) -> bool {
-        self.changes_plugins() || matches!(self, Action::PluginDo { .. } | Action::FixLaunchers)
+        self.changes_plugins()
+            || matches!(
+                self,
+                Action::PluginDo { .. } | Action::AppStart { .. } | Action::FixLaunchers
+            )
     }
 }
 
@@ -244,6 +253,22 @@ fn start_wine(env: &Env, ui: &dyn Frontend, args: &[String]) -> Outcome {
     Ok(Some(true))
 }
 
+fn start_app(env: &Env, ui: &dyn Frontend, name: &str) -> Outcome {
+    let layout = session::installed(env.target().as_deref())?;
+    let list = apps::list(&layout);
+    let app = apps::find(&list, name)?;
+    let log = apps::start(&layout, app, &[])?;
+    ui.message(
+        Level::Success,
+        &format!(
+            "Started {}. It runs on its own from here, and its output goes to {}",
+            app.name,
+            log.display()
+        ),
+    );
+    Ok(Some(true))
+}
+
 fn hidraw_job(env: &Env, ui: &dyn Frontend, action: &Action) -> Outcome {
     let layout = session::installed(env.target().as_deref())?;
     let session = session::open(layout, ui, env.unattended, env.debug)?;
@@ -324,6 +349,7 @@ pub fn run_action(action: Action, env: &Env, ui: &dyn Frontend) -> Outcome {
                 args,
             })
         }
+        Action::AppStart { name } => start_app(env, ui, &name),
         Action::WineProgram(args) => start_wine(env, ui, &args),
         Action::WineCommand => {
             let line = typed(ui, "Wine command line, e.g. notepad or control");
@@ -381,6 +407,16 @@ pub fn load_plugins(env: &Env) -> Result<(Vec<Row>, Option<String>), String> {
     let problem = lock(&quiet.problems).first().cloned();
     rows.map(|rows| (rows, problem))
         .map_err(|err| format!("{err:#}"))
+}
+
+/// The names of the apps in the prefix, none without an install.
+pub fn apps(env: &Env) -> Vec<String> {
+    session::installed(env.target().as_deref())
+        .map(|layout| apps::list(&layout))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|app| app.name)
+        .collect()
 }
 
 fn version_file(path: &Path) -> Option<String> {
@@ -474,20 +510,57 @@ mod tests {
             ask_args: false
         }
         .needs_lsu());
+        assert!(Action::AppStart { name: "x".into() }.needs_lsu());
+        assert!(!Action::AppStart { name: "x".into() }.changes_plugins());
         assert!(!Action::StopWineserver.needs_lsu());
         assert!(!Action::SelfUpdate { check: true }.needs_lsu());
         assert!(!Action::HidrawList.changes_plugins());
     }
 
-    #[test]
-    fn facts_of_a_folder_with_no_install() {
-        let dir = tempfile::tempdir().unwrap();
-        let env = Env {
-            target: Arc::new(Mutex::new(Some(dir.path().to_owned()))),
+    fn env(dir: &Path) -> Env {
+        Env {
+            target: Arc::new(Mutex::new(Some(dir.to_owned()))),
             plugin_index: None,
             unattended: true,
             debug: false,
+        }
+    }
+
+    #[test]
+    fn apps_are_the_shortcuts_of_an_install() {
+        const MENU: &str = "pfx/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs";
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path());
+        let menu = dir.path().join(MENU).join("SimHub");
+        std::fs::create_dir_all(&menu).unwrap();
+        for name in ["SimHub.lnk", "Uninstall SimHub.lnk", "CrewChief.lnk"] {
+            std::fs::write(menu.join(name), "").unwrap();
+        }
+        // The shortcuts of a folder that is not an install are not offered.
+        assert!(apps(&env).is_empty());
+
+        std::fs::write(dir.path().join("pfx/system.reg"), "").unwrap();
+        assert_eq!(apps(&env), ["CrewChief", "SimHub"]);
+        assert_eq!(
+            Action::AppStart {
+                name: "SimHub".into()
+            }
+            .title(),
+            "Start SimHub"
+        );
+
+        // A name that has gone from the prefix starts nothing.
+        let gone = Action::AppStart {
+            name: "Pit House".into(),
         };
+        let err = run_action(gone, &env, &Quiet::default()).unwrap_err();
+        assert!(err.to_string().contains("No app is named Pit House"));
+    }
+
+    #[test]
+    fn facts_of_a_folder_with_no_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env(dir.path());
         let facts = facts(&env);
         assert!(!facts.installed);
         assert_eq!(facts.folder, dir.path().display().to_string());

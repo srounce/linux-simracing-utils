@@ -28,7 +28,7 @@ slint::include_modules!();
 
 /// The log keeps this many lines, dropping the oldest.
 const LOG_LINES: usize = 10_000;
-const ACTIVITY_PAGE: i32 = 3;
+const ACTIVITY_PAGE: i32 = 4;
 /// How many of the job's last messages a dialog repeats.
 const CONTEXT_LINES: usize = 4;
 
@@ -66,6 +66,8 @@ struct App {
     /// The plugin list as the core gave it, and as it is shown.
     rows: Vec<Row>,
     shown: Vec<Shown>,
+    /// The names of the prefix's apps, in the order the window lists them.
+    apps: Vec<String>,
     /// Counts plugin list loads, so a stale one is told from the newest.
     load: u64,
     local: Option<Local>,
@@ -326,10 +328,25 @@ impl App {
             ui.set_prompt_kind(0);
         }
         self.refresh_facts(ui);
+        // Any job may have saved or removed shortcuts.
+        self.load_apps(ui);
         if finish.backed_out {
             ui.set_page(self.back_to);
         } else if changes_plugins {
             self.load_plugins(ui);
+        }
+    }
+
+    fn load_apps(&mut self, ui: &AppWindow) {
+        self.apps = jobs::apps(&self.env);
+        let names: Vec<slint::SharedString> = self.apps.iter().map(Into::into).collect();
+        ui.set_apps(ModelRc::new(VecModel::from(names)));
+    }
+
+    fn start_app(&mut self, ui: &AppWindow, index: i32) {
+        let name = usize::try_from(index).ok().and_then(|i| self.apps.get(i));
+        if let Some(name) = name.cloned() {
+            self.start(ui, Action::AppStart { name });
         }
     }
 
@@ -507,6 +524,8 @@ fn connect(ui: &AppWindow) {
             ask_args,
         });
     });
+    ui.on_reload_apps(|| with_app(|app, ui| app.load_apps(ui)));
+    ui.on_app_start(|index| with_app(|app, ui| app.start_app(ui, index)));
     ui.on_tool(|id| {
         if let Some(action) = tool(&id) {
             with_app(|app, ui| app.start(ui, action));
@@ -581,6 +600,7 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
             log_stale: false,
             rows: Vec::new(),
             shown: Vec::new(),
+            apps: Vec::new(),
             load: 0,
             local: None,
             select: Vec::new(),
@@ -590,6 +610,7 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
     });
     with_app(|app, ui| {
         app.refresh_facts(ui);
+        app.load_apps(ui);
         app.load_plugins(ui);
     });
 

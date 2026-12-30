@@ -143,7 +143,7 @@ export component AppWindow inherits Window {
     min-width: 760px;
     min-height: 480px;
 
-    // 0 overview, 1 plugins, 2 tools, 3 activity
+    // 0 overview, 1 plugins, 2 apps, 3 tools, 4 activity
     in-out property <int> page;
 
     in property <bool> installed;
@@ -172,6 +172,9 @@ export component AppWindow inherits Window {
     in property <string> plugins-problem;
     in-out property <int> selected: -1;
 
+    // The names of the programs in the prefix.
+    in property <[string]> apps;
+
     // 0 none, 1 confirm, 2 choose, 3 input, 4 select
     in property <int> prompt-kind;
     in property <string> prompt-title;
@@ -192,6 +195,8 @@ export component AppWindow inherits Window {
     callback plugin-move(row: int);
     callback plugin-remove(row: int);
     callback plugin-do(row: int, action: string, ask-arguments: bool);
+    callback reload-apps();
+    callback app-start(index: int);
     callback tool(id: string);
     callback stop();
     callback answer-bool(yes: bool);
@@ -273,18 +278,27 @@ export component AppWindow inherits Window {
                     }
 
                     NavItem {
-                        text: "Tools";
+                        text: "Apps";
                         current: root.page == 2;
                         clicked => {
+                            root.reload-apps();
                             root.page = 2;
                         }
                     }
 
                     NavItem {
-                        text: "Activity";
+                        text: "Tools";
                         current: root.page == 3;
                         clicked => {
                             root.page = 3;
+                        }
+                    }
+
+                    NavItem {
+                        text: "Activity";
+                        current: root.page == 4;
+                        clicked => {
+                            root.page = 4;
                         }
                     }
                 }
@@ -591,6 +605,76 @@ export component AppWindow inherits Window {
 
             Rectangle {
                 visible: root.page == 2;
+                VerticalBox {
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            text: "The programs in the prefix. Each one starts with winehub and runs on its own.";
+                            color: Tones.muted;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+
+                        Button {
+                            text: "Reload";
+                            enabled: root.ready;
+                            clicked => {
+                                root.reload-apps();
+                            }
+                        }
+                    }
+
+                    if !root.installed: Text {
+                        text: "Nothing is installed yet. Start on the Overview page.";
+                        color: Tones.muted;
+                        vertical-stretch: 1;
+                        vertical-alignment: top;
+                    }
+                    if root.installed && root.apps.length == 0: Text {
+                        text: "No apps yet. Add a program on the Plugins page.";
+                        color: Tones.muted;
+                        vertical-stretch: 1;
+                        vertical-alignment: top;
+                    }
+                    if root.installed && root.apps.length > 0: ListView {
+                        vertical-stretch: 1;
+                        for name[i] in root.apps: Rectangle {
+                            height: 44px;
+                            background: app-touch.has-hover ? Palette.control-background : transparent;
+                            border-radius: 4px;
+                            app-touch := TouchArea { }
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 10px;
+                                Text {
+                                    text: name;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Button {
+                                        text: "Start";
+                                        enabled: root.ready && root.has-lsu;
+                                        min-width: 120px;
+                                        clicked => {
+                                            root.app-start(i);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: root.page == 3;
                 ScrollView {
                     VerticalBox {
                         alignment: start;
@@ -726,7 +810,7 @@ export component AppWindow inherits Window {
             }
 
             Rectangle {
-                visible: root.page == 3;
+                visible: root.page == 4;
                 VerticalBox {
                     HorizontalLayout {
                         spacing: 12px;
@@ -896,12 +980,12 @@ export component AppWindow inherits Window {
                     vertical-alignment: center;
                 }
 
-                if root.job-state != 0 && root.page != 3: VerticalLayout {
+                if root.job-state != 0 && root.page != 4: VerticalLayout {
                     alignment: center;
                     Button {
                         text: "Show activity";
                         clicked => {
-                            root.page = 3;
+                            root.page = 4;
                         }
                     }
                 }
