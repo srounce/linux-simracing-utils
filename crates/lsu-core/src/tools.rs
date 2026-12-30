@@ -7,9 +7,6 @@ use anyhow::{bail, Result};
 use crate::context::Ctx;
 use crate::layout::which_in;
 
-/// Oldest winetricks verified against the sangria Wine builds.
-const MIN_WINETRICKS_VERSION: u32 = 20260125;
-
 fn first_number(text: &str) -> Option<u32> {
     let start = text.find(|c: char| c.is_ascii_digit())?;
     let digits: String = text[start..]
@@ -19,10 +16,20 @@ fn first_number(text: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-/// Releases are tagged YYYYMMDD, and git builds append "-next".
-fn winetricks_version(output: &str) -> Option<u32> {
-    let digits: String = output.chars().take_while(char::is_ascii_digit).collect();
-    (digits.len() >= 8).then(|| digits[..8].parse().ok())?
+/// What the bundled winetricks needs for the verbs lsu and plugins run:
+/// the programs that each will do, and the name to give the user.
+const WINETRICKS_NEEDS: &[(&[&str], &str)] = &[
+    (&["cabextract"], "cabextract"),
+    (&["aria2c", "wget", "curl"], "wget or curl"),
+    (&["sha256sum", "sha256", "shasum"], "sha256sum"),
+];
+
+fn missing_tools(path: &str) -> Vec<&'static str> {
+    WINETRICKS_NEEDS
+        .iter()
+        .filter(|(programs, _)| !programs.iter().any(|p| which_in(p, path).is_some()))
+        .map(|(_, label)| *label)
+        .collect()
 }
 
 /// Everything runs on the bundled Wine. A system Wine further down PATH would
@@ -53,16 +60,11 @@ pub fn check(ctx: &Ctx) -> Result<()> {
         );
     }
 
-    let Some(winetricks) = which_in("winetricks", &ctx.path_env()) else {
-        bail!("Winetricks is not installed, please install it with your package manager and run this again to proceed.");
-    };
-
-    let found = winetricks_version(&output(&mut ctx.cmd(&winetricks)));
-    if !found.is_some_and(|v| v >= MIN_WINETRICKS_VERSION) {
+    let missing = missing_tools(&ctx.path_env());
+    if !missing.is_empty() {
         bail!(
-            "Winetricks {MIN_WINETRICKS_VERSION} or newer is required (found: {} at {}). Update it with your package manager or run 'winetricks --self-update', then run this again to proceed.",
-            found.map_or("unknown".to_owned(), |v| v.to_string()),
-            winetricks.display()
+            "Winetricks needs programs that were not found: {}. Install them with your package manager and run this again to proceed.",
+            missing.join(", ")
         );
     }
 
@@ -71,16 +73,30 @@ pub fn check(ctx: &Ctx) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     #[test]
     fn parses_versions() {
         assert_eq!(first_number("wine-11.18 (Staging)"), Some(11));
         assert_eq!(first_number("sangria"), None);
+    }
+
+    #[test]
+    fn names_the_programs_winetricks_lacks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
         assert_eq!(
-            winetricks_version("20260125-next - sha256sum: abc"),
-            Some(20260125)
+            missing_tools(path),
+            ["cabextract", "wget or curl", "sha256sum"]
         );
-        assert_eq!(winetricks_version("unknown"), None);
+
+        for tool in ["cabextract", "curl", "sha256sum"] {
+            let file = dir.path().join(tool);
+            std::fs::write(&file, "").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert!(missing_tools(path).is_empty());
     }
 }
