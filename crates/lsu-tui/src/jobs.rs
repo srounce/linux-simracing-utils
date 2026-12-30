@@ -145,6 +145,7 @@ fn remove(env: &Env, ui: &dyn Frontend, name: String, label: &str) -> Result<Opt
     let command = action::Command::Remove {
         plugin: name,
         force,
+        yes: false,
     };
     action::run(env.options(), command, ui).map(Some)
 }

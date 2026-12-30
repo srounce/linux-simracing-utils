@@ -178,6 +178,12 @@ pub fn dependency_dir(
     }
 }
 
+/// One identity to a line, for a list in a message.
+fn indented(identities: &[Identity]) -> String {
+    let lines: Vec<String> = identities.iter().map(|i| format!("  {i}")).collect();
+    lines.join("\n")
+}
+
 /// Removes a fetched copy, which is a folder or a link to one.
 fn remove_copy(path: &Path) {
     let _ = if path.is_symlink() {
@@ -702,8 +708,10 @@ impl<'a> Plugins<'a> {
                 bail!("--link is for a plugin added from a folder.");
             }
             if let Some(i) = self.find(&name)? {
-                let installed = &self.record.plugins[i];
-                if installed.origin == entry.source.origin() {
+                if self.record.plugins[i].origin == entry.source.origin() {
+                    // Asked for by name, it is the user's from here on.
+                    self.record.plugins[i].requested = Requested::User;
+                    self.record.save()?;
                     return self.update(&[spec.to_owned()]);
                 }
             }
@@ -887,39 +895,70 @@ impl<'a> Plugins<'a> {
     /// The plugin half of `lsu install`: everything installed is updated.
     pub fn update_installed(&mut self) -> Result<()> {
         self.update_each(&[])?;
-        self.collect_garbage()?;
+        self.prune(Vec::new())?;
         // An install with nothing in it is recorded too, so that it is not
         // probed for programs from before plugins on every run.
         self.record.save()
     }
 
     /// `lsu plugin remove`: the plugin's own remove step, then the fetched
-    /// copy and the record of it.
-    pub fn remove(&mut self, text: &str, force: bool) -> Result<bool> {
+    /// copy and the record of it. The plugins that need it go first, once
+    /// the user agrees or `yes` says so.
+    pub fn remove(&mut self, text: &str, force: bool, yes: bool) -> Result<bool> {
+        let ctx = self.ctx;
         let i = self.require(text)?;
         let installed = self.record.plugins[i].clone();
         let identity = installed.identity();
 
-        let dependents: Vec<String> = self
-            .record
-            .dependents(&identity)
-            .iter()
-            .map(|p| p.id.clone())
-            .collect();
-        if !dependents.is_empty() {
-            bail!(
-                "{} is needed by {}. Remove {} first.",
+        let mut targets = self.record.dependent_tree(&identity);
+        if !targets.is_empty() && !yes {
+            let needed_by = format!(
+                "{} is needed by these installed plugins:\n{}",
                 installed.id,
-                dependents.join(", "),
-                if dependents.len() == 1 { "it" } else { "them" }
+                indented(&targets)
             );
+            if ctx.unattended {
+                bail!("{needed_by}\nNothing was removed. Pass --yes to remove them with it.");
+            }
+            ctx.warn(format!(
+                "{needed_by}\nRemoving {} removes them too.",
+                installed.id
+            ));
+            if !ctx.ui.confirm("Remove them all?", false) {
+                ctx.info("Nothing was removed.");
+                return Ok(false);
+            }
+        }
+        targets.push(identity);
+
+        let mut stopped = None;
+        for (done, target) in targets.iter().enumerate() {
+            match self.remove_plugin(target, force) {
+                Ok(true) => {}
+                outcome => {
+                    stopped = Some((done, outcome.err()));
+                    break;
+                }
+            }
+        }
+        let Some((done, err)) = stopped else {
+            self.prune(Vec::new())?;
+            return Ok(!self.failed);
+        };
+        if done == 0 {
+            return err.map_or(Ok(false), Err);
         }
 
-        let removed = self.remove_plugin(&identity, force)?;
-        if removed {
-            self.collect_garbage()?;
+        if let Some(err) = err {
+            ctx.ui.message(Level::Error, &format!("{err:#}"));
         }
-        Ok(removed)
+        ctx.warn(format!(
+            "Stopped there. Still installed:\n{}",
+            indented(&targets[done..])
+        ));
+        // What was removed so far may have left dependencies unused.
+        self.prune(vec![targets[done].clone()])?;
+        Ok(false)
     }
 
     /// Runs the remove step of one installed plugin, then deletes its
@@ -947,7 +986,7 @@ impl<'a> Plugins<'a> {
                         "{name}'s remove step failed (exit {code}), removing the plugin anyway."
                     )),
                     code => bail!(
-                        "{name}'s remove step failed (exit {code}), see {}. Nothing was removed. --force removes the plugin regardless.",
+                        "{name}'s remove step failed (exit {code}), see {}. It stays installed. `lsu plugin remove --force` removes the plugin regardless.",
                         self.install_log()
                     ),
                 }
@@ -964,7 +1003,7 @@ impl<'a> Plugins<'a> {
             }
             Err(err) => {
                 return Err(err.context(format!(
-                    "The fetched copy of {} cannot be read. --force removes the plugin regardless.",
+                    "The fetched copy of {} cannot be read. `lsu plugin remove --force` removes the plugin regardless.",
                     installed.id
                 )))
             }
@@ -977,93 +1016,46 @@ impl<'a> Plugins<'a> {
         Ok(true)
     }
 
-    /// Deletes library copies nothing needs any more, unless the user added
-    /// them.
-    fn drop_unused_libraries(&mut self) -> Result<()> {
-        loop {
-            let unused = self.record.plugins.iter().position(|p| {
-                p.kind == Kind::Library
-                    && p.requested == Requested::Dependency
-                    && self.record.dependents(&p.identity()).is_empty()
-            });
-            let Some(i) = unused else {
-                return Ok(());
-            };
-            let identity = self.record.plugins[i].identity();
-            remove_copy(&self.folder(&identity));
-            self.record.plugins.remove(i);
-            self.record.save()?;
-            self.ctx
-                .info(format!("Removed the unused library {identity}."));
-        }
-    }
-
-    /// Clears out what was only installed for plugins that are gone or have
-    /// moved on. Libraries go without a word, programs only when the user
-    /// agrees.
-    fn collect_garbage(&mut self) -> Result<()> {
+    /// Removes every plugin installed only for others that none needs any
+    /// more, but for those in `kept`. One whose remove step fails stays.
+    fn prune(&mut self, mut kept: Vec<Identity>) -> Result<()> {
         let ctx = self.ctx;
-        loop {
-            self.drop_unused_libraries()?;
-
-            let unused: Vec<Identity> = self
-                .record
-                .plugins
-                .iter()
-                .filter(|p| {
-                    p.kind == Kind::Program
-                        && p.requested == Requested::Dependency
-                        && self.record.dependents(&p.identity()).is_empty()
-                })
-                .map(Installed::identity)
-                .collect();
-            if unused.is_empty() {
-                return Ok(());
-            }
-            let names: Vec<String> = unused.iter().map(|u| format!("  {u}")).collect();
+        while let Some(unused) = self.record.unused_dependency(&kept) {
+            let (identity, kind) = (unused.identity(), unused.kind);
             ctx.info(format!(
-                "Installed for other plugins, and no longer needed by any:\n{}",
-                names.join("\n")
+                "Pruning {identity}, which no installed plugin needs any more."
             ));
-            if ctx.unattended {
-                ctx.info("They are kept. `lsu plugin remove <id>` removes one.");
-                return Ok(());
-            }
 
-            let remove = ctx.ui.confirm(
-                if unused.len() == 1 {
-                    "Remove it?"
-                } else {
-                    "Remove them?"
-                },
-                false,
-            );
-            let mut removed_any = false;
-            for identity in &unused {
-                let removed = remove
-                    && self.remove_plugin(identity, false).unwrap_or_else(|err| {
-                        ctx.warn(format!("{err:#}"));
+            let removed = if kind == Kind::Library {
+                remove_copy(&self.folder(&identity));
+                self.record.plugins.retain(|p| p.identity() != identity);
+                self.record.save()?;
+                true
+            } else {
+                match self.remove_plugin(&identity, false) {
+                    Ok(removed) => removed,
+                    Err(err) => {
+                        self.failed = true;
+                        ctx.ui.message(Level::Error, &format!("{err:#}"));
+                        self.note(&identity.id, "failed: could not be pruned");
                         false
-                    });
-                removed_any |= removed;
-                // One that stays is the user's from here on, and not asked
-                // about again.
-                if let Some(i) = self.record.position(identity) {
-                    self.record.plugins[i].requested = Requested::User;
+                    }
                 }
-            }
-            self.record.save()?;
-            if !removed_any {
-                return Ok(());
+            };
+            if removed {
+                self.note(&identity.id, "pruned, no plugin needs it any more");
+            } else {
+                kept.push(identity);
             }
         }
+        Ok(())
     }
 
     /// Launchers for what the plugins installed, each plugin's own repairs,
     /// and what happened to each.
     fn finish(&mut self) {
         let ctx = self.ctx;
-        if let Err(err) = self.collect_garbage() {
+        if let Err(err) = self.prune(Vec::new()) {
             ctx.warn(format!("{err:#}"));
         }
         ctx.info("Patching desktop launchers...");
@@ -1139,7 +1131,7 @@ impl<'a> Plugins<'a> {
                 }
             }
             self.record.save()?;
-            self.drop_unused_libraries()?;
+            self.prune(Vec::new())?;
         }
         for id in old {
             remove_copy(&ctx.layout.plugins.join(id));

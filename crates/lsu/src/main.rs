@@ -169,7 +169,8 @@ enum Plugin {
         plugins: Vec<String>,
     },
 
-    /// Run a plugin's remove step, then delete the plugin
+    /// Run a plugin's remove step, then delete the plugin. The plugins that
+    /// depend on it are removed first
     Remove {
         /// The plugin's id
         plugin: String,
@@ -177,6 +178,10 @@ enum Plugin {
         /// Delete the plugin even when its remove step fails
         #[arg(long)]
         force: bool,
+
+        /// Remove the plugins that depend on it too without being asked
+        #[arg(long, short)]
+        yes: bool,
     },
 }
 
@@ -324,7 +329,9 @@ fn main() -> ExitCode {
                 Plugin::List => action::Command::List,
                 Plugin::Add { plugin, link, yes } => action::Command::Add { plugin, link, yes },
                 Plugin::Update { plugins } => action::Command::Update { plugins },
-                Plugin::Remove { plugin, force } => action::Command::Remove { plugin, force },
+                Plugin::Remove { plugin, force, yes } => {
+                    action::Command::Remove { plugin, force, yes }
+                }
             },
         ),
         Command::Run { args } => match run::run(target_dir.as_deref(), &args) {

@@ -181,6 +181,45 @@ impl Record {
             .collect()
     }
 
+    /// Every installed plugin that needs `identity`, directly or through
+    /// others, each one before the plugins it needs itself.
+    pub fn dependent_tree(&self, identity: &Identity) -> Vec<Identity> {
+        let mut found: Vec<Identity> = Vec::new();
+        let mut queue = vec![identity.clone()];
+        while let Some(next) = queue.pop() {
+            for dependent in self.dependents(&next) {
+                let dependent = dependent.identity();
+                if dependent != *identity && !found.contains(&dependent) {
+                    found.push(dependent.clone());
+                    queue.push(dependent);
+                }
+            }
+        }
+
+        let mut ordered = Vec::new();
+        while !found.is_empty() {
+            let free = found.iter().position(|candidate| {
+                !self
+                    .dependents(candidate)
+                    .iter()
+                    .any(|p| found.contains(&p.identity()))
+            });
+            // Only a dependency loop leaves none free.
+            ordered.push(found.remove(free.unwrap_or(0)));
+        }
+        ordered
+    }
+
+    /// A plugin installed only for others that none needs any more, leaving
+    /// out those in `kept`.
+    pub fn unused_dependency(&self, kept: &[Identity]) -> Option<&Installed> {
+        self.plugins.iter().find(|p| {
+            p.requested == Requested::Dependency
+                && !kept.contains(&p.identity())
+                && self.dependents(&p.identity()).is_empty()
+        })
+    }
+
     /// Adds `plugin`, or replaces the entry with its identity in place.
     pub fn upsert(&mut self, plugin: Installed) {
         match self.position(&plugin.identity()) {
@@ -285,6 +324,147 @@ mod tests {
         assert!(find("lib").is_err());
         assert_eq!(find("lib#v2").unwrap(), Some(1));
         assert_eq!(find("lib@example.org/lib#v1").unwrap(), Some(0));
+    }
+
+    /// A record of `(id, requested, kind, ids it depends on)`.
+    fn graph(plugins: &[(&str, Requested, Kind, &[&str])]) -> Record {
+        let mut record = Record::default();
+        for (id, requested, kind, depends) in plugins {
+            let mut entry = plugin(id, &format!("example.org/{id}"), "");
+            entry.requested = *requested;
+            entry.kind = *kind;
+            entry.depends = depends
+                .iter()
+                .map(|dep| format!("{dep}@example.org/{dep}"))
+                .collect();
+            record.upsert(entry);
+        }
+        record
+    }
+
+    fn tree(record: &Record, id: &str) -> Vec<String> {
+        let found = record.plugins.iter().find(|p| p.id == id).unwrap();
+        let tree = record.dependent_tree(&found.identity());
+        tree.into_iter().map(|above| above.id).collect()
+    }
+
+    /// Removes what nothing needs until nothing is left to remove, never
+    /// touching the ids in `stuck`, and returns the ids removed.
+    fn prune(record: &mut Record, stuck: &[&str]) -> Vec<String> {
+        let mut kept = Vec::new();
+        let mut pruned = Vec::new();
+        while let Some(unused) = record.unused_dependency(&kept) {
+            let unused = unused.identity();
+            if stuck.contains(&unused.id.as_str()) {
+                kept.push(unused);
+                continue;
+            }
+            let i = record.position(&unused).unwrap();
+            pruned.push(record.plugins.remove(i).id);
+        }
+        pruned
+    }
+
+    use Kind::{Library, Program};
+    use Requested::{Dependency, User};
+
+    #[test]
+    fn a_chain_is_removed_from_the_top() {
+        let record = graph(&[
+            ("c", Dependency, Library, &[]),
+            ("b", Dependency, Program, &["c"]),
+            ("a", User, Program, &["b"]),
+        ]);
+        assert_eq!(tree(&record, "c"), ["a", "b"]);
+        assert_eq!(tree(&record, "b"), ["a"]);
+        assert!(tree(&record, "a").is_empty());
+    }
+
+    #[test]
+    fn a_diamond_lists_each_dependent_once_and_its_top_first() {
+        let record = graph(&[
+            ("d", Dependency, Library, &[]),
+            ("b", Dependency, Program, &["d"]),
+            ("c", Dependency, Program, &["d"]),
+            ("a", User, Program, &["b", "c"]),
+        ]);
+        let above = tree(&record, "d");
+        assert_eq!(above.len(), 3);
+        assert_eq!(above[0], "a");
+        assert_eq!(tree(&record, "b"), ["a"]);
+    }
+
+    #[test]
+    fn a_dependent_reached_two_ways_still_goes_before_what_it_needs() {
+        // a needs lib directly and through b, so it is found before b.
+        let record = graph(&[
+            ("lib", Dependency, Library, &[]),
+            ("b", Dependency, Program, &["lib"]),
+            ("a", User, Program, &["lib", "b"]),
+        ]);
+        assert_eq!(tree(&record, "lib"), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_shared_dependency_has_both_programs_above_it() {
+        let mut record = graph(&[
+            ("lib", Dependency, Library, &[]),
+            ("a", User, Program, &["lib"]),
+            ("b", User, Program, &["lib"]),
+            ("other", User, Program, &[]),
+        ]);
+        let mut above = tree(&record, "lib");
+        above.sort();
+        assert_eq!(above, ["a", "b"]);
+
+        // It stays for as long as one of them does.
+        record.plugins.retain(|p| p.id != "a");
+        assert!(prune(&mut record, &[]).is_empty());
+        record.plugins.retain(|p| p.id != "b");
+        assert_eq!(prune(&mut record, &[]), ["lib"]);
+    }
+
+    #[test]
+    fn what_the_user_added_is_never_pruned() {
+        let mut record = graph(&[
+            ("lib", User, Library, &[]),
+            ("tool", User, Program, &[]),
+            ("a", User, Program, &["lib", "tool"]),
+        ]);
+        assert_eq!(tree(&record, "tool"), ["a"]);
+        assert_eq!(tree(&record, "lib"), ["a"]);
+
+        record.plugins.retain(|p| p.id != "a");
+        assert!(prune(&mut record, &[]).is_empty());
+        assert_eq!(record.plugins.len(), 2);
+    }
+
+    #[test]
+    fn pruning_repeats_until_nothing_is_unused() {
+        let mut record = graph(&[
+            ("base", Dependency, Library, &[]),
+            ("lib", Dependency, Library, &["base"]),
+            ("tool", Dependency, Program, &["lib"]),
+            ("a", User, Program, &["tool"]),
+            ("mine", User, Program, &["base"]),
+        ]);
+        assert!(prune(&mut record, &[]).is_empty());
+
+        record.plugins.retain(|p| p.id != "a");
+        assert_eq!(prune(&mut record, &[]), ["tool", "lib"]);
+        record.plugins.retain(|p| p.id != "mine");
+        assert_eq!(prune(&mut record, &[]), ["base"]);
+    }
+
+    #[test]
+    fn one_that_cannot_be_removed_keeps_what_it_needs() {
+        let mut record = graph(&[
+            ("lib", Dependency, Library, &[]),
+            ("tool", Dependency, Program, &["lib"]),
+            ("spare", Dependency, Library, &[]),
+        ]);
+        assert_eq!(prune(&mut record, &["tool"]), ["spare"]);
+        assert_eq!(record.plugins.len(), 2);
     }
 
     #[test]
