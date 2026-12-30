@@ -154,6 +154,7 @@ fn a_stop_ends_a_plugin_step_and_the_run_is_cancelled() {
     }
     fs::write(target.join("pfx/system.reg"), "").unwrap();
     fs::write(target.join("bin/winetricks"), "").unwrap();
+    fs::write(target.join("bin/cabextract"), "").unwrap();
     let index = dir.path().join("index");
     fs::write(&index, "").unwrap();
     let options = || Options {

@@ -6,11 +6,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{bail, Context as _, Result};
+use anyhow::{bail, Result};
 
+use crate::bundled::Tool;
+use crate::cabextract;
 use crate::context::Ctx;
 use crate::layout::Layout;
-use crate::net;
 
 /// The upstream release tag lsu ships, and the sha256 of its src/winetricks.
 pub const VERSION: &str = "20260125";
@@ -20,69 +21,28 @@ fn url() -> String {
     format!("https://raw.githubusercontent.com/Winetricks/winetricks/{VERSION}/src/winetricks")
 }
 
-fn path(layout: &Layout) -> PathBuf {
-    layout.bin.join("winetricks")
-}
+const TOOL: Tool = Tool {
+    label: "Winetricks",
+    file: "winetricks",
+    version: VERSION,
+    sha256: SHA256,
+};
 
-fn matches(file: &Path, sha256: &str) -> bool {
-    net::sha256_hex(file).is_ok_and(|actual| actual.eq_ignore_ascii_case(sha256))
-}
-
-/// The bundled winetricks, which installs made before lsu shipped one lack.
+/// The bundled winetricks, once the cabextract it unpacks with is there too.
 pub fn bundled(layout: &Layout) -> Result<PathBuf> {
-    let path = path(layout);
-    if !path.is_file() {
-        bail!(
-            "The bundled winetricks is missing from {}. Run `lsu install` to add it.",
-            layout.bin.display()
-        );
-    }
-    Ok(path)
+    let winetricks = TOOL.require(layout)?;
+    cabextract::bundled(layout)?;
+    Ok(winetricks)
 }
 
 /// The pinned version when the copy in the install is that release.
 pub fn installed_version(ctx: &Ctx) -> Option<String> {
-    matches(&path(&ctx.layout), SHA256).then(|| VERSION.to_owned())
-}
-
-/// Puts what `fetch` downloads at `dest` unless `dest` already has the wanted
-/// checksum. True when it was written. A download that does not match is refused.
-fn ensure(dest: &Path, sha256: &str, fetch: impl FnOnce(&Path) -> Result<()>) -> Result<bool> {
-    if matches(dest, sha256) {
-        return Ok(false);
-    }
-    let dir = dest.parent().context("winetricks has no parent folder")?;
-    // Staged next to dest so the rename cannot cross filesystems.
-    let staged = tempfile::NamedTempFile::new_in(dir)?;
-    fetch(staged.path())?;
-
-    let actual = net::sha256_hex(staged.path())?;
-    if !actual.eq_ignore_ascii_case(sha256) {
-        bail!("checksum mismatch: expected {sha256}, got {actual}");
-    }
-    fs::set_permissions(staged.path(), fs::Permissions::from_mode(0o755))?;
-    staged.persist(dest).map_err(|err| err.error)?;
-    Ok(true)
+    TOOL.installed_version(&ctx.layout)
 }
 
 /// Installs the pinned winetricks, or replaces a copy that is not it.
 pub fn install(ctx: &Ctx) -> Result<()> {
-    ctx.info("Checking for existing Winetricks installation...");
-    let dest = path(&ctx.layout);
-    let updating = dest.is_file();
-
-    let url = url();
-    let written = ensure(&dest, SHA256, |staged| {
-        net::download(&url, staged, &ctx.stop)
-    })
-    .with_context(|| format!("Failed to install Winetricks {VERSION} from {url}"))?;
-
-    ctx.success(match (written, updating) {
-        (false, _) => format!("Winetricks {VERSION} is already installed."),
-        (true, true) => format!("Winetricks {VERSION} successfully updated."),
-        (true, false) => format!("Winetricks {VERSION} successfully installed."),
-    });
-    Ok(())
+    TOOL.install(ctx, &url())
 }
 
 /// Points winetricks at `wine` as both WINE and WINE64: it otherwise reads the
@@ -165,56 +125,20 @@ pub fn require_corefonts(ctx: &Ctx) -> Result<()> {
 mod tests {
     use super::*;
 
-    const HELLO: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
-
-    fn write(text: &'static str) -> impl FnOnce(&Path) -> Result<()> {
-        move |staged| Ok(fs::write(staged, text)?)
-    }
-
     #[test]
-    fn installs_and_replaces_a_stale_copy() {
-        let dir = tempfile::tempdir().unwrap();
-        let dest = dir.path().join("winetricks");
-
-        assert!(ensure(&dest, HELLO, write("hello")).unwrap());
-        let mode = fs::metadata(&dest).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o755);
-
-        fs::write(&dest, "older release").unwrap();
-        assert!(ensure(&dest, HELLO, write("hello")).unwrap());
-        assert_eq!(fs::read_to_string(&dest).unwrap(), "hello");
-    }
-
-    #[test]
-    fn leaves_a_current_copy_alone() {
-        let dir = tempfile::tempdir().unwrap();
-        let dest = dir.path().join("winetricks");
-        fs::write(&dest, "hello").unwrap();
-
-        let written = ensure(&dest, HELLO, |_| panic!("downloaded again")).unwrap();
-        assert!(!written);
-    }
-
-    #[test]
-    fn refuses_a_checksum_mismatch() {
-        let dir = tempfile::tempdir().unwrap();
-        let dest = dir.path().join("winetricks");
-
-        let err = ensure(&dest, HELLO, write("tampered")).unwrap_err();
-        assert!(err.to_string().contains("checksum mismatch"));
-        assert!(!dest.exists());
-
-        fs::write(&dest, "older release").unwrap();
-        assert!(ensure(&dest, HELLO, write("tampered")).is_err());
-        assert_eq!(fs::read_to_string(&dest).unwrap(), "older release");
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn missing_copy_points_at_lsu_install() {
+    fn needs_the_bundled_cabextract_too() {
         let dir = tempfile::tempdir().unwrap();
         let layout = Layout::portable(dir.path().to_owned());
+        fs::create_dir_all(&layout.bin).unwrap();
         let err = bundled(&layout).unwrap_err().to_string();
+        assert!(err.contains("bundled winetricks is missing"), "{err}");
+
+        fs::write(layout.bin.join("winetricks"), "").unwrap();
+        let err = bundled(&layout).unwrap_err().to_string();
+        assert!(err.contains("bundled cabextract is missing"), "{err}");
         assert!(err.contains("lsu install"), "{err}");
+
+        fs::write(layout.bin.join("cabextract"), "").unwrap();
+        assert_eq!(bundled(&layout).unwrap(), layout.bin.join("winetricks"));
     }
 }

@@ -27,7 +27,7 @@ use ratatui::crossterm::event::{self, Event, KeyEvent, KeyEventKind};
 
 use crate::app::{Action, App, Plugins, Request, Screen};
 use crate::handle::{Handle, Shared};
-use crate::jobs::Env;
+use crate::jobs::{Env, Job};
 use crate::term::lock;
 use crate::view::{Answer, Outcome, Prompt, State};
 
@@ -84,14 +84,19 @@ impl Tui {
                 .set_notice("Still reading the plugin list. Try again in a moment.");
             return;
         }
-        *lock(&self.shared.view) = State::titled(&action.title());
+        let (title, changes_plugins) = (action.title(), action.changes_plugins());
+        let job = jobs::build(action, self.env.clone());
+        self.launch(&title, changes_plugins, job);
+    }
+
+    /// Runs `job` on a thread of its own, with the log screen as its view.
+    fn launch(&mut self, title: &str, changes_plugins: bool, job: Job) {
+        *lock(&self.shared.view) = State::titled(title);
         self.shared.begin();
         self.app.open_log();
         self.app.has_log = true;
         self.running = true;
 
-        let changes_plugins = action.changes_plugins();
-        let job = jobs::build(action, self.env.clone());
         let shared = Arc::clone(&self.shared);
         let done = self.done.clone();
         thread::spawn(move || {
@@ -128,8 +133,16 @@ impl Tui {
                 changes_plugins,
             } => {
                 self.running = false;
-                let backed_out = matches!(result, Ok(Ok(None)));
+                // The core ends a stopped action as it does a cancelled question.
+                let stopped = self.shared.stopped()
+                    && match &result {
+                        Ok(Ok(None)) => true,
+                        Ok(Err(err)) => is_cancel(err),
+                        _ => false,
+                    };
+                let backed_out = !stopped && matches!(result, Ok(Ok(None)));
                 let (level, text) = match result {
+                    _ if stopped => (Level::Info, "Stopped.".to_owned()),
                     Ok(Ok(Some(true))) => (Level::Success, "Done.".to_owned()),
                     Ok(Ok(Some(false))) => (
                         Level::Warn,
@@ -150,7 +163,11 @@ impl Tui {
                 };
                 self.shared.update(|view| {
                     view.push(Some(level), &text);
-                    view.finish(worked);
+                    if stopped {
+                        view.finish_stopped();
+                    } else {
+                        view.finish(worked);
+                    }
                 });
                 self.app.facts = jobs::facts(&self.env);
                 self.app.apps_changed();
@@ -180,6 +197,8 @@ impl Tui {
         match outcome {
             Some(Outcome::Interrupt) if self.running => term::die(libc::SIGINT, true),
             Some(Outcome::Interrupt) => self.quit = true,
+            Some(Outcome::Stop) if self.running => self.shared.stop(),
+            Some(Outcome::Stop) => {}
             Some(Outcome::Answer(Answer::Closed)) => self.app.close_log(),
             Some(Outcome::Answer(answer)) => self.shared.answer(answer),
             None => {}
@@ -286,5 +305,123 @@ fn main() -> ExitCode {
             eprintln!("lsu-tui: {err}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lsu_core::frontend::Frontend;
+    use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+    use ratatui::Terminal;
+
+    use super::*;
+
+    fn tui(dir: &tempfile::TempDir) -> (Tui, mpsc::Receiver<Done>) {
+        let env = Env {
+            target: Arc::new(Mutex::new(Some(dir.path().to_owned()))),
+            plugin_index: None,
+            unattended: false,
+            debug: false,
+        };
+        let (done, finished) = mpsc::channel();
+        let tui = Tui {
+            app: App::new(jobs::facts(&env)),
+            env,
+            shared: Arc::new(Shared::default()),
+            done,
+            running: false,
+            load: 0,
+            quit: false,
+        };
+        (tui, finished)
+    }
+
+    fn typed(tui: &mut Tui, keys: &str) {
+        for c in keys.chars() {
+            tui.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+    }
+
+    fn screen(tui: &Tui) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        terminal
+            .draw(|frame| lock(&tui.shared.view).draw(frame))
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        buffer.content().iter().map(|cell| cell.symbol()).collect()
+    }
+
+    /// Waits for the job to end and shows how it went.
+    fn end(tui: &mut Tui, finished: &mpsc::Receiver<Done>) -> String {
+        let done = finished.recv_timeout(Duration::from_secs(10)).unwrap();
+        tui.finished(done);
+        screen(tui)
+    }
+
+    /// A job that waits on a program in the core.
+    fn sleeper() -> Job {
+        Box::new(|ui: &dyn Frontend| {
+            let mut sleep = std::process::Command::new("sleep");
+            lsu_core::proc::status(sleep.arg("60"), &ui.stop())??;
+            Ok(Some(true))
+        })
+    }
+
+    #[test]
+    fn s_stops_the_job_once_confirmed_and_the_log_stays_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut tui, finished) = tui(&dir);
+        tui.launch("Nap", false, sleeper());
+
+        typed(&mut tui, "s");
+        let asked = screen(&tui);
+        assert!(asked.contains("Stop this job?"), "{asked}");
+        assert!(asked.contains("What it has done so far stays."), "{asked}");
+
+        typed(&mut tui, "n");
+        assert!(!screen(&tui).contains("Stop this job?"));
+        thread::sleep(Duration::from_millis(100));
+        assert!(tui.running && !tui.shared.stopped());
+        assert!(finished.try_recv().is_err());
+
+        typed(&mut tui, "sy");
+        let ended = end(&mut tui, &finished);
+        assert_eq!(ended.matches("Stopped.").count(), 2, "{ended}");
+        assert!(ended.contains("○ Stopped."), "{ended}");
+        assert!(!ended.contains("Cancelled."), "{ended}");
+        assert!(!tui.running && !tui.quit);
+        assert_eq!(tui.app.screen(), &Screen::Log);
+
+        // Nothing is left to stop, and the log closes as after any job.
+        typed(&mut tui, "s");
+        assert!(!screen(&tui).contains("Stop this job?"));
+        typed(&mut tui, "q");
+        assert_ne!(tui.app.screen(), &Screen::Log);
+    }
+
+    #[test]
+    fn a_cancelled_question_is_still_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut tui, finished) = tui(&dir);
+        let job: Job = Box::new(|ui: &dyn Frontend| {
+            ui.input("Name".into(), "")?;
+            Ok(Some(true))
+        });
+        tui.launch("Ask", false, job);
+        while !lock(&tui.shared.view).asking() {
+            thread::sleep(Duration::from_millis(1));
+        }
+
+        // At a question `s` is a letter.
+        typed(&mut tui, "s");
+        assert!(!screen(&tui).contains("Stop this job?"));
+        assert!(!tui.shared.stopped());
+
+        tui.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        let ended = end(&mut tui, &finished);
+        assert!(ended.contains("Cancelled."), "{ended}");
+        assert!(ended.contains("○ Finished."), "{ended}");
+        assert!(!ended.contains("Stopped."), "{ended}");
     }
 }

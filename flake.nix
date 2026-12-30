@@ -82,10 +82,19 @@
           mainProgram = "lsu-gui";
         };
       });
+
+      # What lsu puts next to its winetricks. Only tools.yml builds it, and
+      # crates/lsu-core/src/cabextract.rs pins the hash of the result.
+      cabextract-static = pkgs.pkgsStatic.cabextract;
     in
     {
       packages.${system} = {
-        inherit lsu lsu-static lsu-gui;
+        inherit
+          lsu
+          lsu-static
+          lsu-gui
+          cabextract-static
+          ;
         default = lsu;
       };
 
@@ -102,7 +111,6 @@
           clippy
           rustfmt
           rust-analyzer
-          cabextract
         ];
       };
 

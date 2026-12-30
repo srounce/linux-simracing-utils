@@ -19,13 +19,22 @@ pub const ASSET: &str = "lsu-x86_64-linux";
 /// Each program a release ships, with its asset.
 const PROGRAMS: [(&str, &str); 2] = [("lsu", ASSET), ("lsu-tui", "lsu-tui-x86_64-linux")];
 const SUMS: &str = "SHA256SUMS";
-const DEFAULT_REPO: &str = "srounce/linux-simracing-utils";
+pub(crate) const DEFAULT_REPO: &str = "srounce/linux-simracing-utils";
 
 fn repo() -> String {
     std::env::var("LSU_REPO")
         .ok()
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| DEFAULT_REPO.to_owned())
+}
+
+/// Whether `tag` names an lsu release, `v` and a version. The repository's
+/// other releases, such as the bundled tools, are not lsu.
+fn is_lsu_release(tag: &str) -> bool {
+    tag.strip_prefix('v').is_some_and(|version| {
+        version.starts_with(|c: char| c.is_ascii_digit())
+            && version::compare(version, version).is_some()
+    })
 }
 
 /// Whether the release tagged `latest` is newer than version `current`.
@@ -86,7 +95,8 @@ pub fn run(ui: &dyn Frontend, check: bool) -> Result<bool> {
 fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
     let repo = repo();
     let current = env!("CARGO_PKG_VERSION");
-    let Some(latest) = net::github_latest_tag(&repo, stop) else {
+    let latest = net::github_latest_tag(&repo, stop).filter(|tag| is_lsu_release(tag));
+    let Some(latest) = latest else {
         bail!("Unable to find the newest release of {repo}.");
     };
 
@@ -141,6 +151,16 @@ fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_v_tags_are_lsu_releases() {
+        assert!(is_lsu_release("v0.2.0"));
+        assert!(is_lsu_release("v0.2.0-pre1"));
+        assert!(!is_lsu_release("tools-cabextract-1.11"));
+        assert!(!is_lsu_release("0.2.0"));
+        assert!(!is_lsu_release("vendored-1.0"));
+        assert!(!is_lsu_release("v"));
+    }
 
     #[test]
     fn offers_only_newer_releases() {

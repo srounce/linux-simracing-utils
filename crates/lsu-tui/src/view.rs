@@ -17,6 +17,18 @@ use crate::theme::{self, Role, Status};
 /// Older lines are dropped past this, so a long run cannot grow without end.
 const LOG_LIMIT: usize = 10_000;
 
+const CONFIRM_HINTS: [(&str, &str); 6] = [
+    ("pgup/pgdn", "scroll"),
+    ("←/→", "switch"),
+    ("y", "yes"),
+    ("n", "no"),
+    ("enter", "accept"),
+    ("esc", "cancel"),
+];
+
+const STOP_QUESTION: &str = "Stop this job?";
+const STOP_DETAIL: &str = "What it has done so far stays.";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogLine {
     /// `None` for what a plugin or a program printed.
@@ -28,6 +40,8 @@ pub struct LogLine {
 pub enum Prompt {
     Confirm {
         question: String,
+        /// Shown under the question, empty when it needs none.
+        detail: String,
         yes: bool,
     },
     Choose {
@@ -66,6 +80,8 @@ pub enum Outcome {
     Answer(Answer),
     /// Ctrl-C.
     Interrupt,
+    /// Yes to stopping the running action.
+    Stop,
 }
 
 #[derive(Debug, Clone)]
@@ -87,8 +103,12 @@ pub struct State {
     progress: Option<Progress>,
     summary: Vec<SummaryRow>,
     prompt: Option<Prompt>,
+    /// The choice in the question `s` opens over a running action.
+    stopping: Option<bool>,
     /// How the action ended, once it has: whether all of it worked.
     result: Option<bool>,
+    /// The action ended because the user stopped it.
+    stopped: bool,
     /// Size of the log area at the last draw, for paging and for keeping a
     /// scrolled view still.
     log_width: usize,
@@ -195,6 +215,20 @@ pub(crate) fn window_start(cursor: usize, len: usize, height: usize) -> usize {
     }
 }
 
+/// A key at a yes or no question: the answer, once it gives one.
+fn confirm_key(choice: &mut bool, code: KeyCode) -> Option<bool> {
+    match code {
+        KeyCode::Char('y' | 'Y') => Some(true),
+        KeyCode::Char('n' | 'N') => Some(false),
+        KeyCode::Enter => Some(*choice),
+        KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::Char('h' | 'l') => {
+            *choice = !*choice;
+            None
+        }
+        _ => None,
+    }
+}
+
 impl State {
     /// An empty view for the action called `title`.
     pub fn titled(title: &str) -> Self {
@@ -244,7 +278,6 @@ impl State {
     }
 
     /// Takes down a question nobody will answer any more.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn close_prompt(&mut self) {
         if self.asking() {
             self.prompt = None;
@@ -260,7 +293,14 @@ impl State {
     /// stays until a key closes it.
     pub fn finish(&mut self, worked: Option<bool>) {
         self.result = worked;
+        self.stopping = None;
         self.prompt = Some(Prompt::Finished);
+    }
+
+    /// Ends an action the user stopped.
+    pub fn finish_stopped(&mut self) {
+        self.stopped = true;
+        self.finish(None);
     }
 
     fn scroll_by(&mut self, lines: isize) {
@@ -292,6 +332,16 @@ impl State {
         if self.scroll_key(key) {
             return None;
         }
+        if let Some(yes) = &mut self.stopping {
+            let answer = match key.code {
+                KeyCode::Esc => Some(false),
+                code => confirm_key(yes, code),
+            };
+            if answer.is_some() {
+                self.stopping = None;
+            }
+            return (answer == Some(true)).then_some(Outcome::Stop);
+        }
 
         let up = matches!(key.code, KeyCode::Up | KeyCode::Char('k'));
         let down = matches!(key.code, KeyCode::Down | KeyCode::Char('j'));
@@ -306,7 +356,11 @@ impl State {
         }
         // With nothing to answer, the arrows move the log.
         if self.prompt.is_none() || finished {
-            if up {
+            // No prompt and not finished: an action is running.
+            let plain = !key.modifiers.contains(KeyModifiers::CONTROL);
+            if self.prompt.is_none() && plain && key.code == KeyCode::Char('s') {
+                self.stopping = Some(false);
+            } else if up {
                 self.scroll_by(1);
             } else if down {
                 self.scroll_by(-1);
@@ -319,16 +373,7 @@ impl State {
         }
         let prompt = self.prompt.as_mut()?;
         let answer = match prompt {
-            Prompt::Confirm { yes: choice, .. } => match key.code {
-                KeyCode::Char('y' | 'Y') => Some(Answer::Bool(true)),
-                KeyCode::Char('n' | 'N') => Some(Answer::Bool(false)),
-                KeyCode::Enter => Some(Answer::Bool(*choice)),
-                KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::Char('h' | 'l') => {
-                    *choice = !*choice;
-                    None
-                }
-                _ => None,
-            },
+            Prompt::Confirm { yes: choice, .. } => confirm_key(choice, key.code).map(Answer::Bool),
             Prompt::Choose {
                 options, cursor, ..
             } => match key.code {
@@ -408,20 +453,17 @@ impl State {
     }
 
     fn hints(&self) -> Vec<(&'static str, &'static str)> {
+        if self.stopping.is_some() {
+            return CONFIRM_HINTS.to_vec();
+        }
         match &self.prompt {
             None => vec![
                 ("pgup/pgdn", "scroll"),
                 ("end", "follow"),
+                ("s", "stop"),
                 ("ctrl+c", "stop and quit"),
             ],
-            Some(Prompt::Confirm { .. }) => vec![
-                ("pgup/pgdn", "scroll"),
-                ("←/→", "switch"),
-                ("y", "yes"),
-                ("n", "no"),
-                ("enter", "accept"),
-                ("esc", "cancel"),
-            ],
+            Some(Prompt::Confirm { .. }) => CONFIRM_HINTS.to_vec(),
             Some(Prompt::Choose { .. }) => vec![
                 ("pgup/pgdn", "scroll"),
                 ("↑/↓", "move"),
@@ -561,6 +603,7 @@ impl State {
                     Span::styled(theme::CROSS, theme::fg(Role::Error)),
                     Span::styled(" Finished, with failures.", theme::fg(Role::Error)),
                 ]),
+                None if self.stopped => quiet(theme::status(Status::Off), "Stopped."),
                 None => quiet(theme::status(Status::Off), "Finished."),
             },
             (Some(_), _) => quiet(
@@ -632,8 +675,15 @@ impl State {
         };
 
         let title = match prompt {
-            Prompt::Confirm { question, yes, .. } => {
+            Prompt::Confirm {
+                question,
+                detail,
+                yes,
+            } => {
                 text(&mut lines, question, Role::Text);
+                if !detail.is_empty() {
+                    text(&mut lines, detail, Role::Muted);
+                }
                 lines.push(Line::default());
                 let mut buttons = theme::pill("Yes", *yes);
                 buttons.push(Span::raw("   "));
@@ -783,7 +833,7 @@ impl State {
 
         let margin = Margin::new(2.min(area.width / 8), 0);
         let log = log.inner(margin);
-        let asking = self.asking();
+        let asking = self.asking() || self.stopping.is_some();
         self.draw_log(frame, log, asking);
         if summary_height > 0 {
             self.draw_summary(frame, summary.inner(margin));
@@ -793,7 +843,14 @@ impl State {
         let lead = (self.scroll > 0).then(|| Span::styled("scrolled  ", theme::bold(Role::Warn)));
         theme::footer(frame, footer, lead, &self.hints(), 2);
 
-        if let Some(prompt) = &self.prompt {
+        if let Some(yes) = self.stopping {
+            let prompt = Prompt::Confirm {
+                question: STOP_QUESTION.to_owned(),
+                detail: STOP_DETAIL.to_owned(),
+                yes,
+            };
+            self.draw_prompt(frame, log, &prompt);
+        } else if let Some(prompt) = &self.prompt {
             self.draw_prompt(frame, log, prompt);
         }
     }
@@ -968,6 +1025,7 @@ mod tests {
     fn confirm_takes_letters_enter_and_esc() {
         let confirm = |default| Prompt::Confirm {
             question: "Restart wineserver?".to_owned(),
+            detail: String::new(),
             yes: default,
         };
         let mut state = State::default();
@@ -1011,6 +1069,7 @@ mod tests {
         state.push(Some(Level::Error), "broken");
         state.set_prompt(Prompt::Confirm {
             question: "Continue?".to_owned(),
+            detail: String::new(),
             yes: false,
         });
         let mut terminal = Terminal::new(TestBackend::new(60, 16)).unwrap();
@@ -1161,6 +1220,7 @@ mod tests {
         }
         state.set_prompt(Prompt::Confirm {
             question: "Continue?".to_owned(),
+            detail: String::new(),
             yes: true,
         });
         screen(&mut state, 60, 12);
@@ -1212,6 +1272,7 @@ mod tests {
         let prompts = [
             Prompt::Confirm {
                 question: "Add it?".to_owned(),
+                detail: String::new(),
                 yes: true,
             },
             Prompt::Choose {
@@ -1248,6 +1309,83 @@ mod tests {
         assert_eq!(state.key(press(KeyCode::Esc)), None);
         state.set_prompt(Prompt::Finished);
         assert_eq!(answer(&mut state, KeyCode::Esc), Some(Answer::Closed));
+    }
+
+    #[test]
+    fn s_asks_before_stopping_a_running_action() {
+        let mut state = State::default();
+        state.push(Some(Level::Info), "working");
+        let rows = screen(&mut state, 80, 16);
+        assert!(rows[15].contains("s stop"), "{}", rows[15]);
+        assert!(rows[15].contains("ctrl+c stop and quit"), "{}", rows[15]);
+
+        assert_eq!(typed(&mut state, "s"), None);
+        let rows = screen(&mut state, 80, 16);
+        let shown = text(&rows).join("\n");
+        assert!(shown.contains("Stop this job?"), "{shown}");
+        assert!(shown.contains("What it has done so far stays."), "{shown}");
+        assert_eq!(state.stopping, Some(false));
+        assert!(rows[15].contains("y yes") && rows[15].contains("esc cancel"));
+        assert!(!rows[15].contains("s stop"));
+
+        // Every way of saying no leaves the action running and its log as it was.
+        for no in [KeyCode::Char('n'), KeyCode::Esc, KeyCode::Enter] {
+            state.stopping = Some(false);
+            assert_eq!(state.key(press(no)), None);
+            assert_eq!(state.stopping, None);
+        }
+        assert!(state.prompt.is_none());
+        assert_eq!(state.log.len(), 1);
+        let shown = text(&screen(&mut state, 80, 16)).join("\n");
+        assert!(!shown.contains("Stop this job?"), "{shown}");
+
+        assert_eq!(typed(&mut state, "sy"), Some(Outcome::Stop));
+        assert_eq!(state.stopping, None);
+        state.key(press(KeyCode::Char('s')));
+        state.key(press(KeyCode::Left));
+        assert_eq!(state.key(press(KeyCode::Enter)), Some(Outcome::Stop));
+    }
+
+    #[test]
+    fn s_does_nothing_at_a_question_or_once_the_action_is_over() {
+        let mut state = State::default();
+        state.set_prompt(Prompt::Input {
+            prompt: "Name".to_owned(),
+            default: String::new(),
+            value: String::new(),
+        });
+        assert!(!screen(&mut state, 80, 16)[15].contains("s stop"));
+        assert_eq!(typed(&mut state, "s"), None);
+        assert_eq!(state.stopping, None);
+        assert_eq!(
+            answer(&mut state, KeyCode::Enter),
+            Some(Answer::Text("s".to_owned()))
+        );
+
+        state.set_prompt(Prompt::Confirm {
+            question: "Go on?".to_owned(),
+            detail: String::new(),
+            yes: true,
+        });
+        assert_eq!(typed(&mut state, "s"), None);
+        assert_eq!(state.stopping, None);
+        assert!(state.asking());
+
+        state.finish(Some(true));
+        assert!(!screen(&mut state, 80, 16)[15].contains("s stop"));
+        assert_eq!(typed(&mut state, "s"), None);
+        assert_eq!(state.stopping, None);
+    }
+
+    #[test]
+    fn an_action_that_ends_takes_the_stop_question_with_it() {
+        let mut state = State::default();
+        typed(&mut state, "s");
+        state.finish(Some(true));
+        let rows = screen(&mut state, 80, 16);
+        assert!(!text(&rows).join("\n").contains("Stop this job?"));
+        assert!(rows[14].contains("✓ Finished."));
+        assert_eq!(answer(&mut state, KeyCode::Char('y')), None);
     }
 
     #[test]
@@ -1293,6 +1431,8 @@ mod tests {
         assert!(screen(&mut state, 60, 6)[4].contains("✗ Finished, with failures."));
         state.finish(None);
         assert!(screen(&mut state, 60, 6)[4].contains("○ Finished."));
+        state.finish_stopped();
+        assert!(screen(&mut state, 60, 6)[4].contains("○ Stopped."));
     }
 
     #[test]
@@ -1304,6 +1444,7 @@ mod tests {
         state.push(Some(Level::Success), "installed");
         state.set_prompt(Prompt::Confirm {
             question: "Go on?".to_owned(),
+            detail: String::new(),
             yes: true,
         });
         let mut terminal = Terminal::new(TestBackend::new(100, 20)).unwrap();

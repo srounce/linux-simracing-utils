@@ -30,8 +30,7 @@ impl Shared {
     }
 
     /// Ends the running action and keeps the program open: the core stops
-    /// what it is doing and the action returns `Cancelled`. No key does this yet.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// what it is doing and the action returns `Cancelled`.
     pub fn stop(&self) {
         // Raised under the view's lock, as `ask` checks it there.
         self.update(|view| {
@@ -43,7 +42,8 @@ impl Shared {
         self.answer(Answer::Cancelled);
     }
 
-    fn stopped(&self) -> bool {
+    /// Whether the action that is running, or the last that ran, was stopped.
+    pub fn stopped(&self) -> bool {
         lock(&self.stop).as_ref().is_some_and(Stop::raised)
     }
 
@@ -97,6 +97,7 @@ impl Frontend for Handle {
     fn confirm(&self, question: Question, default: bool) -> Result<bool, Cancelled> {
         let prompt = Prompt::Confirm {
             question: question.text.to_owned(),
+            detail: String::new(),
             yes: default,
         };
         Ok(match self.0.ask(question, prompt)? {

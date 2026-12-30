@@ -1,0 +1,63 @@
+name: Tools
+
+# Publishes the static cabextract that lsu install downloads. Running it by
+# hand builds and checks the same file without releasing it.
+on:
+  push:
+    tags:
+      - 'tools-cabextract-*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  cabextract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - name: Build
+        run: nix build .#cabextract-static --print-build-logs
+      - name: Package
+        run: |
+          mkdir dist
+          cp result/bin/cabextract dist/cabextract-x86_64-linux
+          cd dist
+          ./cabextract-x86_64-linux --version
+          sha256sum cabextract-x86_64-linux > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cabextract-x86_64-linux
+          path: dist/
+      # lsu refuses a download that differs from the hash it was built with.
+      - name: Check the build is the one lsu pins
+        run: |
+          pin() {
+            sed -n "s/^const $1: &str = \"\(.*\)\";\$/\1/p" crates/lsu-core/src/cabextract.rs
+          }
+          tag="$(pin TAG)"
+          pinned="$(pin SHA256)"
+          built="$(cut -d' ' -f1 dist/SHA256SUMS)"
+          if [ -z "$tag" ] || [ "${#pinned}" -ne 64 ]; then
+            echo "::error::TAG or SHA256 was not found in crates/lsu-core/src/cabextract.rs"
+            exit 1
+          fi
+          if [ "$built" != "$pinned" ]; then
+            echo "::error::built cabextract is ${built}, lsu pins ${pinned}"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} is not the ${tag} that lsu downloads from"
+            exit 1
+          fi
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/cabextract-x86_64-linux dist/SHA256SUMS \
+            --title "$GITHUB_REF_NAME" --latest=false \
+            --notes "Static cabextract $(nix eval --raw .#cabextract-static.version) for x86_64 Linux, which lsu install downloads."
