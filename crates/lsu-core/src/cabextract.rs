@@ -8,7 +8,7 @@ use anyhow::Result;
 use crate::bundled::Tool;
 use crate::context::Ctx;
 use crate::layout::Layout;
-use crate::self_update;
+use crate::self_update::DEFAULT_REPO;
 
 // tools.yml reads TAG and SHA256 from these lines and refuses to publish a
 // build that differs.
@@ -24,10 +24,10 @@ const TOOL: Tool = Tool {
     sha256: SHA256,
 };
 
-/// Where the pinned build is published.
+/// Where the pinned build is published. Always this project's repository:
+/// LSU_REPO names a fork, which need not have the release.
 pub fn url() -> String {
-    let repo = self_update::repo();
-    format!("https://github.com/{repo}/releases/download/{TAG}/{ASSET}")
+    format!("https://github.com/{DEFAULT_REPO}/releases/download/{TAG}/{ASSET}")
 }
 
 /// The bundled cabextract, which installs made before lsu shipped one lack.
@@ -52,6 +52,14 @@ mod tests {
     #[test]
     fn the_tag_names_the_version() {
         assert!(TAG.starts_with(&format!("tools-cabextract-{VERSION}")));
-        assert!(url().ends_with(&format!("/releases/download/{TAG}/{ASSET}")));
+    }
+
+    #[test]
+    fn downloads_from_this_repository() {
+        assert_eq!(
+            url(),
+            format!("https://github.com/{DEFAULT_REPO}/releases/download/{TAG}/{ASSET}")
+        );
+        assert_eq!(DEFAULT_REPO, "srounce/linux-simracing-utils");
     }
 }
