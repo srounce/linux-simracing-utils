@@ -52,7 +52,7 @@ lsu plugin add crewchief
 lsu-tui
 ```
 
-`lsu-tui` is the same thing behind full-screen menus, with no arguments to remember. Every command below is reachable from it: the install, the plugin list with add, update, remove and each plugin's actions, the apps to start, and under Tools the Wine programs, the wineserver, hidraw devices, launcher repair, migration and updating itself. It is keyboard only. The bottom line shows the keys of the screen you are on and `?` lists them all. Colours follow what the terminal offers, and `NO_COLOR=1` turns them off.
+`lsu-tui` is the same thing behind full-screen menus, with no arguments to remember. Every command below is reachable from it: the install, the plugin list with add, update, remove and each plugin's actions, the apps to start, and under Tools the Wine programs, the wineserver, hidraw devices, launcher repair, migration and updating itself. It is keyboard only. The bottom line shows the keys of the screen you are on and `?` lists them all. While a job runs, `s` stops it after asking and leaves `lsu-tui` open. Colours follow what the terminal offers, and `NO_COLOR=1` turns them off.
 
 It needs a terminal, and the `lsu` program next to it or on PATH, because launchers and plugins call `lsu`. It takes `--target-dir` and `--plugin-index` like `lsu`. For scripts, use `lsu`.
 
