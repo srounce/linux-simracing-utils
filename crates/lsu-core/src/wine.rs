@@ -75,10 +75,10 @@ impl<'a> Wine<'a> {
     }
 
     fn tags(&mut self) -> &Tags {
-        let repo = &self.settings.wine_repo;
+        let (repo, stop) = (&self.settings.wine_repo, &self.ctx.stop);
         self.tags.get_or_insert_with(|| Tags {
-            release: net::github_latest_tag(repo),
-            prerelease: net::github_newest_tag(repo),
+            release: net::github_latest_tag(repo, stop),
+            prerelease: net::github_newest_tag(repo, stop),
         })
     }
 
@@ -120,7 +120,7 @@ impl<'a> Wine<'a> {
         }
         let tag = &self.settings.wine_version;
         let url = format!("{}/wine-{tag}-amd64.tar.xz", self.release_url(tag));
-        if net::head_status(&url) == Some(404) {
+        if net::head_status(&url, &self.ctx.stop) == Some(404) {
             bail!(
                 "Wine release {tag} was not found in {}. Check LSU_WINE_VERSION, or set it to \"latest\" to follow the newest release.",
                 self.settings.wine_repo
@@ -172,6 +172,7 @@ impl<'a> Wine<'a> {
 
         let installed = self.installed_version();
         let target = self.target_version();
+        ctx.check()?;
 
         if installed.is_some() && installed == target {
             ctx.success(format!(
@@ -226,18 +227,26 @@ impl<'a> Wine<'a> {
         let workdir = tempfile::tempdir_in(&ctx.tmp)?;
         let archive = workdir.path().join(&tarball);
 
-        let sums = net::download(&format!("{base_url}/{tarball}"), &archive)
-            .and_then(|()| net::get_string(&format!("{base_url}/SHA256SUMS")))
+        let sums = net::download(&format!("{base_url}/{tarball}"), &archive, &ctx.stop)
+            .and_then(|()| net::get_string(&format!("{base_url}/SHA256SUMS"), &ctx.stop))
             .with_context(|| format!("Failed to download Wine {target} from {base_url}"))?;
 
-        net::verify_checksum(&archive, &sums)
+        net::verify_checksum(&archive, &sums, &ctx.stop)
             .with_context(|| format!("Checksum verification failed for Wine {target}."))?;
 
+        // Unpacked next to the install first, so that a run stopped while
+        // unpacking leaves the Wine it had in place.
         let wine_dir = ctx.layout.wine_dir();
+        let fresh = tempfile::Builder::new()
+            .prefix(".wine-new.")
+            .tempdir_in(&ctx.layout.var)?;
+        let unpacked = fresh.path().join("wine");
+        net::extract_stripped(&archive, Compression::Xz, &unpacked, &ctx.stop)?;
         if wine_dir.exists() {
             fs::remove_dir_all(&wine_dir)?;
         }
-        net::extract_stripped(&archive, Compression::Xz, &wine_dir)?;
+        fs::rename(&unpacked, &wine_dir)
+            .with_context(|| format!("moving Wine into {}", wine_dir.display()))?;
 
         self.install_bin_entries()?;
 

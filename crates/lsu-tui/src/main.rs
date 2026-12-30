@@ -85,6 +85,7 @@ impl Tui {
             return;
         }
         *lock(&self.shared.view) = State::titled(&action.title());
+        self.shared.begin();
         self.app.open_log();
         self.app.has_log = true;
         self.running = true;

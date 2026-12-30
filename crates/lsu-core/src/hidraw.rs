@@ -35,15 +35,16 @@ fn reg(ctx: &Ctx, args: &[&str]) -> Result<(bool, String)> {
     let out = ctx.tmp.join("reg.txt");
     let file = File::create(&out)?;
     let status = ctx
-        .cmd("timeout")
-        .arg("120")
-        .arg(ctx.layout.bin.join("wine"))
-        .arg("reg")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(file.try_clone()?)
-        .stderr(file)
-        .status()
+        .status(
+            ctx.cmd("timeout")
+                .arg("120")
+                .arg(ctx.layout.bin.join("wine"))
+                .arg("reg")
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(file.try_clone()?)
+                .stderr(file),
+        )
         .context("running wine reg")?;
     let text = String::from_utf8_lossy(&fs::read(&out)?).into_owned();
     Ok((status.success(), text))
@@ -87,6 +88,10 @@ fn last_lines(text: &str) -> String {
 /// Adds or removes one device. The change only applies when the wineserver
 /// next starts, so a running one is restarted if the user agrees.
 pub fn run(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
+    ctx.stop.outcome(change(ctx, action, vid, pid))
+}
+
+fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
     let entry = format!("{}:{}", normalise_id(vid)?, normalise_id(pid)?);
     let pfx = &ctx.layout.pfx;
     let system_reg = pfx.join("system.reg");
@@ -194,7 +199,7 @@ pub fn run(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
 
     // The change is already made, so a cancel still says how to apply it.
     if asked == Ok(true) {
-        let _ = ctx.wineserver().arg("-k").status();
+        let _ = ctx.status(ctx.wineserver().arg("-k"));
         ctx.info("wineserver stopped, the change applies on next start");
     } else {
         ctx.info(format!(

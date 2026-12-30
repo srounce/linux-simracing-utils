@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 
-use crate::context::{winedebug, Ctx};
+use crate::context::Ctx;
 use crate::frontend::{Frontend, Level, SummaryRow};
 use crate::layout::{self, normalise_target, Choice, Layout};
 use crate::plugins::{Plugins, Refresh, Source};
@@ -43,6 +43,10 @@ fn env(key: &str) -> Option<String> {
 /// Installs or updates Wine, the prefix and Winecarte, then updates the
 /// installed plugins. `Ok(false)` means it finished but a plugin failed.
 pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
+    ui.stop().outcome(steps(opts, ui))
+}
+
+fn steps(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     let (mut layout, choice) = layout::resolve(opts.target_dir.as_deref())?;
 
     if choice == Choice::LegacyPortable {
@@ -74,14 +78,13 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     fs::write(layout.prefix_log(), "\n")?;
 
     let tmp = tempfile::tempdir()?;
-    let ctx = Ctx {
-        ui,
-        unattended: opts.unattended,
-        debug: opts.debug,
-        winedebug: winedebug(opts.debug),
-        tmp: tmp.path().to_owned(),
+    let ctx = Ctx::new(
         layout,
-    };
+        ui,
+        opts.unattended,
+        opts.debug,
+        tmp.path().to_owned(),
+    );
 
     let mut wine = Wine::new(&ctx, settings::load(&ctx.layout.conf(), env)?);
     wine.check_pin()?;
@@ -98,15 +101,21 @@ pub fn run(opts: Options, ui: &dyn Frontend) -> Result<bool> {
     plugins.adopt_existing()?;
     plugins.check_wine_requirements(&mut wine)?;
 
+    // A step that only warns when it is cut short is caught at the next check.
+    ctx.check()?;
     wine.install()?;
+    ctx.check()?;
     winetricks::install(&ctx)?;
     tools::check(&ctx)?;
     prefix::check(&ctx)?;
+    ctx.check()?;
     winecarte::check(&ctx)?;
+    ctx.check()?;
 
     plugins.update_installed()?;
     ctx.info("Patching desktop launchers...");
     launchers::update(&ctx, false);
+    ctx.check()?;
     ctx.info("Desktop launchers successfully patched.");
     // Only once no launcher names them any more.
     scripts::remove_retired(&ctx.layout);

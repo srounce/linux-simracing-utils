@@ -72,8 +72,10 @@ pub fn install(ctx: &Ctx) -> Result<()> {
     let updating = dest.is_file();
 
     let url = url();
-    let written = ensure(&dest, SHA256, |staged| net::download(&url, staged))
-        .with_context(|| format!("Failed to install Winetricks {VERSION} from {url}"))?;
+    let written = ensure(&dest, SHA256, |staged| {
+        net::download(&url, staged, &ctx.stop)
+    })
+    .with_context(|| format!("Failed to install Winetricks {VERSION} from {url}"))?;
 
     ctx.success(match (written, updating) {
         (false, _) => format!("Winetricks {VERSION} is already installed."),
@@ -137,11 +139,7 @@ pub fn require(ctx: &Ctx, verb: &str, marker: Option<&Path>, label: &str) -> Res
     if logged {
         cmd.arg("--force");
     }
-    let status = cmd
-        .arg(verb)
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .status()?;
+    let status = ctx.status(cmd.arg(verb).stdout(log.try_clone()?).stderr(log))?;
 
     if !status.success() {
         bail!(

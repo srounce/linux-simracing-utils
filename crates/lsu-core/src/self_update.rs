@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context as _, Result};
 
 use crate::frontend::{Frontend, Level};
+use crate::stop::Stop;
 use crate::{net, version};
 
 /// The release asset for the one platform the bundled Wine supports.
@@ -61,7 +62,7 @@ fn refusal(exe: &Path) -> Option<String> {
 /// Puts the verified download `new` in place of `exe` in one rename, so a
 /// running lsu and anything starting one sees the old or the new file whole.
 fn replace(new: &Path, sums: &str, exe: &Path) -> Result<()> {
-    net::verify_checksum(new, sums)?;
+    net::verify_checksum(new, sums, &Stop::never())?;
     fs::set_permissions(new, fs::Permissions::from_mode(0o755))?;
     fs::rename(new, exe).with_context(|| format!("replacing {}", exe.display()))
 }
@@ -78,9 +79,14 @@ fn programs_in(dir: &Path) -> Vec<(PathBuf, &'static str)> {
 
 /// `Ok(false)` only with `check`, when a newer release exists.
 pub fn run(ui: &dyn Frontend, check: bool) -> Result<bool> {
+    let stop = ui.stop();
+    stop.outcome(update(ui, check, &stop))
+}
+
+fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
     let repo = repo();
     let current = env!("CARGO_PKG_VERSION");
-    let Some(latest) = net::github_latest_tag(&repo) else {
+    let Some(latest) = net::github_latest_tag(&repo, stop) else {
         bail!("Unable to find the newest release of {repo}.");
     };
 
@@ -108,20 +114,22 @@ pub fn run(ui: &dyn Frontend, check: bool) -> Result<bool> {
     let staging = tempfile::Builder::new()
         .prefix(".lsu-update.")
         .tempdir_in(dir)?;
-    let sums = net::get_string(&format!("{base}/{SUMS}"))
+    let sums = net::get_string(&format!("{base}/{SUMS}"), stop)
         .with_context(|| format!("downloading {base}/{SUMS}"))?;
 
     // All are fetched before any is replaced.
     let mut fetched = Vec::new();
     for (installed, asset) in programs_in(dir) {
         let new = staging.path().join(asset);
-        net::download(&format!("{base}/{asset}"), &new)?;
-        net::verify_checksum(&new, &sums)?;
+        net::download(&format!("{base}/{asset}"), &new, stop)?;
+        net::verify_checksum(&new, &sums, stop)?;
         fetched.push((new, installed));
     }
     if fetched.is_empty() {
         bail!("Neither lsu nor lsu-tui is in {}.", dir.display());
     }
+    // Past this check both are replaced, so they stay the same version.
+    stop.check()?;
     for (new, installed) in &fetched {
         replace(new, &sums, installed)?;
     }

@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{bail, Result};
 use tempfile::TempDir;
 
-use crate::context::{winedebug, Ctx};
+use crate::context::Ctx;
 use crate::frontend::Frontend;
 use crate::layout::{self, Layout};
 
@@ -49,13 +49,6 @@ pub fn open<'a>(
 ) -> Result<Session<'a>> {
     std::fs::create_dir_all(&layout.log)?;
     let tmp = tempfile::tempdir()?;
-    let ctx = Ctx {
-        ui,
-        unattended,
-        debug,
-        winedebug: winedebug(debug),
-        tmp: tmp.path().to_owned(),
-        layout,
-    };
+    let ctx = Ctx::new(layout, ui, unattended, debug, tmp.path().to_owned());
     Ok(Session { ctx, _tmp: tmp })
 }

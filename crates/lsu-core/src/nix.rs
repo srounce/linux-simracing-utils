@@ -150,12 +150,9 @@ pub fn setup_wine_runtime(ctx: &Ctx) -> Result<String> {
         }
         // patchelf grows the file on every pass, which ends in a binary that
         // crashes, so one that already has the loader is left alone.
-        let current = ctx
-            .cmd(&patchelf)
-            .arg("--print-interpreter")
-            .arg(&file)
-            .output();
-        if current.is_ok_and(|o| Path::new(String::from_utf8_lossy(&o.stdout).trim()) == loader) {
+        let current = ctx.stdout(ctx.cmd(&patchelf).arg("--print-interpreter").arg(&file));
+        ctx.check()?;
+        if current.is_ok_and(|printed| Path::new(printed.trim()) == loader) {
             continue;
         }
         let mut patch = ctx.cmd(&patchelf);

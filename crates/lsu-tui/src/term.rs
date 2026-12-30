@@ -221,6 +221,11 @@ pub fn die(signal: libc::c_int, whole_group: bool) -> ! {
     restore();
     // The terminal may be gone, and a failed write must not stop the exit.
     let _ = writeln!(io::stderr(), "Interrupted.");
+    // The programs of a running action are in process groups of their own,
+    // which a signal from the terminal does not reach.
+    if signal != libc::SIGTERM {
+        lsu_core::proc::signal_all(signal);
+    }
     // SAFETY: `restore` reset the signal to its default action.
     unsafe {
         libc::kill(if whole_group { 0 } else { libc::getpid() }, signal);
