@@ -84,6 +84,23 @@
         };
       });
 
+      # Extracts the msgids of the sources into po/lsu.pot. Not in nixpkgs.
+      xtr = pkgs.rustPlatform.buildRustPackage rec {
+        pname = "xtr";
+        version = "0.1.11";
+        src = pkgs.fetchCrate {
+          inherit pname version;
+          hash = "sha256-ouuctuXZp97OWfM8IfJUMG9WdVji6WCGD2L5mXWHs/I=";
+        };
+        cargoHash = "sha256-1nqFGYbW8d4I+H2yyD/cyUE0UmYpYgy5pQ/0aDKpP5w=";
+        meta = {
+          description = "Extracts translatable strings from Rust sources";
+          homepage = "https://github.com/woboq/tr";
+          license = lib.licenses.agpl3Only;
+          mainProgram = "xtr";
+        };
+      };
+
       # What lsu puts next to its winetricks. Only tools.yml builds it, and
       # crates/lsu-core/src/cabextract.rs pins the hash of the result.
       cabextract-static = pkgs.pkgsStatic.cabextract;
@@ -95,11 +112,32 @@
           lsu-static
           lsu-gui
           cabextract-static
+          xtr
           ;
         default = lsu;
       };
 
-      checks.${system}.lsu = lsu;
+      checks.${system} = {
+        inherit lsu;
+        # Fails when po/lsu.pot is not what the sources give.
+        pot =
+          pkgs.runCommand "lsu-pot-check"
+            {
+              nativeBuildInputs = [ xtr ];
+              src = lib.fileset.toSource {
+                root = ./.;
+                fileset = lib.fileset.unions [
+                  (lib.fileset.fileFilter (file: file.hasExt "rs") ./crates)
+                  ./po/lsu.pot
+                  ./scripts/update-pot.sh
+                ];
+              };
+            }
+            ''
+              bash $src/scripts/update-pot.sh --check
+              touch $out
+            '';
+      };
 
       devShells.${system}.default = pkgs.mkShell {
         inputsFrom = [
@@ -112,6 +150,7 @@
           clippy
           rustfmt
           rust-analyzer
+          xtr
         ];
       };
 

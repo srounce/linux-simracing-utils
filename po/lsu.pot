@@ -1,0 +1,2250 @@
+# Messages of linux-simracing-utils (lsu).
+# This file is distributed under the same license as linux-simracing-utils.
+# Translators: po/README.md says how to start and how to try a language.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: linux-simracing-utils\n"
+"Report-Msgid-Bugs-To: https://github.com/srounce/linux-simracing-utils/issues\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+
+#: crates/lsu-core/src/apps.rs
+msgid "No apps found. Add a program with `lsu plugin add` first."
+msgstr ""
+
+#: crates/lsu-core/src/apps.rs
+msgid "No app named '{name}'. Available: {apps}."
+msgstr ""
+
+#: crates/lsu-core/src/apps.rs
+msgid "'{name}' matches several apps: {apps}."
+msgstr ""
+
+#: crates/lsu-core/src/bundled.rs
+msgid "The bundled {file} was not found in {dir}. Run `lsu install` to install it."
+msgstr ""
+
+#: crates/lsu-core/src/bundled.rs
+msgid "Checking for {label}..."
+msgstr ""
+
+#: crates/lsu-core/src/bundled.rs
+msgid "{label} {version} is already installed."
+msgstr ""
+
+#: crates/lsu-core/src/bundled.rs
+msgid "Updated {label} to {version}."
+msgstr ""
+
+#: crates/lsu-core/src/bundled.rs
+msgid "Installed {label} {version}."
+msgstr ""
+
+#: crates/lsu-core/src/frontend.rs crates/lsu/src/main.rs crates/lsu-tui/src/main.rs crates/lsu-gui/src/main.rs
+msgid "Cancelled."
+msgstr ""
+
+#: crates/lsu-core/src/hidraw.rs
+msgid "Invalid ID '{id}': expected 4 hex digits."
+msgstr ""
+
+#: crates/lsu-core/src/hidraw.rs
+msgid "Cannot read {value}: `wine reg query` failed. The registry was not changed."
+msgstr ""
+
+#: crates/lsu-core/src/hidraw.rs
+msgid "{entry} is already in {value}, nothing to do."
+msgstr ""
+
+#: crates/lsu-core/src/hidraw.rs
+msgid "{entry} is not in {value}, nothing to do."
+msgstr ""
+
+#: crates/lsu-core/src/hidraw.rs
+msgid "Cannot remove {value}: {output}"
+msgstr ""
+
+#: crates/lsu-core/src/hidraw.rs
+msgid "Cannot remove {value}: `reg delete` ran but the value still exists."
+msgstr ""
+
+#: crates/lsu-core/src/hidraw.rs
+msgid "Cannot write {value}: {output}"
+msgstr ""
+
+#: crates/lsu-core/src/hidraw.rs
+msgid "Cannot write {value}: `reg add` ran but the value cannot be read back."
+msgstr ""
+
+#: crates/lsu-core/src/hidraw.rs
+msgid "Cannot add {entry}: `reg add` ran but the entry is not in {value}."
+msgstr ""
+
+#: crates/lsu-core/src/hidraw.rs
+msgid "Cannot remove {entry}: `reg add` ran but the entry is still in {value}."
+msgstr ""
+
+#: crates/lsu-core/src/hidraw.rs
+msgid "Added {entry} ({n} device in {value})."
+msgid_plural "Added {entry} ({n} devices in {value})."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/lsu-core/src/hidraw.rs
+msgid "Removed {entry} ({n} device in {value})."
+msgid_plural "Removed {entry} ({n} devices in {value})."
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/lsu-core/src/hidraw.rs
+msgid "wineserver is running for {prefix}. Restarting wineserver stops all programs in the Wine prefix. Restart wineserver?"
+msgstr ""
+
+#: crates/lsu-core/src/hidraw.rs
+msgid "Stopped wineserver. The change takes effect when wineserver next starts."
+msgstr ""
+
+#. The command is kept as it is, for the user to copy.
+#: crates/lsu-core/src/hidraw.rs
+msgid "Restart wineserver to apply the change:\n"
+"  WINEPREFIX=\"{prefix}\" \"{wineserver}\" -k"
+msgstr ""
+
+#. The name of the language of this translation, in that language, such
+#. as "Deutsch". It is shown where the user picks a language.
+#: crates/lsu-core/src/i18n/mod.rs
+msgctxt "language name"
+msgid "English"
+msgstr ""
+
+#: crates/lsu-core/src/install.rs
+msgid "\n"
+"Winecarte is injected automatically. winecarte-run is no longer needed in launch options.\n"
+"If telemetry stops after an update, run `lsu install` again to repair the desktop launchers.\n"
+""
+msgstr ""
+
+#: crates/lsu-core/src/install.rs
+msgid "Install directory: {dir}"
+msgstr ""
+
+#: crates/lsu-core/src/install.rs
+msgid "Ignoring {module}: install.sh modules are not supported. See plugins/example for the plugin format."
+msgstr ""
+
+#: crates/lsu-core/src/install.rs crates/lsu-core/src/plugins/mod.rs
+msgid "Patching desktop launchers..."
+msgstr ""
+
+#: crates/lsu-core/src/install.rs
+msgid "Patched desktop launchers."
+msgstr ""
+
+#: crates/lsu-core/src/launchers.rs
+msgid "Skipping {path}: cannot parse the Exec line."
+msgstr ""
+
+#: crates/lsu-core/src/launchers.rs
+msgid "Could not write a launcher for {windows}. See {log}."
+msgstr ""
+
+#: crates/lsu-core/src/launchers.rs
+msgid "Could not refresh the application menu: update-desktop-database, kbuildsycoca and xdg-desktop-menu not found."
+msgstr ""
+
+#. A size in gibibytes, such as "1.5 GiB".
+#: crates/lsu-core/src/migrate.rs
+msgid "{size} GiB"
+msgstr ""
+
+#: crates/lsu-core/src/migrate.rs
+msgid "No install found at {dir}."
+msgstr ""
+
+#: crates/lsu-core/src/migrate.rs
+msgid "An install already exists at {dir}."
+msgstr ""
+
+#: crates/lsu-core/src/migrate.rs
+msgid "{path} already exists and is not empty."
+msgstr ""
+
+#: crates/lsu-core/src/migrate.rs
+msgid "Programs are running in the Wine prefix. Close them and try again."
+msgstr ""
+
+#: crates/lsu-core/src/migrate.rs
+msgid "Not enough free space at the destination: {free} available, {size} required."
+msgstr ""
+
+#: crates/lsu-core/src/migrate.rs
+msgid "The destination is on another filesystem. {size} must be copied, which can take a while."
+msgstr ""
+
+#: crates/lsu-core/src/migrate.rs
+msgid "Continue?"
+msgstr ""
+
+#: crates/lsu-core/src/migrate.rs
+msgid "Moving {from} to {to}..."
+msgstr ""
+
+#: crates/lsu-core/src/migrate.rs
+msgid "{dir} was not removed: directory not empty."
+msgstr ""
+
+#: crates/lsu-core/src/migrate.rs
+msgid "Moved the install to {dir}."
+msgstr ""
+
+#: crates/lsu-core/src/migrate.rs
+msgid "Moved the install to {dir}, but setup failed ({err}). Run `lsu install` to finish."
+msgstr ""
+
+#: crates/lsu-core/src/migrate.rs
+msgid "The install is in {dir}. The default location is the XDG directories ({xdg})."
+msgstr ""
+
+#: crates/lsu-core/src/migrate.rs
+msgid "Move the install to the XDG directories?"
+msgstr ""
+
+#: crates/lsu-core/src/migrate.rs
+msgid "The install was not moved. Run `lsu fix migrate` to move it later."
+msgstr ""
+
+#: crates/lsu-core/src/migrate.rs
+msgid "The install was not moved: {err}"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/record.rs
+msgid "Plugin id '{id}' is ambiguous. Use a full name:\n"
+"  {names}"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/registry.rs
+msgid "Ignoring plugin '{id}': invalid id, only lowercase letters, digits, - and _ are allowed."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/registry.rs
+msgid "Ignoring plugin '{id}': {err}."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/runner.rs
+msgid "{name} was terminated by a signal."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/source.rs
+msgid "Cannot clone {url}: git is not installed. Install git and try again."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/source.rs
+msgid "Cannot clone {url}. See {log}."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin state"
+msgid "not installed"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin state"
+msgid "{version} installed"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin state"
+msgid "{version}, up to date"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin state"
+msgid "{installed} installed, {available} available"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin state"
+msgid "added, nothing installed"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin state"
+msgid "plugin files missing"
+msgstr ""
+
+#. The state of a library: the plugins it was added for,
+#. and where it was fetched from.
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin state"
+msgid "for {ids} (from {origin})"
+msgstr ""
+
+#. The state of a library that the user added.
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin state"
+msgid "for you (from {origin})"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin state"
+msgid "for {ids}, you (from {origin})"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin state"
+msgid "unused (from {origin})"
+msgstr ""
+
+#. In brackets after the state of a plugin: its branch or tag.
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin tag"
+msgid "at {reference}"
+msgstr ""
+
+#. In brackets after the state of a plugin: where it was fetched from.
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin tag"
+msgid "from {origin}"
+msgstr ""
+
+#. In brackets after the state of a plugin: it is a link to a
+#. folder, not a copy.
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin tag"
+msgid "linked"
+msgstr ""
+
+#. In brackets after the state of a plugin: it was installed
+#. because another plugin needs it.
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin tag"
+msgid "dependency"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin summary"
+msgid "library added"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin summary"
+msgid "cancelled"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin summary"
+msgid "installed {version}"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin summary"
+msgid "installed"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin summary"
+msgid "updated {from} to {to}"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin summary"
+msgid "reinstalled {version}"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin summary"
+msgid "skipped ({version} installed)"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin summary"
+msgid "skipped"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin summary"
+msgid "added (no install step)"
+msgstr ""
+
+#. The message is the plugin's own, and says why it skipped.
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin summary"
+msgid "skipped ({message})"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin summary"
+msgid "skipped (requirement not met)"
+msgstr ""
+
+#. The message is the plugin's own, or an error, and says what failed.
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin summary"
+msgid "failed ({message})"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin summary"
+msgid "failed"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin summary"
+msgid "failed (not removed)"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgctxt "plugin summary"
+msgid "removed (unused)"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgid "{name} was not installed: skipped"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgid "{name} was not installed: skipped ({message})"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgid "{name} was not installed: skipped (requirement not met)"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgid "{name} was not installed: failed ({message})"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgid "{name} was not installed: failed"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/status.rs
+msgid "{name} was not installed."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Show the installed and available versions"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Repair the installed program without updating it"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Libraries (shared by plugins):"
+msgstr ""
+
+#. One line of the plugin list: the state of a plugin, then what else
+#. is said about it, such as "1.2 installed (at v2, linked)".
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{status} ({tags})"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{name} was not removed: remove step failed (exit {code}). See {log}."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{name} was not removed: remove step failed (exit {code}). See {log}. Use `lsu plugin remove --force` to remove it anyway."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Cannot read the plugin files for '{id}' ({err})."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Cannot read the plugin files for '{id}' ({err}). Use `lsu plugin remove --force` to remove it anyway."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{path} is not inside an installed plugin."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "'{identity}' is not an installed plugin."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{variable} is not set. To run `lsu helper dep` manually, pass --from with a path inside the installed plugin."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "'{plugin}' does not depend on '{id}'. Dependencies: none"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "'{plugin}' does not depend on '{id}'. Dependencies: {ids}"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Could not download the plugin list, using the cached copy."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Could not download the plugin list. Plugins can only be added by source."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Plugin '{id}' is not installed. Run `lsu plugin add {id}` first."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "No installed plugin matches '{text}'. Installed: none"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "No installed plugin matches '{text}'. Installed: {ids}"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Could not download {source} ({err}), using the cached copy."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Plugin id '{id}' is ambiguous."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Dependency cycle detected: '{source}' depends on itself."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{needed_by} requires {source}, but '{id}' is installed at '{installed}'. Run `lsu plugin update {id}#{wanted}` to switch."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{name} depends on '{dep}', which is not in the plugin list."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{name} requires Wine {min} or newer (found: {installed}). Run `lsu install` and choose the prerelease channel, or set LSU_WINE_VERSION to a newer release."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{source} contains plugin '{id}', expected '{expected}'."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{name} requires a newer lsu."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{name} is already installed from {origin} at '{installed}'. Run `lsu plugin update {id}#{wanted}` to switch."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Plugin id '{id}' is also used by {other}. Full name of this plugin: '{identity}'."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Plugin id '{id}' is also in the plugin list, from {origin}. Once both are installed, '{id}' resolves to the listed plugin."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Unknown plugin '{id}'. Available: none. To add a plugin that is not in the plugin list, give its source: a git URL, an archive or a directory."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Unknown plugin '{id}'. Available: {ids}. To add a plugin that is not in the plugin list, give its source: a git URL, an archive or a directory."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "--link can only be used with a directory."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{source} is not in the plugin list. Pass --yes to add it without confirmation."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{source} is not in the plugin list. Plugin code runs as your user."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Add this plugin?"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{source} is not in the plugin list. The following dependencies will also be added:\n"
+"  {dependencies}\n"
+"Plugin code runs as your user."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Add these plugins?"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Cannot switch '{id}' from '{reference}': '{needed_by}' requires that version."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Cannot switch '{id}': source is not a git repository."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "No plugins are installed."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "The following installed plugins depend on '{id}':\n"
+"{list}\n"
+"No changes made. Pass --yes to remove them too."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "The following installed plugins depend on '{id}':\n"
+"{list}\n"
+"They will be removed with '{id}'."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Remove all listed plugins?"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs crates/lsu-tui/src/main.rs crates/lsu-gui/src/main.rs
+msgid "No changes made."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Stopped. Still installed:\n"
+"{list}"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{name} was not removed."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{name}'s remove step failed (exit {code}). Installed files require manual removal."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{name} has no remove step. Installed files require manual removal."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Removed {name}."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Removing unused dependency '{identity}'..."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Fixup of {name} failed (exit {code}). See {log}."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Checking for installed programs..."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Could not check for {name} ({err})."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Ignoring {dir}: plugins/local is no longer supported. Run `lsu plugin add file://{dir}` to add it."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{name} requires Wine {min} or newer. The selected release is {target}."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Switch to the prerelease channel ({pre})?"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "No plugins available. Run `lsu plugin add <source>` to add a plugin by source."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{name} is a library and has no actions."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Actions for {name}:\n"
+"{actions}"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Run `lsu plugin update {id}` to install or update {name}."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Run `lsu plugin remove {id}` to remove {name}."
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "Unknown action '{action}' for {name}. Available:\n"
+"{actions}"
+msgstr ""
+
+#: crates/lsu-core/src/plugins/mod.rs
+msgid "{name} does not support '{action}'."
+msgstr ""
+
+#: crates/lsu-core/src/prefix.rs
+msgid "Timed out waiting for programs in the Wine prefix to exit. Continuing."
+msgstr ""
+
+#: crates/lsu-core/src/prefix.rs
+msgid "Cannot create the Wine prefix. See {log}."
+msgstr ""
+
+#: crates/lsu-core/src/prefix.rs
+msgid "Creating the Wine prefix at {prefix}..."
+msgstr ""
+
+#: crates/lsu-core/src/prefix.rs
+msgid "Created the Wine prefix at {prefix}."
+msgstr ""
+
+#: crates/lsu-core/src/prefix.rs
+msgid "Updating the registry..."
+msgstr ""
+
+#: crates/lsu-core/src/prefix.rs
+msgid "Cannot set registry value {key}\\{name}. See {log}."
+msgstr ""
+
+#: crates/lsu-core/src/prefix.rs
+msgid "Updated the registry."
+msgstr ""
+
+#: crates/lsu-core/src/run.rs
+msgid "Cannot start {program}: {err}"
+msgstr ""
+
+#: crates/lsu-core/src/run.rs
+msgid "Desktop launchers are up to date."
+msgstr ""
+
+#: crates/lsu-core/src/self_update.rs
+msgid "Cannot update lsu: {exe} is in the nix store. Update lsu the way it was installed."
+msgstr ""
+
+#: crates/lsu-core/src/self_update.rs
+msgid "Cannot update lsu: {dir} is not writable. Update lsu the way it was installed."
+msgstr ""
+
+#: crates/lsu-core/src/self_update.rs
+msgid "Cannot find the latest release of {repo}."
+msgstr ""
+
+#: crates/lsu-core/src/self_update.rs
+msgid "lsu {current} is up to date."
+msgstr ""
+
+#: crates/lsu-core/src/self_update.rs
+msgid "lsu {current} installed, {latest} available."
+msgstr ""
+
+#: crates/lsu-core/src/self_update.rs
+msgid "Updating lsu to {latest}..."
+msgstr ""
+
+#: crates/lsu-core/src/self_update.rs
+msgid "lsu-gui was not updated: release {latest} does not include it."
+msgstr ""
+
+#: crates/lsu-core/src/self_update.rs
+msgid "No lsu executable found in {dir}."
+msgstr ""
+
+#: crates/lsu-core/src/self_update.rs
+msgid "Updated lsu to {latest}."
+msgstr ""
+
+#: crates/lsu-core/src/session.rs
+msgid "No install found at {dir}. Run `lsu install` first, or pass --target-dir."
+msgstr ""
+
+#: crates/lsu-core/src/settings.rs
+msgid "Invalid LSU_WINE_CHANNEL '{other}': expected release or prerelease."
+msgstr ""
+
+#. Goes between the items of a list inside a sentence, as in "a, b, c".
+#: crates/lsu-core/src/text.rs
+msgctxt "list separator"
+msgid ", "
+msgstr ""
+
+#. The single key a user presses to answer yes to a question. It is shown
+#. in hints such as [y/N]. One lowercase letter. y always works as well.
+#: crates/lsu-core/src/text.rs
+msgctxt "answer letter"
+msgid "y"
+msgstr ""
+
+#. The single key a user presses to answer no to a question. It is shown
+#. in hints such as [y/N]. One lowercase letter. n always works as well.
+#: crates/lsu-core/src/text.rs
+msgctxt "answer letter"
+msgid "n"
+msgstr ""
+
+#: crates/lsu-core/src/tools.rs
+msgid "Winetricks requires programs that were not found: wget or curl. Install them with your package manager, then run `lsu install` again."
+msgstr ""
+
+#: crates/lsu-core/src/tools.rs
+msgid "Winetricks requires programs that were not found: sha256sum. Install them with your package manager, then run `lsu install` again."
+msgstr ""
+
+#: crates/lsu-core/src/tools.rs
+msgid "Winetricks requires programs that were not found: wget or curl, sha256sum. Install them with your package manager, then run `lsu install` again."
+msgstr ""
+
+#: crates/lsu-core/src/tools.rs
+msgid "The bundled Wine was not found in {dir}. Run `lsu install` to install it."
+msgstr ""
+
+#: crates/lsu-core/src/tools.rs
+msgid "Wine 11 or newer is required (found: unknown). Run `lsu install` to reinstall the bundled Wine."
+msgstr ""
+
+#: crates/lsu-core/src/tools.rs
+msgid "Wine 11 or newer is required (found: {wine_version}). Run `lsu install` to reinstall the bundled Wine."
+msgstr ""
+
+#. Stands for a version number that cannot be read, in sentences such as
+#. "Wine {installed} is installed" and in the list of installed versions.
+#: crates/lsu-core/src/wine.rs
+msgid "(unknown version)"
+msgstr ""
+
+#: crates/lsu-core/src/wine.rs
+msgid "Wine release {tag} was not found in {repo}. Check LSU_WINE_VERSION, or set it to \"latest\"."
+msgstr ""
+
+#. Shown in place of the version of a Wine channel that has no release.
+#: crates/lsu-core/src/wine.rs
+msgid "(unavailable)"
+msgstr ""
+
+#: crates/lsu-core/src/wine.rs
+msgid "Wine (sangria) channel ({v} installed):"
+msgstr ""
+
+#: crates/lsu-core/src/wine.rs
+msgid "Wine (sangria) channel:"
+msgstr ""
+
+#: crates/lsu-core/src/wine.rs
+msgid "Checking for Wine..."
+msgstr ""
+
+#: crates/lsu-core/src/wine.rs
+msgid "Wine {installed} is already installed."
+msgstr ""
+
+#: crates/lsu-core/src/wine.rs
+msgid "Wine {installed} is installed and is newer than {target}. Downgrading can break programs in a Wine prefix that the newer Wine has already upgraded."
+msgstr ""
+
+#: crates/lsu-core/src/wine.rs
+msgid "Downgrade Wine to {target}?"
+msgstr ""
+
+#: crates/lsu-core/src/wine.rs
+msgid "Wine {installed} was not downgraded."
+msgstr ""
+
+#: crates/lsu-core/src/wine.rs
+msgid "Updating Wine..."
+msgstr ""
+
+#: crates/lsu-core/src/wine.rs
+msgid "Installing Wine..."
+msgstr ""
+
+#: crates/lsu-core/src/wine.rs
+msgid "Could not find a Wine release to install. Wine {installed} was not updated."
+msgstr ""
+
+#: crates/lsu-core/src/wine.rs
+msgid "Cannot find a Wine release to install."
+msgstr ""
+
+#: crates/lsu-core/src/wine.rs
+msgid "Updated Wine to {target}."
+msgstr ""
+
+#: crates/lsu-core/src/wine.rs
+msgid "Installed Wine {target}."
+msgstr ""
+
+#: crates/lsu-core/src/wine.rs
+msgid "Cannot set up Wine's nix runtime ({err}). Check that nix is available and you are online, then run `lsu install` again. Full log: {log}"
+msgstr ""
+
+#: crates/lsu-core/src/winecarte.rs
+msgid "Checking for Winecarte..."
+msgstr ""
+
+#: crates/lsu-core/src/winecarte.rs
+msgid "Winecarte {installed} is up to date."
+msgstr ""
+
+#: crates/lsu-core/src/winecarte.rs
+msgid "Could not find the latest Winecarte release. Winecarte {installed} was not updated."
+msgstr ""
+
+#: crates/lsu-core/src/winecarte.rs
+msgid "Updating Winecarte..."
+msgstr ""
+
+#: crates/lsu-core/src/winecarte.rs
+msgid "Installing Winecarte..."
+msgstr ""
+
+#: crates/lsu-core/src/winecarte.rs
+msgid "Could not find a Winecarte release to install, skipping."
+msgstr ""
+
+#: crates/lsu-core/src/winecarte.rs
+msgid "No release asset found for Winecarte {target}, skipping."
+msgstr ""
+
+#: crates/lsu-core/src/winecarte.rs
+msgid "Updated Winecarte to {target}."
+msgstr ""
+
+#: crates/lsu-core/src/winecarte.rs
+msgid "Installed Winecarte {target}."
+msgstr ""
+
+#: crates/lsu-core/src/winetricks.rs
+msgid "{label} is already installed."
+msgstr ""
+
+#: crates/lsu-core/src/winetricks.rs
+msgid "Installing {label}..."
+msgstr ""
+
+#: crates/lsu-core/src/winetricks.rs
+msgid "Cannot install {label}:\n"
+"{output}\n"
+"Full log: {log}"
+msgstr ""
+
+#: crates/lsu-core/src/winetricks.rs
+msgid "Installed {label}."
+msgstr ""
+
+#. The single key a user presses to select every item of a list. One
+#. lowercase letter. a always works as well.
+#: crates/lsu/src/cli.rs
+msgctxt "select letter"
+msgid "a"
+msgstr ""
+
+#. The single key a user presses to select no item of a list. One
+#. lowercase letter. n always works as well.
+#: crates/lsu/src/cli.rs
+msgctxt "select letter"
+msgid "n"
+msgstr ""
+
+#: crates/lsu/src/cli.rs
+msgid "Enter {yes} or {no}."
+msgstr ""
+
+#. The number in brackets is the choice that Enter alone takes.
+#: crates/lsu/src/cli.rs
+msgid "Choose [{default}]"
+msgstr ""
+
+#: crates/lsu/src/cli.rs
+msgid "Enter a number from 1 to {last}."
+msgstr ""
+
+#. {all} and {none} are the keys translated as "select letter".
+#: crates/lsu/src/cli.rs
+msgid "Numbers to toggle (e.g. 1 3), {all} for all, {none} for none, Enter to continue:"
+msgstr ""
+
+#: crates/lsu/src/cli.rs
+msgid "Ignoring '{choice}': not a number from 1 to {last}."
+msgstr ""
+
+#: crates/lsu/src/cli.rs
+msgid "Summary:"
+msgstr ""
+
+#. A job title names the job that is running, at the top of its log.
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Install or update"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Add {name}"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Add plugin from URL or path"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Update {name}"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Update all plugins"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Switch {name} to another branch or tag"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Remove {name}"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Start {name}"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Run Wine command"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Stop wineserver"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "List hidraw devices"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Add hidraw device"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Remove hidraw device"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Repair desktop launchers"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Migrate to XDG directories"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Check for updates"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "job title"
+msgid "Update lsu"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "Nothing is installed yet. Select Install on the Overview screen."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "lsu not found next to lsu-tui or on PATH. Install, plugins and launcher repair require lsu."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "No apps found. Add programs on the Plugins screen."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "No job has run yet."
+msgstr ""
+
+#. A field is the name in front of a value, as in "Install directory  /opt/lsu".
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgctxt "field"
+msgid "Install directory"
+msgstr ""
+
+#. A value is what stands beside the name of a field. This one stands
+#. where the version of Wine or Winecarte would be.
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "value"
+msgid "not installed"
+msgstr ""
+
+#. Said of the lsu program, where its path would be.
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
+msgctxt "value"
+msgid "not found"
+msgstr ""
+
+#. An entry of a menu. One that ends in "..." asks a question first.
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Wine configuration"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgid "Run winecfg in the Wine prefix."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Registry editor"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgid "Run regedit in the Wine prefix."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "Run Wine command..."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgid "Run a command with the bundled Wine."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "Stop wineserver..."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgid "Stop all programs running in the Wine prefix."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "List hidraw devices"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgid "List the USB devices that Wine reads through hidraw instead of SDL."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "Add hidraw device..."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgid "Add a device by vendor and product ID. The change takes effect when wineserver next starts."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "Remove hidraw device..."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgid "Remove a device from the hidraw list."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Repair desktop launchers"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgid "Create missing launchers and update existing ones to use the bundled Wine."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "Migrate to XDG directories..."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgid "Move a portable install into the XDG directories."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Check for updates"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgid "Compare the installed version with the latest release."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Update lsu"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgid "Update lsu, lsu-tui and lsu-gui to the latest release."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "Add"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "Download the plugin and run the install step."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "Update"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "Download the plugin again and rerun the install step."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "Switch branch or tag..."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "Switch to another branch or tag of the plugin's git repository."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "Remove..."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "Run the plugin's remove step, then remove the plugin files."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "Install or update"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "Update Wine, the Wine prefix and Winecarte, then all installed plugins."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "Install"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "Install Wine, the Wine prefix and Winecarte."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Plugins"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "Add, update and remove programs such as SimHub, and run plugin actions."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Apps"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "Start programs in the Wine prefix with winehub."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Tools"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "Wine tools, wineserver, hidraw devices, desktop launchers, migration and lsu updates."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "Install details"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "Install paths, versions and environment."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "Last log"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "Output of the last job."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "Quit"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "{id} is already installed."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "{id} is not installed. Press a to add it."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "heading"
+msgid "Plugins"
+msgstr ""
+
+#. A heading names a screen or a part of one. This is the first screen.
+#: crates/lsu-tui/src/app.rs
+msgctxt "heading"
+msgid "Overview"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "heading"
+msgid "Apps"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "heading"
+msgid "Tools"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgctxt "heading"
+msgid "Install details"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-tui/src/view.rs
+msgctxt "heading"
+msgid "Log"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-tui/src/view.rs
+msgctxt "key hint"
+msgid "move"
+msgstr ""
+
+#. Read the list again.
+#: crates/lsu-tui/src/app.rs
+msgctxt "key hint"
+msgid "reload"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "key hint"
+msgid "select"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "key hint"
+msgid "open"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "key hint"
+msgid "add"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "key hint"
+msgid "add from URL or path"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "key hint"
+msgid "update"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "key hint"
+msgid "update all"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "key hint"
+msgid "remove"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "key hint"
+msgid "run"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "key hint"
+msgid "run with arguments"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "key hint"
+msgid "start"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-tui/src/view.rs
+msgctxt "key hint"
+msgid "scroll"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-tui/src/view.rs
+msgctxt "key hint"
+msgid "back"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "key hint"
+msgid "quit"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "key hint"
+msgid "last log"
+msgstr ""
+
+#. Show the list of keys.
+#: crates/lsu-tui/src/app.rs
+msgctxt "key hint"
+msgid "keys"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgid "Loading plugins..."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "No plugins found. Press s to add one from a URL or path."
+msgstr ""
+
+#. The plugins that other plugins use and that start no program.
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/model.rs
+msgctxt "heading"
+msgid "Libraries"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/model.rs
+msgctxt "heading"
+msgid "Programs"
+msgstr ""
+
+#. Shown under a list that goes on below the screen.
+#: crates/lsu-tui/src/app.rs
+msgctxt "status"
+msgid "more"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "Press any key to close."
+msgstr ""
+
+#. The title of the dialog that lists the keys of a screen.
+#: crates/lsu-tui/src/app.rs
+msgctxt "dialog title"
+msgid "Keys"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "heading"
+msgid "Install"
+msgstr ""
+
+#. Said of lsu as a whole, where the install directory would be named.
+#: crates/lsu-tui/src/app.rs
+msgctxt "value"
+msgid "Not installed"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "heading"
+msgid "Versions"
+msgstr ""
+
+#. Said of the lsu program. PATH is the environment variable.
+#: crates/lsu-tui/src/app.rs
+msgctxt "value"
+msgid "found, on PATH"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "value"
+msgid "found, not on PATH"
+msgstr ""
+
+#. How many of the plugins that install a program are installed.
+#: crates/lsu-tui/src/app.rs
+msgid "{installed} of {total} installed"
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "Start {name} in the Wine prefix with winehub."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "heading"
+msgid "Menu"
+msgstr ""
+
+#. The option that backs out of a question without doing anything.
+#: crates/lsu-tui/src/jobs.rs
+msgctxt "option"
+msgid "Cancel"
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs
+msgid "Plugin source: git URL (optionally with #branch or #tag), URL or path of a .tar.gz, .tar.xz or .zip archive, or path of a directory"
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/jobs.rs
+msgid "Symlink the directory instead of copying?"
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/jobs.rs
+msgid "Changes to a symlinked directory take effect without an update."
+msgstr ""
+
+#. An option is one of the answers listed under a question.
+#: crates/lsu-tui/src/jobs.rs
+msgctxt "option"
+msgid "Remove"
+msgstr ""
+
+#. Remove the plugin even if its remove step fails.
+#: crates/lsu-tui/src/jobs.rs
+msgctxt "option"
+msgid "Force remove"
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/jobs.rs
+msgid "Remove {label}?"
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/jobs.rs
+msgid "Started. Output written to {log}"
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/jobs.rs
+msgid "Started {name}. Output written to {log}"
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs
+msgid "Vendor ID, 4 hex digits as shown by lsusb, e.g. 1209"
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs
+msgid "Product ID, e.g. ffb0"
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/jobs.rs
+msgid "No hidraw devices."
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/jobs.rs
+msgid "Device to remove"
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/jobs.rs
+msgid "Branch or tag to switch to"
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/jobs.rs
+msgid "Arguments for {action}"
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs
+msgid "Wine command, e.g. notepad or control"
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs
+msgid "Stop wineserver? All programs running in the Wine prefix will be stopped."
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/jobs.rs
+msgid "Stopped wineserver."
+msgstr ""
+
+#. How the install is laid out: in the XDG directories, or in one directory.
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/jobs.rs
+msgctxt "value"
+msgid "XDG directories"
+msgstr ""
+
+#. Said of the install directory when nothing is installed in it yet.
+#: crates/lsu-tui/src/jobs.rs
+msgctxt "value"
+msgid "{dir} (not installed)"
+msgstr ""
+
+#. How the install is laid out, which the value beside it says.
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/texts.rs
+msgctxt "field"
+msgid "Layout"
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/jobs.rs
+msgctxt "value"
+msgid "Portable, everything in one directory"
+msgstr ""
+
+#. The path of the settings file.
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/jobs.rs
+msgctxt "field"
+msgid "Settings"
+msgstr ""
+
+#. Said of the lsu program. PATH is the environment variable.
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/jobs.rs
+msgctxt "value"
+msgid "{exe}, on PATH"
+msgstr ""
+
+#: crates/lsu-tui/src/jobs.rs crates/lsu-gui/src/jobs.rs
+msgctxt "value"
+msgid "{exe}, not on PATH"
+msgstr ""
+
+#. The install is in one directory, not in the XDG directories.
+#: crates/lsu-tui/src/jobs.rs
+msgctxt "value"
+msgid "Portable"
+msgstr ""
+
+#: crates/lsu-tui/src/term.rs
+msgid "Interrupted."
+msgstr ""
+
+#. The Enter key, as named in the list of keys at the bottom of the screen.
+#: crates/lsu-tui/src/theme.rs
+msgctxt "key"
+msgid "enter"
+msgstr ""
+
+#. The Escape key.
+#: crates/lsu-tui/src/theme.rs
+msgctxt "key"
+msgid "esc"
+msgstr ""
+
+#. The space bar.
+#: crates/lsu-tui/src/theme.rs
+msgctxt "key"
+msgid "space"
+msgstr ""
+
+#. The End key.
+#: crates/lsu-tui/src/theme.rs
+msgctxt "key"
+msgid "end"
+msgstr ""
+
+#. The Page Up and Page Down keys, shortened.
+#: crates/lsu-tui/src/theme.rs
+msgctxt "key"
+msgid "pgup/pgdn"
+msgstr ""
+
+#. The Ctrl key held down with a letter, as in ctrl+c.
+#: crates/lsu-tui/src/theme.rs
+msgctxt "key"
+msgid "ctrl+{letter}"
+msgstr ""
+
+#. A key hint says what a key does, in a word or two, beside the key.
+#: crates/lsu-tui/src/view.rs
+msgctxt "key hint"
+msgid "switch"
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs
+msgctxt "key hint"
+msgid "yes"
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs
+msgctxt "key hint"
+msgid "no"
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs
+msgctxt "key hint"
+msgid "accept"
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs
+msgctxt "key hint"
+msgid "cancel"
+msgstr ""
+
+#. Go back to showing new lines of the log as they arrive.
+#: crates/lsu-tui/src/view.rs
+msgctxt "key hint"
+msgid "follow"
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs
+msgctxt "key hint"
+msgid "stop"
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs
+msgctxt "key hint"
+msgid "stop and quit"
+msgstr ""
+
+#. Empty the text typed so far.
+#: crates/lsu-tui/src/view.rs
+msgctxt "key hint"
+msgid "clear"
+msgstr ""
+
+#. Select every item of the list.
+#: crates/lsu-tui/src/view.rs
+msgctxt "key hint"
+msgid "all"
+msgstr ""
+
+#. Select no item of the list.
+#: crates/lsu-tui/src/view.rs
+msgctxt "key hint"
+msgid "none"
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs
+msgctxt "key hint"
+msgid "toggle"
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs crates/lsu-gui/src/texts.rs
+msgctxt "heading"
+msgid "Summary"
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs crates/lsu-tui/src/main.rs crates/lsu-gui/src/main.rs
+msgid "Done."
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs
+msgid "Finished with errors."
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs crates/lsu-tui/src/main.rs crates/lsu-gui/src/main.rs
+msgid "Stopped."
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs
+msgid "Finished."
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs
+msgid "Waiting for input."
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs crates/lsu-gui/src/texts.rs
+msgid "Working..."
+msgstr ""
+
+#. How far a job is when the number of steps is not known.
+#: crates/lsu-tui/src/view.rs
+msgctxt "status"
+msgid "step {current}"
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Yes"
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "No"
+msgstr ""
+
+#. The title of the dialog that asks a yes or no question.
+#: crates/lsu-tui/src/view.rs
+msgctxt "dialog title"
+msgid "Question"
+msgstr ""
+
+#. The title of the dialog that asks for one of several options.
+#: crates/lsu-tui/src/view.rs
+msgctxt "dialog title"
+msgid "Choose"
+msgstr ""
+
+#. The value used when the user types nothing.
+#: crates/lsu-tui/src/view.rs
+msgid "Default: {default}"
+msgstr ""
+
+#. The title of the dialog that asks for text to be typed.
+#: crates/lsu-tui/src/view.rs
+msgctxt "dialog title"
+msgid "Input"
+msgstr ""
+
+#. The title of the dialog that asks for any number of items of a list.
+#: crates/lsu-tui/src/view.rs
+msgctxt "dialog title"
+msgid "Select"
+msgstr ""
+
+#. Shown while the log is scrolled back and no longer follows new lines.
+#: crates/lsu-tui/src/view.rs
+msgctxt "status"
+msgid "scrolled"
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs
+msgid "Stop the running job?"
+msgstr ""
+
+#: crates/lsu-tui/src/view.rs crates/lsu-gui/src/main.rs
+msgid "Changes already made will not be undone."
+msgstr ""
+
+#: crates/lsu-tui/src/main.rs
+msgid "The plugin list is still loading."
+msgstr ""
+
+#: crates/lsu-tui/src/main.rs crates/lsu-gui/src/main.rs
+msgid "Finished with errors. See above."
+msgstr ""
+
+#: crates/lsu-tui/src/main.rs crates/lsu-gui/src/main.rs
+msgid "Job crashed. See above."
+msgstr ""
+
+#: crates/lsu-tui/src/main.rs
+msgid "lsu-tui requires an interactive terminal: {err}. Use lsu in scripts."
+msgstr ""
+
+#. Asks where to get a plugin from. The answer is typed under it.
+#: crates/lsu-gui/src/jobs.rs
+msgid "Plugin source"
+msgstr ""
+
+#: crates/lsu-gui/src/jobs.rs
+msgid "Git URL (optionally with #branch or #tag), URL or path of a .tar.gz, .tar.xz or .zip archive, or path of a directory."
+msgstr ""
+
+#. Answers the question whether to symlink a directory or to copy it.
+#: crates/lsu-gui/src/jobs.rs
+msgctxt "button"
+msgid "Symlink"
+msgstr ""
+
+#. Copies the directory of a plugin. The other answer symlinks it.
+#: crates/lsu-gui/src/jobs.rs
+msgctxt "button"
+msgid "Copy"
+msgstr ""
+
+#: crates/lsu-gui/src/jobs.rs
+msgid "The plugin files and unused dependencies will be removed."
+msgstr ""
+
+#: crates/lsu-gui/src/jobs.rs
+msgctxt "button"
+msgid "Remove"
+msgstr ""
+
+#: crates/lsu-gui/src/jobs.rs
+msgid "Wine command"
+msgstr ""
+
+#: crates/lsu-gui/src/jobs.rs
+msgid "e.g. notepad or control"
+msgstr ""
+
+#: crates/lsu-gui/src/jobs.rs
+msgid "Stop wineserver?"
+msgstr ""
+
+#: crates/lsu-gui/src/jobs.rs
+msgid "All programs running in the Wine prefix will be stopped."
+msgstr ""
+
+#. The vendor ID of a USB device, which the user is asked to type.
+#: crates/lsu-gui/src/jobs.rs
+msgid "Vendor ID"
+msgstr ""
+
+#: crates/lsu-gui/src/jobs.rs
+msgid "4 hex digits as shown by lsusb, e.g. 1209"
+msgstr ""
+
+#: crates/lsu-gui/src/jobs.rs
+msgid "Product ID"
+msgstr ""
+
+#: crates/lsu-gui/src/jobs.rs
+msgid "e.g. ffb0"
+msgstr ""
+
+#. Goes ahead when the plugin to remove is needed by other plugins, which are removed too.
+#: crates/lsu-gui/src/jobs.rs
+msgctxt "button"
+msgid "Remove all"
+msgstr ""
+
+#. Asked after the remove step of a plugin failed.
+#: crates/lsu-gui/src/jobs.rs
+msgid "Remove {label} anyway?"
+msgstr ""
+
+#: crates/lsu-gui/src/jobs.rs
+msgid "Installed files require manual removal."
+msgstr ""
+
+#: crates/lsu-gui/src/jobs.rs
+msgctxt "button"
+msgid "Remove anyway"
+msgstr ""
+
+#. Stands where the install directory would be when it cannot be worked out.
+#: crates/lsu-gui/src/jobs.rs
+msgctxt "value"
+msgid "cannot be read"
+msgstr ""
+
+#. An entry of the list of pages at the left of the window.
+#: crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Overview"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Log"
+msgstr ""
+
+#. The heading of the Overview page when Wine, the Wine prefix and Winecarte are installed.
+#: crates/lsu-gui/src/texts.rs
+msgctxt "heading"
+msgid "Installed"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "heading"
+msgid "Not installed"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgid "Wine, the Wine prefix and Winecarte are installed. Add programs on the Plugins page."
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgid "Install Wine, the Wine prefix and Winecarte, then add programs on the Plugins page."
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Update"
+msgstr ""
+
+#. The label of a button. One that ends in "..." asks a question first.
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Install"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Add from URL or path..."
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Update all"
+msgstr ""
+
+#. Reads the list beside it again.
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Reload"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgid "Nothing is installed yet. Click Install on the Overview page."
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgid "No plugin selected"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Add"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Switch branch or tag..."
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Remove..."
+msgstr ""
+
+#. Stands over the actions of a plugin, which are commands the plugin offers.
+#: crates/lsu-gui/src/texts.rs
+msgctxt "heading"
+msgid "Actions"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Run"
+msgstr ""
+
+#. Runs an action of a plugin after asking for its arguments.
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "With arguments..."
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgid "Programs in the Wine prefix, started with winehub."
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgid "No apps found. Add programs on the Plugins page."
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Start"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Open"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Run Wine command"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Run..."
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Stop wineserver"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Stop..."
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "heading"
+msgid "Hidraw devices"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "List devices"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Show"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Add device"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Add..."
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Remove device"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "heading"
+msgid "Maintenance"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Repair"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Migrate to XDG directories"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Migrate..."
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Check"
+msgstr ""
+
+#. Stands on the Log page where the title of a job would be.
+#: crates/lsu-gui/src/texts.rs
+msgid "No job has run yet"
+msgstr ""
+
+#. Copies the text selected in the log.
+#: crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Copy"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "menu"
+msgid "Select all"
+msgstr ""
+
+#. A checkbox. While it is ticked the log scrolls to each new line.
+#: crates/lsu-gui/src/texts.rs
+msgid "Auto-scroll"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Copy log"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Show log"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Stop"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "OK"
+msgstr ""
+
+#. Answers no to the question whether to stop the running job.
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Keep running"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "button"
+msgid "Cancel"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgid "lsu not found next to lsu-gui or on PATH. Install, plugins and launcher repair require lsu."
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "status"
+msgid "Stopping..."
+msgstr ""
+
+#. A status says how the last job stands. It is shown beside the job's title.
+#: crates/lsu-gui/src/texts.rs
+msgctxt "status"
+msgid "Running"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "status"
+msgid "Done"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "status"
+msgid "Finished with errors"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "status"
+msgid "Failed"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "status"
+msgid "No changes made"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "status"
+msgid "Cancelled"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "status"
+msgid "Stopped"
+msgstr ""
+
+#. Shown at the foot of the window before any job has run.
+#: crates/lsu-gui/src/texts.rs
+msgctxt "status"
+msgid "Ready"
+msgstr ""
+
+#: crates/lsu-gui/src/texts.rs
+msgctxt "status"
+msgid "lsu not found"
+msgstr ""
+
+#. The title of the last job and how it stands, as in "Update lsu: Running".
+#: crates/lsu-gui/src/texts.rs
+msgctxt "status"
+msgid "{job}: {result}"
+msgstr ""
+
+#: crates/lsu-gui/src/main.rs
+msgid "Stop the running job and quit?"
+msgstr ""
+
+#: crates/lsu-gui/src/main.rs
+msgctxt "button"
+msgid "Stop and quit"
+msgstr ""
+
+#. Asks whether to stop the job whose title is in the quotes.
+#: crates/lsu-gui/src/main.rs
+msgid "Stop \"{title}\"?"
+msgstr ""
+
+#: crates/lsu-gui/src/main.rs
+msgid "lsu-gui: cannot open a window: {err}. Use lsu or lsu-tui in a terminal."
+msgstr ""

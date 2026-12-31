@@ -1053,7 +1053,7 @@ mod tests {
         let rows = screen(&mut state, 60, 6);
         assert!(rows[0].contains("lsu-tui ▚") && rows[0].ends_with("┄ SimHub"));
         assert!(!rows.iter().any(|row| row.contains("downloading")));
-        assert!(rows[4].contains(tr!("Working...")));
+        assert!(rows[4].contains("Working..."));
 
         state.set_progress("unpacking", Some(2), None);
         let rows = screen(&mut state, 60, 6);

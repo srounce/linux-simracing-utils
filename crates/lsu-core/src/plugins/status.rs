@@ -185,6 +185,7 @@ impl Note {
 
     /// The error for a new plugin that this left out of the install.
     pub fn not_installed(&self, name: &str) -> String {
+        // The states not named here leave the plugin installed.
         match self {
             Self::Skipped => tr!("{name} was not installed: skipped", name),
             Self::Unmet(Some(message)) => {
@@ -208,7 +209,6 @@ impl Note {
                 )
             }
             Self::Failed(None) => tr!("{name} was not installed: failed", name),
-            // The rest leave the plugin installed.
             _ => tr!("{name} was not installed.", name),
         }
     }
