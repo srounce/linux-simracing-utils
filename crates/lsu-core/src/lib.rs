@@ -25,6 +25,7 @@ pub mod session;
 pub mod settings;
 pub mod shortcut;
 pub mod stop;
+pub mod text;
 pub mod tools;
 pub mod version;
 pub mod wine;

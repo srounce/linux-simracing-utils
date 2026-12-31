@@ -118,13 +118,10 @@ impl Registry {
         self.entries.iter().find(|entry| entry.id == id)
     }
 
+    /// Every id, with a space between them.
     pub fn ids(&self) -> String {
         let ids: Vec<&str> = self.entries.iter().map(|e| e.id.as_str()).collect();
-        if ids.is_empty() {
-            "none".to_owned()
-        } else {
-            ids.join(" ")
-        }
+        ids.join(" ")
     }
 }
 

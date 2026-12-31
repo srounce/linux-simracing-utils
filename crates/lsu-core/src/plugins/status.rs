@@ -67,11 +67,12 @@ impl Status {
                 by_user,
                 origin,
             } => {
-                let mut needed_by: Vec<&str> = plugins.iter().map(String::as_str).collect();
-                if *by_user {
-                    needed_by.push("you");
+                let ids = plugins.join(", ");
+                match (plugins.is_empty(), by_user) {
+                    (_, false) => format!("for {ids} (from {origin})"),
+                    (true, true) => format!("for you (from {origin})"),
+                    (false, true) => format!("for {ids}, you (from {origin})"),
                 }
-                format!("for {} (from {origin})", needed_by.join(", "))
             }
             Self::LibraryUnused { origin } => format!("unused (from {origin})"),
         }
@@ -133,22 +134,38 @@ impl Note {
                 version: version.clone(),
             }
             .text(),
-            Self::Installed(version) => {
-                format!("installed {}", version.as_deref().unwrap_or_default())
-            }
+            Self::Installed(Some(version)) => format!("installed {version}"),
+            Self::Installed(None) => "installed".to_owned(),
             Self::Updated { from, to } => format!("updated {from} to {to}"),
             Self::Reinstalled(version) => format!("reinstalled {version}"),
             Self::SkippedInstalled(version) => format!("skipped ({version} installed)"),
             Self::Skipped => "skipped".to_owned(),
             Self::NoInstallStep => "added (no install step)".to_owned(),
-            Self::Unmet(message) => format!(
-                "skipped ({})",
-                message.as_deref().unwrap_or("requirement not met")
-            ),
+            Self::Unmet(Some(message)) => format!("skipped ({message})"),
+            Self::Unmet(None) => "skipped (requirement not met)".to_owned(),
             Self::Failed(Some(message)) => format!("failed ({message})"),
             Self::Failed(None) => "failed".to_owned(),
             Self::NotRemoved => "failed (not removed)".to_owned(),
             Self::RemovedUnused => "removed (unused)".to_owned(),
+        }
+    }
+
+    /// The error for a new plugin that this left out of the install.
+    pub fn not_installed(&self, name: &str) -> String {
+        match self {
+            Self::Skipped => format!("{name} was not installed: skipped"),
+            Self::Unmet(Some(message)) => {
+                format!("{name} was not installed: skipped ({message})")
+            }
+            Self::Unmet(None) => {
+                format!("{name} was not installed: skipped (requirement not met)")
+            }
+            Self::Failed(Some(message)) => {
+                format!("{name} was not installed: failed ({message})")
+            }
+            Self::Failed(None) => format!("{name} was not installed: failed"),
+            // The rest leave the plugin installed.
+            _ => format!("{name} was not installed."),
         }
     }
 
@@ -229,12 +246,38 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_left_out_says_why_in_one_sentence() {
+        let cases = [
+            (Note::Skipped, "App was not installed: skipped"),
+            (
+                Note::Unmet(Some(s("needs x"))),
+                "App was not installed: skipped (needs x)",
+            ),
+            (
+                Note::Unmet(None),
+                "App was not installed: skipped (requirement not met)",
+            ),
+            (
+                Note::Failed(Some(s("exit 1"))),
+                "App was not installed: failed (exit 1)",
+            ),
+            (Note::Failed(None), "App was not installed: failed"),
+        ];
+        for (note, text) in cases {
+            // The same words as the summary row, after the same lead.
+            assert_eq!(text, format!("App was not installed: {}", note.text()));
+            assert_eq!(note.not_installed("App"), text);
+        }
+    }
+
+    #[test]
     fn every_note_keeps_its_wording_and_level() {
         let cases = [
             (Note::LibraryAdded, "library added", Level::Success),
             (Note::Cancelled, "cancelled", Level::Success),
             (Note::UpToDate(s("1")), "1, up to date", Level::Success),
             (Note::Installed(Some(s("2"))), "installed 2", Level::Success),
+            (Note::Installed(None), "installed", Level::Success),
             (
                 Note::Updated {
                     from: s("1"),

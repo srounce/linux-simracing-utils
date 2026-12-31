@@ -723,7 +723,8 @@ mod tests {
 
     fn step_failed() -> Result<bool> {
         let why = "Demo's remove step failed (exit 1). It stays installed.".to_owned();
-        Err(anyhow::Error::from(NeedsForce { why }).context("removing demo"))
+        let with_advice = format!("{why} Use --force.");
+        Err(anyhow::Error::from(NeedsForce { why, with_advice }).context("removing demo"))
     }
 
     #[test]

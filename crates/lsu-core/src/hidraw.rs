@@ -9,6 +9,7 @@ use anyhow::{bail, Context as _, Result};
 use crate::context::Ctx;
 use crate::frontend::Question;
 use crate::prefix;
+use crate::text::plural;
 
 const KEY: &str = r"HKLM\System\CurrentControlSet\Services\winebus";
 const VALUE: &str = "EnableHidraw";
@@ -179,14 +180,19 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
         }
     }
 
-    let verb = match action {
-        Action::Add => "Added",
-        Action::Remove => "Removed",
-    };
-    ctx.success(format!(
-        "{verb} {entry} ({} devices in {VALUE}).",
-        entries.len()
-    ));
+    let n = entries.len();
+    ctx.success(match action {
+        Action::Add => plural(
+            n,
+            format!("Added {entry} ({n} device in {VALUE})."),
+            format!("Added {entry} ({n} devices in {VALUE})."),
+        ),
+        Action::Remove => plural(
+            n,
+            format!("Removed {entry} ({n} device in {VALUE})."),
+            format!("Removed {entry} ({n} devices in {VALUE})."),
+        ),
+    });
 
     // A server started here can be stopped freely. One that was already
     // running has the user's programs in it.

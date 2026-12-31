@@ -96,15 +96,33 @@ impl Row {
 pub struct NeedsForce {
     /// What went wrong, without the advice to force it.
     pub why: String,
+    /// The same with the advice, which is what the error says.
+    pub with_advice: String,
+}
+
+impl NeedsForce {
+    fn step_failed(name: &str, code: i32, log: &str) -> Self {
+        Self {
+            why: format!("{name} was not removed: remove step failed (exit {code}). See {log}."),
+            with_advice: format!(
+                "{name} was not removed: remove step failed (exit {code}). See {log}. Use `lsu plugin remove --force` to remove it anyway."
+            ),
+        }
+    }
+
+    fn unreadable(id: &str, err: &anyhow::Error) -> Self {
+        Self {
+            why: format!("Cannot read the plugin files for '{id}' ({err:#})."),
+            with_advice: format!(
+                "Cannot read the plugin files for '{id}' ({err:#}). Use `lsu plugin remove --force` to remove it anyway."
+            ),
+        }
+    }
 }
 
 impl std::fmt::Display for NeedsForce {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{} Use `lsu plugin remove --force` to remove it anyway.",
-            self.why
-        )
+        f.write_str(&self.with_advice)
     }
 }
 
@@ -200,16 +218,16 @@ pub fn dependency_dir(
         .collect();
     match needs.iter().find(|dep| dep.id == id) {
         Some(dep) => Ok(layout.plugins.join(dep.folder_name())),
+        None if needs.is_empty() => bail!(
+            "'{}' does not depend on '{id}'. Dependencies: none",
+            asking.id
+        ),
         None => {
             let ids: Vec<&str> = needs.iter().map(|dep| dep.id.as_str()).collect();
             bail!(
                 "'{}' does not depend on '{id}'. Dependencies: {}",
                 asking.id,
-                if ids.is_empty() {
-                    "none".to_owned()
-                } else {
-                    ids.join(" ")
-                }
+                ids.join(" ")
             )
         }
     }
@@ -297,14 +315,13 @@ impl<'a> Plugins<'a> {
                 name.id
             );
         }
+        if self.record.plugins.is_empty() {
+            bail!("No installed plugin matches '{text}'. Installed: none");
+        }
         let installed: Vec<&str> = self.record.plugins.iter().map(|p| p.id.as_str()).collect();
         bail!(
             "No installed plugin matches '{text}'. Installed: {}",
-            if installed.is_empty() {
-                "none".to_owned()
-            } else {
-                installed.join(" ")
-            }
+            installed.join(" ")
         );
     }
 
@@ -699,9 +716,9 @@ impl<'a> Plugins<'a> {
             return Err(Cancelled.into());
         }
         if !kept && previous.is_none() {
-            let text = note.text();
+            let why = note.not_installed(&name);
             self.note(&name, note);
-            bail!("{name} was not installed: {text}");
+            bail!(why);
         }
         self.note(&name, note);
         Ok(identity)
@@ -746,6 +763,12 @@ impl<'a> Plugins<'a> {
 
         let request = if listed {
             let Some(entry) = self.registry.get(&name.id) else {
+                if self.registry.entries.is_empty() {
+                    bail!(
+                        "Unknown plugin '{}'. Available: none. To add a plugin that is not in the plugin list, give its source: a git URL, an archive or a directory.",
+                        name.id
+                    );
+                }
                 bail!(
                     "Unknown plugin '{}'. Available: {}. To add a plugin that is not in the plugin list, give its source: a git URL, an archive or a directory.",
                     name.id,
@@ -983,15 +1006,15 @@ impl<'a> Plugins<'a> {
 
         let mut targets = self.record.dependent_tree(&identity);
         if !targets.is_empty() && !yes {
-            let needed_by = format!(
-                "The following installed plugins depend on '{}':\n{}",
-                installed.id,
-                indented(&targets)
-            );
+            let (id, list) = (&installed.id, indented(&targets));
             if ctx.unattended {
-                bail!("{needed_by}\nNo changes made. Pass --yes to remove them too.");
+                bail!(
+                    "The following installed plugins depend on '{id}':\n{list}\nNo changes made. Pass --yes to remove them too."
+                );
             }
-            let why = format!("{needed_by}\nThey will be removed with '{}'.", installed.id);
+            let why = format!(
+                "The following installed plugins depend on '{id}':\n{list}\nThey will be removed with '{id}'."
+            );
             if !ctx.ui.confirm(
                 Question::new("Remove all listed plugins?").warning(&why),
                 false,
@@ -1061,11 +1084,8 @@ impl<'a> Plugins<'a> {
                         "{name}'s remove step failed (exit {code}). Installed files require manual removal."
                     )),
                     code => {
-                        let why = format!(
-                            "{name} was not removed: remove step failed (exit {code}). See {}.",
-                            self.install_log()
-                        );
-                        return Err(NeedsForce { why }.into());
+                        let log = self.install_log();
+                        return Err(NeedsForce::step_failed(&name, code, &log).into());
                     }
                 }
                 if outcome.code == EXIT_UNSUPPORTED {
@@ -1079,13 +1099,7 @@ impl<'a> Plugins<'a> {
                 ctx.warn(format!("{err:#}"));
                 installed.id.clone()
             }
-            Err(err) => {
-                let why = format!(
-                    "Cannot read the plugin files for '{}' ({err:#}).",
-                    installed.id
-                );
-                return Err(NeedsForce { why }.into());
-            }
+            Err(err) => return Err(NeedsForce::unreadable(&installed.id, &err).into()),
         };
 
         remove_copy(&self.folder(identity));
@@ -1759,13 +1773,14 @@ mod tests {
             .starts_with("Cannot read the plugin files for 'app' ("));
         assert!(plugins.remove("app", true, false).unwrap());
 
-        let failed = NeedsForce {
-            why: "App's remove step failed (exit 1), see install.log. It stays installed."
-                .to_owned(),
-        };
+        let failed = NeedsForce::step_failed("App", 1, "install.log");
+        assert_eq!(
+            failed.why,
+            "App was not removed: remove step failed (exit 1). See install.log."
+        );
         assert_eq!(
             anyhow::Error::from(failed).to_string(),
-            "App's remove step failed (exit 1), see install.log. It stays installed. Use `lsu plugin remove --force` to remove it anyway."
+            "App was not removed: remove step failed (exit 1). See install.log. Use `lsu plugin remove --force` to remove it anyway."
         );
         assert!(anyhow::anyhow!("other")
             .downcast_ref::<NeedsForce>()

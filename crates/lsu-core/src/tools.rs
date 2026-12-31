@@ -15,18 +15,24 @@ fn first_number(text: &str) -> Option<u32> {
 }
 
 /// What the bundled winetricks needs from the system for the verbs lsu and
-/// plugins run: the programs that each will do, and the name to give the user.
-const WINETRICKS_NEEDS: &[(&[&str], &str)] = &[
-    (&["aria2c", "wget", "curl"], "wget or curl"),
-    (&["sha256sum", "sha256", "shasum"], "sha256sum"),
-];
+/// plugins run. Any one program of each list will do.
+const DOWNLOADERS: &[&str] = &["aria2c", "wget", "curl"];
+const HASHERS: &[&str] = &["sha256sum", "sha256", "shasum"];
 
-fn missing_tools(path: &str) -> Vec<&'static str> {
-    WINETRICKS_NEEDS
-        .iter()
-        .filter(|(programs, _)| !programs.iter().any(|p| which_in(p, path).is_some()))
-        .map(|(_, label)| *label)
-        .collect()
+/// Which of the two needs nothing on `path` meets: a downloader, a hasher.
+fn missing_tools(path: &str) -> (bool, bool) {
+    let none_of = |programs: &[&str]| !programs.iter().any(|p| which_in(p, path).is_some());
+    (none_of(DOWNLOADERS), none_of(HASHERS))
+}
+
+/// The error for what `missing_tools` found, or `None` when all is there.
+fn missing_tools_message(missing: (bool, bool)) -> Option<&'static str> {
+    match missing {
+        (false, false) => None,
+        (true, false) => Some("Winetricks requires programs that were not found: wget or curl. Install them with your package manager, then run `lsu install` again."),
+        (false, true) => Some("Winetricks requires programs that were not found: sha256sum. Install them with your package manager, then run `lsu install` again."),
+        (true, true) => Some("Winetricks requires programs that were not found: wget or curl, sha256sum. Install them with your package manager, then run `lsu install` again."),
+    }
 }
 
 /// Everything runs on the bundled Wine. A system Wine further down PATH would
@@ -46,18 +52,18 @@ pub fn check(ctx: &Ctx) -> Result<()> {
         .unwrap_or_default();
     ctx.check()?;
     if !first_number(&wine_version).is_some_and(|major| major >= 11) {
+        if wine_version.is_empty() {
+            bail!(
+                "Wine 11 or newer is required (found: unknown). Run `lsu install` to reinstall the bundled Wine."
+            );
+        }
         bail!(
-            "Wine 11 or newer is required (found: {}). Run `lsu install` to reinstall the bundled Wine.",
-            if wine_version.is_empty() { "unknown" } else { &wine_version }
+            "Wine 11 or newer is required (found: {wine_version}). Run `lsu install` to reinstall the bundled Wine."
         );
     }
 
-    let missing = missing_tools(&ctx.path_env());
-    if !missing.is_empty() {
-        bail!(
-            "Winetricks requires programs that were not found: {}. Install them with your package manager, then run `lsu install` again.",
-            missing.join(", ")
-        );
+    if let Some(message) = missing_tools_message(missing_tools(&ctx.path_env())) {
+        bail!(message);
     }
 
     Ok(())
@@ -79,13 +85,25 @@ mod tests {
     fn names_the_programs_winetricks_lacks() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().to_str().unwrap();
-        assert_eq!(missing_tools(path), ["wget or curl", "sha256sum"]);
+        assert_eq!(missing_tools(path), (true, true));
+        let message = |missing| missing_tools_message(missing).unwrap();
+        let (start, end) = (
+            "Winetricks requires programs that were not found: ",
+            ". Install them with your package manager, then run `lsu install` again.",
+        );
+        assert_eq!(
+            message((true, true)),
+            format!("{start}wget or curl, sha256sum{end}")
+        );
+        assert_eq!(message((true, false)), format!("{start}wget or curl{end}"));
+        assert_eq!(message((false, true)), format!("{start}sha256sum{end}"));
 
         for tool in ["curl", "sha256sum"] {
             let file = dir.path().join(tool);
             std::fs::write(&file, "").unwrap();
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        assert!(missing_tools(path).is_empty());
+        assert_eq!(missing_tools(path), (false, false));
+        assert_eq!(missing_tools_message((false, false)), None);
     }
 }

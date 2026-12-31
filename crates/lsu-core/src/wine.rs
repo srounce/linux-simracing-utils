@@ -137,13 +137,15 @@ impl<'a> Wine<'a> {
         }
 
         let tags = self.tags().clone();
-        let unavailable = || "(unavailable)".to_owned();
         let options = [
-            format!("release      {}", tags.release.unwrap_or_else(unavailable)),
-            format!(
-                "prerelease   {}",
-                tags.prerelease.unwrap_or_else(unavailable)
-            ),
+            match tags.release {
+                Some(tag) => format!("release      {tag}"),
+                None => "release      (unavailable)".to_owned(),
+            },
+            match tags.prerelease {
+                Some(tag) => format!("prerelease   {tag}"),
+                None => "prerelease   (unavailable)".to_owned(),
+            },
         ];
         let title = match self.installed_version() {
             Some(v) => format!("Wine (sangria) channel ({v} installed):"),
