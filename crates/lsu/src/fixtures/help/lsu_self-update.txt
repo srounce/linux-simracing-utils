@@ -1,0 +1,9 @@
+Update lsu to the latest release
+
+Usage: lsu self-update [OPTIONS]
+
+Options:
+      --check                Check for a newer release without installing it
+      --target-dir <DIR>     Use the portable install in DIR. Default: the XDG directories, or ~/linux-simracing-utils if only that contains an install [env: TARGET_DIR=]
+      --plugin-index <FILE>  Read the plugin list from FILE instead of downloading it [env: LSU_PLUGIN_INDEX=]
+  -h, --help                 Print help

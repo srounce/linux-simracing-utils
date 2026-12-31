@@ -1,0 +1,13 @@
+Run a plugin action, or list the plugin's actions if none is given
+
+Usage: lsu do [OPTIONS] <PLUGIN> [ACTION] [ARGS]...
+
+Arguments:
+  <PLUGIN>   Plugin id, e.g. simhub
+  [ACTION]   status, fixup, or an action the plugin declares
+  [ARGS]...  Arguments for the action
+
+Options:
+      --target-dir <DIR>     Use the portable install in DIR. Default: the XDG directories, or ~/linux-simracing-utils if only that contains an install [env: TARGET_DIR=]
+      --plugin-index <FILE>  Read the plugin list from FILE instead of downloading it [env: LSU_PLUGIN_INDEX=]
+  -h, --help                 Print help

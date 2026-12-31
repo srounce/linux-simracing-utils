@@ -482,3 +482,21 @@ fn columns_line_up_after_wide_characters() {
     assert_eq!(texts.len(), 2);
     assert_eq!(texts[0], texts[1]);
 }
+
+/// The English help of every command, one file each.
+const HELP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/fixtures/help");
+
+#[test]
+fn the_english_help_is_unchanged() {
+    let command = lsu_core::help::command::<crate::Args>();
+    lsu_core::help::testing::assert_snapshots(&command, HELP.as_ref());
+}
+
+#[test]
+fn every_help_text_is_translated() {
+    let found = pseudo::with(|| {
+        let command = lsu_core::help::command::<crate::Args>();
+        lsu_core::help::testing::unmarked(&command, &[])
+    });
+    assert_eq!(found, Vec::<String>::new());
+}

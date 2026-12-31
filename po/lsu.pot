@@ -48,6 +48,69 @@ msgstr ""
 msgid "Cancelled."
 msgstr ""
 
+#. DIR is the value of the option, translated as the value name "DIR".
+#: crates/lsu-core/src/help.rs
+msgctxt "help"
+msgid "Use the portable install in DIR. Default: the XDG directories, or ~/linux-simracing-utils if only that contains an install"
+msgstr ""
+
+#: crates/lsu-core/src/help.rs
+msgctxt "help"
+msgid "Read the plugin list from this file instead of downloading it"
+msgstr ""
+
+#. Stands for the directory given to an option, as in --target-dir <DIR>. Help texts refer to it by this word.
+#: crates/lsu-core/src/help.rs
+msgctxt "value name"
+msgid "DIR"
+msgstr ""
+
+#. Stands for the file given to an option, as in --plugin-index <FILE>. Help texts refer to it by this word.
+#: crates/lsu-core/src/help.rs
+msgctxt "value name"
+msgid "FILE"
+msgstr ""
+
+#. The heading over the options in --help. A colon is added after it.
+#: crates/lsu-core/src/help.rs
+msgctxt "help"
+msgid "Options"
+msgstr ""
+
+#. The heading before the usage line in --help.
+#: crates/lsu-core/src/help.rs
+msgctxt "help"
+msgid "Usage:"
+msgstr ""
+
+#. The heading over the arguments in --help. A colon is added after it.
+#: crates/lsu-core/src/help.rs
+msgctxt "help"
+msgid "Arguments"
+msgstr ""
+
+#. The heading over the subcommands in --help. A colon is added after it.
+#: crates/lsu-core/src/help.rs
+msgctxt "help"
+msgid "Commands"
+msgstr ""
+
+#. Stands for the subcommand in a usage line, as in lsu [OPTIONS] <COMMAND>.
+#: crates/lsu-core/src/help.rs
+msgctxt "value name"
+msgid "COMMAND"
+msgstr ""
+
+#: crates/lsu-core/src/help.rs
+msgctxt "help"
+msgid "Print help"
+msgstr ""
+
+#: crates/lsu-core/src/help.rs
+msgctxt "help"
+msgid "Print version"
+msgstr ""
+
 #: crates/lsu-core/src/hidraw.rs
 msgid "Invalid ID '{id}': expected 4 hex digits."
 msgstr ""
@@ -994,6 +1057,290 @@ msgstr ""
 msgid "Summary:"
 msgstr ""
 
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Sim racing utilities for Linux"
+msgstr ""
+
+#. FILE is the value of the option, translated as the value name "FILE".
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Read the plugin list from FILE instead of downloading it"
+msgstr ""
+
+#. Stands for the id of a plugin in a usage line, as in lsu do <PLUGIN>.
+#: crates/lsu/src/main.rs
+msgctxt "value name"
+msgid "PLUGIN"
+msgstr ""
+
+#. Stands for the arguments passed on to another program in a usage line, as in lsu wine [ARGS]...
+#: crates/lsu/src/main.rs
+msgctxt "value name"
+msgid "ARGS"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Vendor ID, 4 hex digits with or without 0x (see lsusb)"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Product ID"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Install or update Wine, the Wine prefix and Winecarte, then update the installed plugins. Programs are added with `lsu plugin add`"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Manage plugins. Each plugin installs one program"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Run a plugin action, or list the plugin's actions if none is given"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Plugin id, e.g. simhub"
+msgstr ""
+
+#. Stands for the name of a plugin action in a usage line, as in lsu do <PLUGIN> [ACTION].
+#: crates/lsu/src/main.rs
+msgctxt "value name"
+msgid "ACTION"
+msgstr ""
+
+#. status and fixup are action names and stay as they are.
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "status, fixup, or an action the plugin declares"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Arguments for the action"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Run a Windows program in the Wine prefix with winehub. Used by desktop launchers"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "A Windows program or shortcut and its arguments, as for wine"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "List and start apps (programs with a shortcut in the Wine prefix)"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Run the bundled Wine in the Wine prefix, without winehub, e.g. lsu wine winecfg"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Arguments for wine"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Run the bundled wineserver for the Wine prefix, e.g. lsu wineserver -k to stop all programs in the Wine prefix"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Arguments for wineserver"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Run the bundled winetricks on the Wine prefix with the bundled Wine, e.g. lsu winetricks list-installed"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Arguments for winetricks"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Repair parts of an install"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Make Wine use hidraw instead of SDL for a USB device. The change takes effect when wineserver next starts. With NO_RESTART=1 a running wineserver is not restarted"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Update lsu to the latest release"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Check for a newer release without installing it"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Helper commands for plugins"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "List available and installed plugins"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Download a plugin and run its install step"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Plugin id from `lsu plugin list`, or a plugin source: a git URL (optionally with #branch-or-tag), the URL or path of a .tar.gz, .tar.xz or .zip archive, or the path of a directory"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Symlink the directory instead of copying it. Edits take effect without an update"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Add a source that is not in the plugin list without confirmation"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Update installed plugins: download them again and rerun their install step"
+msgstr ""
+
+#. Stands for the ids of plugins in a usage line, as in lsu plugin update [PLUGINS]...
+#: crates/lsu/src/main.rs
+msgctxt "value name"
+msgid "PLUGINS"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Plugin ids. Default: all installed plugins. id#ref switches a plugin from a git repository to that branch or tag"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Run a plugin's remove step, then remove the plugin. The plugins that depend on it are removed first"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Plugin id"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Remove the plugin even if its remove step fails"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Remove the plugins that depend on it too without confirmation"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "List app names, one per line"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Start an app with winehub, like `lsu run`"
+msgstr ""
+
+#. Stands for the name of an app in a usage line, as in lsu app run <NAME>.
+#: crates/lsu/src/main.rs
+msgctxt "value name"
+msgid "NAME"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "A name from `lsu app list`, or the start of one. Case is ignored"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Extra arguments, added after the ones stored in the shortcut"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Add a device, e.g. lsu hidraw add 0x1209 0xffb0"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Remove a device"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Print the install's paths as shell assignments, for running a plugin manually"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Print the directory of a dependency of the calling plugin, at the version given in plugin.toml"
+msgstr ""
+
+#. Stands for the id of a dependency in a usage line, as in lsu helper dep <ID>.
+#: crates/lsu/src/main.rs
+msgctxt "value name"
+msgid "ID"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Dependency id"
+msgstr ""
+
+#. Stands for a path given to an option, as in --from <PATH>.
+#: crates/lsu/src/main.rs
+msgctxt "value name"
+msgid "PATH"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Path inside the calling plugin. Required when run manually or from a library loaded by another plugin"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Write launchers for new shortcuts and update all launchers of this install to use the bundled Wine"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Patch only newly written launchers"
+msgstr ""
+
+#: crates/lsu/src/main.rs
+msgctxt "help"
+msgid "Move the install in ~/linux-simracing-utils, or in --target-dir, to the XDG directories"
+msgstr ""
+
 #. A job title names the job that is running, at the top of its log.
 #: crates/lsu-tui/src/app.rs crates/lsu-gui/src/jobs.rs
 msgctxt "job title"
@@ -1854,6 +2201,11 @@ msgid "Changes already made will not be undone."
 msgstr ""
 
 #: crates/lsu-tui/src/main.rs
+msgctxt "help"
+msgid "Terminal interface to lsu, the sim racing utilities for Linux"
+msgstr ""
+
+#: crates/lsu-tui/src/main.rs
 msgid "The plugin list is still loading."
 msgstr ""
 
@@ -2266,6 +2618,11 @@ msgstr ""
 #: crates/lsu-gui/src/texts.rs
 msgctxt "status"
 msgid "{job}: {result}"
+msgstr ""
+
+#: crates/lsu-gui/src/main.rs
+msgctxt "help"
+msgid "Graphical interface to lsu, the sim racing utilities for Linux"
 msgstr ""
 
 #: crates/lsu-gui/src/main.rs

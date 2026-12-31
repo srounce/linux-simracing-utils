@@ -25,7 +25,7 @@ use anyhow::Result;
 use clap::Parser;
 use lsu_core::frontend::{is_cancel, Level};
 use lsu_core::plugins::Row;
-use lsu_core::tr;
+use lsu_core::{help, tr};
 use ratatui::crossterm::event::{self, Event, KeyEvent, KeyEventKind};
 
 use crate::app::{Action, App, Plugins, Request, Screen};
@@ -40,20 +40,18 @@ const TICK: Duration = Duration::from_millis(50);
 /// How often the screen is drawn again for the spinner alone.
 const SPIN: Duration = Duration::from_millis(100);
 
+// Help texts are `tr!` calls, not doc comments, so that they are translated.
 #[derive(Parser)]
 #[command(
     name = "lsu-tui",
     version,
-    about = "Terminal interface to lsu, the sim racing utilities for Linux"
+    about = tr!("help" => "Terminal interface to lsu, the sim racing utilities for Linux")
 )]
 struct Args {
-    /// Use the portable install in DIR. Default: the XDG directories, or
-    /// ~/linux-simracing-utils if only that contains an install.
-    #[arg(long, env = "TARGET_DIR", value_name = "DIR")]
+    #[arg(long, env = "TARGET_DIR", value_name = help::dir(), help = help::target_dir())]
     target_dir: Option<PathBuf>,
 
-    /// Read the plugin list from this file instead of downloading it
-    #[arg(long, env = "LSU_PLUGIN_INDEX", value_name = "FILE")]
+    #[arg(long, env = "LSU_PLUGIN_INDEX", value_name = help::file(), help = help::plugin_index())]
     plugin_index: Option<PathBuf>,
 }
 
@@ -264,7 +262,7 @@ impl Tui {
 
 fn main() -> ExitCode {
     lsu_core::i18n::init();
-    let args = Args::parse();
+    let args: Args = help::parse();
     theme::init();
     let flag = |name: &str| std::env::var(name).is_ok_and(|v| v == "1");
     let env = Env {

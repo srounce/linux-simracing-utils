@@ -1,0 +1,13 @@
+Repair parts of an install
+
+Usage: lsu fix [OPTIONS] <COMMAND>
+
+Commands:
+  launchers  Write launchers for new shortcuts and update all launchers of this install to use the bundled Wine
+  migrate    Move the install in ~/linux-simracing-utils, or in --target-dir, to the XDG directories
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+      --target-dir <DIR>     Use the portable install in DIR. Default: the XDG directories, or ~/linux-simracing-utils if only that contains an install [env: TARGET_DIR=]
+      --plugin-index <FILE>  Read the plugin list from FILE instead of downloading it [env: LSU_PLUGIN_INDEX=]
+  -h, --help                 Print help

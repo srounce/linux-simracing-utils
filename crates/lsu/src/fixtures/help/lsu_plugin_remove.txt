@@ -1,0 +1,13 @@
+Run a plugin's remove step, then remove the plugin. The plugins that depend on it are removed first
+
+Usage: lsu plugin remove [OPTIONS] <PLUGIN>
+
+Arguments:
+  <PLUGIN>  Plugin id
+
+Options:
+      --force                Remove the plugin even if its remove step fails
+      --target-dir <DIR>     Use the portable install in DIR. Default: the XDG directories, or ~/linux-simracing-utils if only that contains an install [env: TARGET_DIR=]
+      --plugin-index <FILE>  Read the plugin list from FILE instead of downloading it [env: LSU_PLUGIN_INDEX=]
+  -y, --yes                  Remove the plugins that depend on it too without confirmation
+  -h, --help                 Print help

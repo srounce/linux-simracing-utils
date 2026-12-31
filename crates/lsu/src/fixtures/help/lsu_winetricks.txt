@@ -1,0 +1,11 @@
+Run the bundled winetricks on the Wine prefix with the bundled Wine, e.g. lsu winetricks list-installed
+
+Usage: lsu winetricks [OPTIONS] [ARGS]...
+
+Arguments:
+  [ARGS]...  Arguments for winetricks
+
+Options:
+      --target-dir <DIR>     Use the portable install in DIR. Default: the XDG directories, or ~/linux-simracing-utils if only that contains an install [env: TARGET_DIR=]
+      --plugin-index <FILE>  Read the plugin list from FILE instead of downloading it [env: LSU_PLUGIN_INDEX=]
+  -h, --help                 Print help

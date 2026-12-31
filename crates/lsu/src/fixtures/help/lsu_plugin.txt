@@ -1,0 +1,15 @@
+Manage plugins. Each plugin installs one program
+
+Usage: lsu plugin [OPTIONS] <COMMAND>
+
+Commands:
+  list    List available and installed plugins
+  add     Download a plugin and run its install step
+  update  Update installed plugins: download them again and rerun their install step
+  remove  Run a plugin's remove step, then remove the plugin. The plugins that depend on it are removed first
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --target-dir <DIR>     Use the portable install in DIR. Default: the XDG directories, or ~/linux-simracing-utils if only that contains an install [env: TARGET_DIR=]
+      --plugin-index <FILE>  Read the plugin list from FILE instead of downloading it [env: LSU_PLUGIN_INDEX=]
+  -h, --help                 Print help

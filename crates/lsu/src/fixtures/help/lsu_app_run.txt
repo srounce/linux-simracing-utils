@@ -1,0 +1,12 @@
+Start an app with winehub, like `lsu run`
+
+Usage: lsu app run [OPTIONS] <NAME> [ARGS]...
+
+Arguments:
+  <NAME>     A name from `lsu app list`, or the start of one. Case is ignored
+  [ARGS]...  Extra arguments, added after the ones stored in the shortcut
+
+Options:
+      --target-dir <DIR>     Use the portable install in DIR. Default: the XDG directories, or ~/linux-simracing-utils if only that contains an install [env: TARGET_DIR=]
+      --plugin-index <FILE>  Read the plugin list from FILE instead of downloading it [env: LSU_PLUGIN_INDEX=]
+  -h, --help                 Print help

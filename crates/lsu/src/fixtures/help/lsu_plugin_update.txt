@@ -1,0 +1,11 @@
+Update installed plugins: download them again and rerun their install step
+
+Usage: lsu plugin update [OPTIONS] [PLUGINS]...
+
+Arguments:
+  [PLUGINS]...  Plugin ids. Default: all installed plugins. id#ref switches a plugin from a git repository to that branch or tag
+
+Options:
+      --target-dir <DIR>     Use the portable install in DIR. Default: the XDG directories, or ~/linux-simracing-utils if only that contains an install [env: TARGET_DIR=]
+      --plugin-index <FILE>  Read the plugin list from FILE instead of downloading it [env: LSU_PLUGIN_INDEX=]
+  -h, --help                 Print help

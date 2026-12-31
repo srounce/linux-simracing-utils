@@ -1,0 +1,8 @@
+Move the install in ~/linux-simracing-utils, or in --target-dir, to the XDG directories
+
+Usage: lsu fix migrate [OPTIONS]
+
+Options:
+      --target-dir <DIR>     Use the portable install in DIR. Default: the XDG directories, or ~/linux-simracing-utils if only that contains an install [env: TARGET_DIR=]
+      --plugin-index <FILE>  Read the plugin list from FILE instead of downloading it [env: LSU_PLUGIN_INDEX=]
+  -h, --help                 Print help

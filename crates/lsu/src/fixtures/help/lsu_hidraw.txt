@@ -1,0 +1,13 @@
+Make Wine use hidraw instead of SDL for a USB device. The change takes effect when wineserver next starts. With NO_RESTART=1 a running wineserver is not restarted
+
+Usage: lsu hidraw [OPTIONS] <COMMAND>
+
+Commands:
+  add     Add a device, e.g. lsu hidraw add 0x1209 0xffb0
+  remove  Remove a device
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --target-dir <DIR>     Use the portable install in DIR. Default: the XDG directories, or ~/linux-simracing-utils if only that contains an install [env: TARGET_DIR=]
+      --plugin-index <FILE>  Read the plugin list from FILE instead of downloading it [env: LSU_PLUGIN_INDEX=]
+  -h, --help                 Print help

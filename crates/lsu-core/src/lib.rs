@@ -8,6 +8,7 @@ pub mod bundled;
 pub mod cabextract;
 pub mod context;
 pub mod frontend;
+pub mod help;
 pub mod hidraw;
 pub mod i18n;
 pub mod install;

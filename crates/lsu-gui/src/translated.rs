@@ -419,3 +419,21 @@ fn what_is_known_about_the_install_is_translated_and_its_variables_are_not() {
     assert!(facts.details.len() > 3);
     assert_eq!(facts.details[2..], english.details[2..]);
 }
+
+/// The English help of every command, one file each.
+const HELP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/fixtures/help");
+
+#[test]
+fn the_english_help_is_unchanged() {
+    let command = lsu_core::help::command::<crate::Args>();
+    lsu_core::help::testing::assert_snapshots(&command, HELP.as_ref());
+}
+
+#[test]
+fn every_help_text_is_translated() {
+    let found = pseudo::with(|| {
+        let command = lsu_core::help::command::<crate::Args>();
+        lsu_core::help::testing::unmarked(&command, &[])
+    });
+    assert_eq!(found, Vec::<String>::new());
+}

@@ -28,114 +28,160 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use lsu_core::frontend::{is_cancel, Frontend, Level};
 use lsu_core::install::{self, Options};
-use lsu_core::{action, apps, hidraw, layout, migrate, run, session, tr};
+use lsu_core::{action, apps, help, hidraw, layout, migrate, run, session, tr};
 
 /// The exit status of a run the user cancelled at a prompt. A shell reports
 /// the same for a program that Ctrl-C ended.
 const EXIT_CANCELLED: u8 = 130;
 
+// Help texts are `tr!` calls, not doc comments, so that they are translated.
 #[derive(Parser)]
-#[command(name = "lsu", version, about = "Sim racing utilities for Linux")]
+#[command(name = "lsu", version, about = tr!("help" => "Sim racing utilities for Linux"))]
 struct Args {
-    /// Use the portable install in DIR. Default: the XDG directories, or
-    /// ~/linux-simracing-utils if only that contains an install.
-    #[arg(long, global = true, env = "TARGET_DIR", value_name = "DIR")]
+    #[arg(long, global = true, env = "TARGET_DIR", value_name = help::dir(), help = help::target_dir())]
     target_dir: Option<PathBuf>,
 
-    /// Read the plugin list from FILE instead of downloading it
-    #[arg(long, global = true, env = "LSU_PLUGIN_INDEX", value_name = "FILE")]
+    #[arg(
+        long,
+        global = true,
+        env = "LSU_PLUGIN_INDEX",
+        value_name = help::file(),
+        // FILE is the value of the option, translated as the value name "FILE".
+        help = tr!("help" => "Read the plugin list from FILE instead of downloading it")
+    )]
     plugin_index: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
 
+/// Value names and help texts that several commands use.
+mod shared {
+    use lsu_core::tr;
+
+    pub fn plugin() -> &'static str {
+        // Stands for the id of a plugin in a usage line, as in lsu do <PLUGIN>.
+        tr!("value name" => "PLUGIN")
+    }
+
+    pub fn args() -> &'static str {
+        // Stands for the arguments passed on to another program in a usage line, as in lsu wine [ARGS]...
+        tr!("value name" => "ARGS")
+    }
+
+    pub fn vid() -> &'static str {
+        tr!("help" => "Vendor ID, 4 hex digits with or without 0x (see lsusb)")
+    }
+
+    pub fn pid() -> &'static str {
+        tr!("help" => "Product ID")
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
-    /// Install or update Wine, the Wine prefix and Winecarte, then update
-    /// the installed plugins. Programs are added with `lsu plugin add`.
+    #[command(about = tr!("help" => "Install or update Wine, the Wine prefix and Winecarte, then update the installed plugins. Programs are added with `lsu plugin add`"))]
     Install,
 
-    /// Manage plugins. Each plugin installs one program.
+    #[command(about = tr!("help" => "Manage plugins. Each plugin installs one program"))]
     Plugin {
         #[command(subcommand)]
         command: Plugin,
     },
 
-    /// Run a plugin action, or list the plugin's actions if none is given
+    #[command(about = tr!("help" => "Run a plugin action, or list the plugin's actions if none is given"))]
     Do {
-        /// Plugin id, e.g. simhub
+        #[arg(value_name = shared::plugin(), help = tr!("help" => "Plugin id, e.g. simhub"))]
         plugin: String,
 
-        /// status, fixup, or an action the plugin declares
+        #[arg(
+            // Stands for the name of a plugin action in a usage line, as in lsu do <PLUGIN> [ACTION].
+            value_name = tr!("value name" => "ACTION"),
+            // status and fixup are action names and stay as they are.
+            help = tr!("help" => "status, fixup, or an action the plugin declares")
+        )]
         action: Option<String>,
 
-        /// Arguments for the action
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            value_name = shared::args(),
+            help = tr!("help" => "Arguments for the action")
+        )]
         args: Vec<String>,
     },
 
-    /// Run a Windows program in the Wine prefix with winehub. Used by
-    /// desktop launchers.
+    #[command(about = tr!("help" => "Run a Windows program in the Wine prefix with winehub. Used by desktop launchers"))]
     Run {
-        /// A Windows program or shortcut and its arguments, as for wine
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            value_name = shared::args(),
+            help = tr!("help" => "A Windows program or shortcut and its arguments, as for wine")
+        )]
         args: Vec<OsString>,
     },
 
-    /// List and start apps (programs with a shortcut in the Wine prefix)
+    #[command(about = tr!("help" => "List and start apps (programs with a shortcut in the Wine prefix)"))]
     App {
         #[command(subcommand)]
         command: App,
     },
 
-    /// Run the bundled Wine in the Wine prefix, without winehub, e.g. lsu wine winecfg
+    #[command(about = tr!("help" => "Run the bundled Wine in the Wine prefix, without winehub, e.g. lsu wine winecfg"))]
     Wine {
-        /// Arguments for wine
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            value_name = shared::args(),
+            help = tr!("help" => "Arguments for wine")
+        )]
         args: Vec<OsString>,
     },
 
-    /// Run the bundled wineserver for the Wine prefix, e.g. lsu wineserver -k
-    /// to stop all programs in the Wine prefix
+    #[command(about = tr!("help" => "Run the bundled wineserver for the Wine prefix, e.g. lsu wineserver -k to stop all programs in the Wine prefix"))]
     Wineserver {
-        /// Arguments for wineserver
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            value_name = shared::args(),
+            help = tr!("help" => "Arguments for wineserver")
+        )]
         args: Vec<OsString>,
     },
 
-    /// Run the bundled winetricks on the Wine prefix with the bundled Wine,
-    /// e.g. lsu winetricks list-installed
+    #[command(about = tr!("help" => "Run the bundled winetricks on the Wine prefix with the bundled Wine, e.g. lsu winetricks list-installed"))]
     Winetricks {
-        /// Arguments for winetricks
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            value_name = shared::args(),
+            help = tr!("help" => "Arguments for winetricks")
+        )]
         args: Vec<OsString>,
     },
 
-    /// Repair parts of an install
+    #[command(about = tr!("help" => "Repair parts of an install"))]
     Fix {
         #[command(subcommand)]
         command: Fix,
     },
 
-    /// Make Wine use hidraw instead of SDL for a USB device. The change
-    /// takes effect when wineserver next starts. With NO_RESTART=1 a running
-    /// wineserver is not restarted.
+    #[command(about = tr!("help" => "Make Wine use hidraw instead of SDL for a USB device. The change takes effect when wineserver next starts. With NO_RESTART=1 a running wineserver is not restarted"))]
     Hidraw {
         #[command(subcommand)]
         command: Hidraw,
     },
 
-    /// Update lsu to the latest release
+    #[command(about = tr!("help" => "Update lsu to the latest release"))]
     SelfUpdate {
-        /// Check for a newer release without installing it
-        #[arg(long)]
+        #[arg(long, help = tr!("help" => "Check for a newer release without installing it"))]
         check: bool,
     },
 
     #[command(hide = true)]
     WinehubManager,
 
-    /// Helper commands for plugins
+    #[command(about = tr!("help" => "Helper commands for plugins"))]
     Helper {
         #[command(subcommand)]
         helper: Helper,
@@ -144,111 +190,120 @@ enum Command {
 
 #[derive(Subcommand)]
 enum Plugin {
-    /// List available and installed plugins
+    #[command(about = tr!("help" => "List available and installed plugins"))]
     List,
 
-    /// Download a plugin and run its install step
+    #[command(about = tr!("help" => "Download a plugin and run its install step"))]
     Add {
-        /// Plugin id from `lsu plugin list`, or a plugin source: a git URL
-        /// (optionally with #branch-or-tag), the URL or path of a .tar.gz,
-        /// .tar.xz or .zip archive, or the path of a directory
+        #[arg(
+            value_name = shared::plugin(),
+            help = tr!("help" => "Plugin id from `lsu plugin list`, or a plugin source: a git URL (optionally with #branch-or-tag), the URL or path of a .tar.gz, .tar.xz or .zip archive, or the path of a directory")
+        )]
         plugin: String,
 
-        /// Symlink the directory instead of copying it. Edits take effect
-        /// without an update.
-        #[arg(long)]
+        #[arg(long, help = tr!("help" => "Symlink the directory instead of copying it. Edits take effect without an update"))]
         link: bool,
 
-        /// Add a source that is not in the plugin list without confirmation
-        #[arg(long, short)]
+        #[arg(long, short, help = tr!("help" => "Add a source that is not in the plugin list without confirmation"))]
         yes: bool,
     },
 
-    /// Update installed plugins: download them again and rerun their install step
+    #[command(about = tr!("help" => "Update installed plugins: download them again and rerun their install step"))]
     Update {
-        /// Plugin ids. Default: all installed plugins. id#ref switches a
-        /// plugin from a git repository to that branch or tag.
+        #[arg(
+            // Stands for the ids of plugins in a usage line, as in lsu plugin update [PLUGINS]...
+            value_name = tr!("value name" => "PLUGINS"),
+            help = tr!("help" => "Plugin ids. Default: all installed plugins. id#ref switches a plugin from a git repository to that branch or tag")
+        )]
         plugins: Vec<String>,
     },
 
-    /// Run a plugin's remove step, then remove the plugin. The plugins that
-    /// depend on it are removed first.
+    #[command(about = tr!("help" => "Run a plugin's remove step, then remove the plugin. The plugins that depend on it are removed first"))]
     Remove {
-        /// Plugin id
+        #[arg(value_name = shared::plugin(), help = tr!("help" => "Plugin id"))]
         plugin: String,
 
-        /// Remove the plugin even if its remove step fails
-        #[arg(long)]
+        #[arg(long, help = tr!("help" => "Remove the plugin even if its remove step fails"))]
         force: bool,
 
-        /// Remove the plugins that depend on it too without confirmation
-        #[arg(long, short)]
+        #[arg(long, short, help = tr!("help" => "Remove the plugins that depend on it too without confirmation"))]
         yes: bool,
     },
 }
 
 #[derive(Subcommand)]
 enum App {
-    /// List app names, one per line
+    #[command(about = tr!("help" => "List app names, one per line"))]
     List,
 
-    /// Start an app with winehub, like `lsu run`
+    #[command(about = tr!("help" => "Start an app with winehub, like `lsu run`"))]
     Run {
-        /// A name from `lsu app list`, or the start of one. Case is ignored.
+        #[arg(
+            // Stands for the name of an app in a usage line, as in lsu app run <NAME>.
+            value_name = tr!("value name" => "NAME"),
+            help = tr!("help" => "A name from `lsu app list`, or the start of one. Case is ignored")
+        )]
         name: String,
 
-        /// Extra arguments, added after the ones stored in the shortcut
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            value_name = shared::args(),
+            help = tr!("help" => "Extra arguments, added after the ones stored in the shortcut")
+        )]
         args: Vec<OsString>,
     },
 }
 
 #[derive(Subcommand)]
 enum Hidraw {
-    /// Add a device, e.g. lsu hidraw add 0x1209 0xffb0
+    #[command(about = tr!("help" => "Add a device, e.g. lsu hidraw add 0x1209 0xffb0"))]
     Add {
-        /// Vendor ID, 4 hex digits with or without 0x (see lsusb)
+        #[arg(help = shared::vid())]
         vid: String,
-        /// Product ID
+        #[arg(help = shared::pid())]
         pid: String,
     },
-    /// Remove a device
+    #[command(about = tr!("help" => "Remove a device"))]
     Remove {
-        /// Vendor ID, 4 hex digits with or without 0x (see lsusb)
+        #[arg(help = shared::vid())]
         vid: String,
-        /// Product ID
+        #[arg(help = shared::pid())]
         pid: String,
     },
 }
 
 #[derive(Subcommand)]
 enum Helper {
-    /// Print the install's paths as shell assignments, for running a plugin manually
+    #[command(about = tr!("help" => "Print the install's paths as shell assignments, for running a plugin manually"))]
     Env,
-    /// Print the directory of a dependency of the calling plugin, at the
-    /// version given in plugin.toml
+    #[command(about = tr!("help" => "Print the directory of a dependency of the calling plugin, at the version given in plugin.toml"))]
     Dep {
-        /// Dependency id
+        #[arg(
+            // Stands for the id of a dependency in a usage line, as in lsu helper dep <ID>.
+            value_name = tr!("value name" => "ID"),
+            help = tr!("help" => "Dependency id")
+        )]
         id: String,
-        /// Path inside the calling plugin. Required when run manually or
-        /// from a library loaded by another plugin.
-        #[arg(long, value_name = "PATH")]
+        #[arg(
+            long,
+            // Stands for a path given to an option, as in --from <PATH>.
+            value_name = tr!("value name" => "PATH"),
+            help = tr!("help" => "Path inside the calling plugin. Required when run manually or from a library loaded by another plugin")
+        )]
         from: Option<PathBuf>,
     },
 }
 
 #[derive(Subcommand)]
 enum Fix {
-    /// Write launchers for new shortcuts and update all launchers of this
-    /// install to use the bundled Wine
+    #[command(about = tr!("help" => "Write launchers for new shortcuts and update all launchers of this install to use the bundled Wine"))]
     Launchers {
-        /// Patch only newly written launchers
-        #[arg(long)]
+        #[arg(long, help = tr!("help" => "Patch only newly written launchers"))]
         new: bool,
     },
 
-    /// Move the install in ~/linux-simracing-utils, or in --target-dir, to
-    /// the XDG directories
+    #[command(about = tr!("help" => "Move the install in ~/linux-simracing-utils, or in --target-dir, to the XDG directories"))]
     Migrate,
 }
 
@@ -296,7 +351,7 @@ fn flag(name: &str) -> bool {
 
 fn main() -> ExitCode {
     lsu_core::i18n::init();
-    let args = Args::parse();
+    let args: Args = help::parse();
     let frontend = cli::Cli::new();
     let ui: &dyn Frontend = &frontend;
     let target_dir = args.target_dir;
@@ -419,7 +474,26 @@ mod tests {
     // Under another name, so that extraction leaves the sentences of the tests out.
     use lsu_core::tr as translate;
 
-    use super::app_names;
+    use super::{app_names, Args};
+
+    /// The English help of every command, one file each.
+    const HELP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/fixtures/help");
+
+    #[test]
+    fn the_english_help_is_unchanged() {
+        let command = lsu_core::help::command::<Args>();
+        lsu_core::help::testing::assert_snapshots(&command, HELP.as_ref());
+    }
+
+    #[test]
+    fn every_help_text_is_translated() {
+        let found = pseudo::with(|| {
+            let command = lsu_core::help::command::<Args>();
+            // Vendor and product id keep the short names USB tools use.
+            lsu_core::help::testing::unmarked(&command, &["vid", "pid"])
+        });
+        assert_eq!(found, Vec::<String>::new());
+    }
 
     #[test]
     fn the_app_list_is_the_same_in_any_language() {

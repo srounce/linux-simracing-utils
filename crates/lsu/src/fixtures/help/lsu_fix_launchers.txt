@@ -1,0 +1,9 @@
+Write launchers for new shortcuts and update all launchers of this install to use the bundled Wine
+
+Usage: lsu fix launchers [OPTIONS]
+
+Options:
+      --new                  Patch only newly written launchers
+      --target-dir <DIR>     Use the portable install in DIR. Default: the XDG directories, or ~/linux-simracing-utils if only that contains an install [env: TARGET_DIR=]
+      --plugin-index <FILE>  Read the plugin list from FILE instead of downloading it [env: LSU_PLUGIN_INDEX=]
+  -h, --help                 Print help

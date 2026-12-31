@@ -11,6 +11,7 @@ pseudo = []
 
 [dependencies]
 anyhow = "1"
+clap = { version = "4", features = ["env"] }
 flate2 = "1"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }

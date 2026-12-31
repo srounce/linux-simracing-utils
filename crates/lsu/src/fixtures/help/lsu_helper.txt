@@ -1,0 +1,13 @@
+Helper commands for plugins
+
+Usage: lsu helper [OPTIONS] <COMMAND>
+
+Commands:
+  env   Print the install's paths as shell assignments, for running a plugin manually
+  dep   Print the directory of a dependency of the calling plugin, at the version given in plugin.toml
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --target-dir <DIR>     Use the portable install in DIR. Default: the XDG directories, or ~/linux-simracing-utils if only that contains an install [env: TARGET_DIR=]
+      --plugin-index <FILE>  Read the plugin list from FILE instead of downloading it [env: LSU_PLUGIN_INDEX=]
+  -h, --help                 Print help

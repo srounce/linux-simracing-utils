@@ -24,7 +24,7 @@ use lsu_core::frontend::{is_cancel, Level, Question};
 use lsu_core::i18n::Picker;
 use lsu_core::plugins::Row;
 use lsu_core::stop::Stop;
-use lsu_core::tr;
+use lsu_core::{help, tr};
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::bridge::{Answer, Bridge, Event, Kind, Prompt, Replies, Sink};
@@ -39,20 +39,18 @@ const ACTIVITY_PAGE: i32 = 4;
 /// How many of the job's last messages a question with no detail repeats.
 const CONTEXT_LINES: usize = 4;
 
+// Help texts are `tr!` calls, not doc comments, so that they are translated.
 #[derive(Parser)]
 #[command(
     name = "lsu-gui",
     version,
-    about = "Graphical interface to lsu, the sim racing utilities for Linux"
+    about = tr!("help" => "Graphical interface to lsu, the sim racing utilities for Linux")
 )]
 struct Args {
-    /// Use the portable install in DIR. Default: the XDG directories, or
-    /// ~/linux-simracing-utils if only that contains an install.
-    #[arg(long, env = "TARGET_DIR", value_name = "DIR")]
+    #[arg(long, env = "TARGET_DIR", value_name = help::dir(), help = help::target_dir())]
     target_dir: Option<PathBuf>,
 
-    /// Read the plugin list from this file instead of downloading it
-    #[arg(long, env = "LSU_PLUGIN_INDEX", value_name = "FILE")]
+    #[arg(long, env = "LSU_PLUGIN_INDEX", value_name = help::file(), help = help::plugin_index())]
     plugin_index: Option<PathBuf>,
 }
 
@@ -876,7 +874,7 @@ fn show_test_dialog() {
 
 fn main() -> ExitCode {
     lsu_core::i18n::init();
-    let args = Args::parse();
+    let args: Args = help::parse();
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

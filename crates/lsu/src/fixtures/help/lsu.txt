@@ -1,0 +1,24 @@
+Sim racing utilities for Linux
+
+Usage: lsu [OPTIONS] <COMMAND>
+
+Commands:
+  install      Install or update Wine, the Wine prefix and Winecarte, then update the installed plugins. Programs are added with `lsu plugin add`
+  plugin       Manage plugins. Each plugin installs one program
+  do           Run a plugin action, or list the plugin's actions if none is given
+  run          Run a Windows program in the Wine prefix with winehub. Used by desktop launchers
+  app          List and start apps (programs with a shortcut in the Wine prefix)
+  wine         Run the bundled Wine in the Wine prefix, without winehub, e.g. lsu wine winecfg
+  wineserver   Run the bundled wineserver for the Wine prefix, e.g. lsu wineserver -k to stop all programs in the Wine prefix
+  winetricks   Run the bundled winetricks on the Wine prefix with the bundled Wine, e.g. lsu winetricks list-installed
+  fix          Repair parts of an install
+  hidraw       Make Wine use hidraw instead of SDL for a USB device. The change takes effect when wineserver next starts. With NO_RESTART=1 a running wineserver is not restarted
+  self-update  Update lsu to the latest release
+  helper       Helper commands for plugins
+  help         Print this message or the help of the given subcommand(s)
+
+Options:
+      --target-dir <DIR>     Use the portable install in DIR. Default: the XDG directories, or ~/linux-simracing-utils if only that contains an install [env: TARGET_DIR=]
+      --plugin-index <FILE>  Read the plugin list from FILE instead of downloading it [env: LSU_PLUGIN_INDEX=]
+  -h, --help                 Print help
+  -V, --version              Print version

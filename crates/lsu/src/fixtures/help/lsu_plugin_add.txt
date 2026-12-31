@@ -1,0 +1,13 @@
+Download a plugin and run its install step
+
+Usage: lsu plugin add [OPTIONS] <PLUGIN>
+
+Arguments:
+  <PLUGIN>  Plugin id from `lsu plugin list`, or a plugin source: a git URL (optionally with #branch-or-tag), the URL or path of a .tar.gz, .tar.xz or .zip archive, or the path of a directory
+
+Options:
+      --link                 Symlink the directory instead of copying it. Edits take effect without an update
+      --target-dir <DIR>     Use the portable install in DIR. Default: the XDG directories, or ~/linux-simracing-utils if only that contains an install [env: TARGET_DIR=]
+      --plugin-index <FILE>  Read the plugin list from FILE instead of downloading it [env: LSU_PLUGIN_INDEX=]
+  -y, --yes                  Add a source that is not in the plugin list without confirmation
+  -h, --help                 Print help

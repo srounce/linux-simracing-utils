@@ -24,6 +24,8 @@ A user whose locale is `de_AT` gets `de_AT.po` if it exists, otherwise `de.po`.
 - `msgctxt "language name"`, `msgid "English"`: the name of your language in that language, such as `Deutsch`. `lsu-tui` and `lsu-gui` list the language under this name.
 - `msgctxt "answer letter"`, `msgid "y"` and `msgid "n"`: the keys that answer yes and no to a question, shown in hints such as `[y/N]`. One lowercase letter each. `y` and `n` always work as well.
 - `msgctxt "select letter"`, `msgid "a"` and `msgid "n"`: the keys that select every item or no item of a list in `lsu`. One lowercase letter each. `a` and `n` always work as well.
+- `msgctxt "help"`: the text of `--help`. The program adds a colon after the headings `Commands`, `Arguments` and `Options`.
+- `msgctxt "value name"`: the word that stands for a value in a usage line, such as `DIR` in `--target-dir <DIR>`. Write it in capitals and without spaces. Where a help text names the value, as in `Use the portable install in DIR`, use the same word there.
 
 ## Trying a file without building
 
@@ -41,7 +43,8 @@ The file replaces the compiled-in translation of that language. The two are not 
 
 - Text that comes from plugins.
 - What other programs read: settings files, launcher commands and the names of the Wine channels.
-- The output of `--help`, for now.
+- In the output of `--help`: the names of commands, options and environment variables, `[OPTIONS]` in a usage line, and the line and the help of the `help` command.
+- The error for a command line that cannot be read, such as `error: unexpected argument`, and the word `Usage:` under it.
 
 ## Updating the template
 
