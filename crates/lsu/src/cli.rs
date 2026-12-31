@@ -136,7 +136,7 @@ impl Frontend for Cli {
                 "" => return Ok(default),
                 "y" => return Ok(true),
                 "n" => return Ok(false),
-                _ => println!("Please enter y or n."),
+                _ => println!("Enter y or n."),
             }
         }
     }
@@ -161,7 +161,7 @@ impl Frontend for Cli {
             }
             match reply.parse::<usize>() {
                 Ok(n) if (1..=options.len()).contains(&n) => return Ok(n - 1),
-                _ => println!("Please enter a number from 1 to {}.", options.len()),
+                _ => println!("Enter a number from 1 to {}.", options.len()),
             }
         }
     }
@@ -216,7 +216,7 @@ impl Frontend for Cli {
                             _ => self.message(
                                 Level::Warn,
                                 &format!(
-                                    "Ignoring '{choice}', pick a number from 1 to {}.",
+                                    "Ignoring '{choice}': not a number from 1 to {}.",
                                     items.len()
                                 ),
                             ),

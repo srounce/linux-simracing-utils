@@ -31,7 +31,7 @@ fn target_version(stop: &Stop) -> Option<String> {
 }
 
 pub fn check(ctx: &Ctx) -> Result<()> {
-    ctx.info("Checking for existing Winecarte installation...");
+    ctx.info("Checking for Winecarte...");
 
     let installed = installed_version(ctx);
     let target = target_version(&ctx.stop);
@@ -39,14 +39,12 @@ pub fn check(ctx: &Ctx) -> Result<()> {
 
     match (&installed, &target) {
         (Some(installed), Some(target)) if installed == target => {
-            ctx.success(format!(
-                "Winecarte {installed} is installed and up to date."
-            ));
+            ctx.success(format!("Winecarte {installed} is up to date."));
             return Ok(());
         }
         (Some(installed), None) => {
             ctx.warn(format!(
-                "Unable to determine the latest Winecarte release, keeping {installed}."
+                "Could not find the latest Winecarte release, keeping {installed}."
             ));
             return Ok(());
         }
@@ -61,7 +59,7 @@ pub fn check(ctx: &Ctx) -> Result<()> {
     });
 
     let Some(target) = target else {
-        ctx.warn("Unable to determine which Winecarte release to install, skipping.");
+        ctx.warn("Could not find a Winecarte release to install, skipping.");
         return Ok(());
     };
     let Some(asset_url) = net::github_release_asset_url(REPO, &target, &ctx.stop) else {
@@ -75,7 +73,7 @@ pub fn check(ctx: &Ctx) -> Result<()> {
     let workdir = tempfile::tempdir_in(&ctx.tmp)?;
     let archive = workdir.path().join("winecarte.tar.gz");
     net::download(&asset_url, &archive, &ctx.stop)
-        .with_context(|| format!("Failed to download Winecarte {target}"))?;
+        .with_context(|| format!("downloading Winecarte {target}"))?;
     net::extract_stripped(&archive, Compression::Gzip, &ctx.layout.bin, &ctx.stop)?;
 
     fs::write(
@@ -84,7 +82,7 @@ pub fn check(ctx: &Ctx) -> Result<()> {
     )?;
 
     ctx.success(format!(
-        "Winecarte {target} successfully {}.",
+        "Winecarte {target} {}.",
         if updating { "updated" } else { "installed" }
     ));
     Ok(())

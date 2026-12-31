@@ -83,7 +83,7 @@ const SERVICES: Duration = Duration::from_secs(90);
 fn wait_for_wineserver(ctx: &Ctx) {
     if !wait(ctx, SERVICES) && !ctx.stopped() {
         ctx.warn(
-            "Programs are still running in the Wine prefix, continuing without waiting for them.",
+            "Programs are still running in the Wine prefix. Continuing without waiting for them.",
         );
     }
 }
@@ -139,7 +139,7 @@ fn boot(ctx: &Ctx) -> Result<()> {
     )?;
     if !status.success() {
         bail!(
-            "Creating the prefix failed, see {}",
+            "Cannot create the Wine prefix. See {}.",
             ctx.layout.prefix_log().display()
         );
     }
@@ -149,7 +149,10 @@ fn boot(ctx: &Ctx) -> Result<()> {
 
 fn create(ctx: &Ctx) -> Result<()> {
     let pfx = &ctx.layout.pfx;
-    ctx.info(format!("Setting up prefix at {}...", pfx.display()));
+    ctx.info(format!(
+        "Setting up the Wine prefix at {}...",
+        pfx.display()
+    ));
     let new = !pfx.exists();
     fs::create_dir_all(pfx)?;
 
@@ -162,12 +165,12 @@ fn create(ctx: &Ctx) -> Result<()> {
     }
     booted?;
 
-    ctx.success(format!("Prefix successfully created at {}", pfx.display()));
+    ctx.success(format!("Wine prefix created at {}.", pfx.display()));
     Ok(())
 }
 
 fn set_registry_entries(ctx: &Ctx) -> Result<()> {
-    ctx.info("Updating registry");
+    ctx.info("Updating registry...");
 
     for (key, name, kind, data) in REGISTRY {
         let log = prefix_log(ctx)?;
@@ -179,7 +182,7 @@ fn set_registry_entries(ctx: &Ctx) -> Result<()> {
         )?;
         if !status.success() {
             bail!(
-                "Setting {key}\\{name} failed, see {}",
+                "Cannot set {key}\\{name}. See {}.",
                 ctx.layout.prefix_log().display()
             );
         }
@@ -191,7 +194,7 @@ fn set_registry_entries(ctx: &Ctx) -> Result<()> {
     wait_for_wineserver(ctx);
     ctx.check()?;
 
-    ctx.info("Registry entries updated successfully");
+    ctx.info("Registry updated.");
     Ok(())
 }
 

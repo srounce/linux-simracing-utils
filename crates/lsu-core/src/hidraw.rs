@@ -116,11 +116,11 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
     let present = has_entry(&entries, &entry);
     match action {
         Action::Add if present => {
-            ctx.info(format!("{entry} already in {VALUE}, nothing to do"));
+            ctx.info(format!("{entry} is already in {VALUE}, nothing to do."));
             return Ok(());
         }
         Action::Remove if !present => {
-            ctx.info(format!("{entry} not in {VALUE}, nothing to do"));
+            ctx.info(format!("{entry} is not in {VALUE}, nothing to do."));
             return Ok(());
         }
         Action::Add => entries.push(entry.clone()),
@@ -174,13 +174,10 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
     }
 
     let verb = match action {
-        Action::Add => "added",
-        Action::Remove => "removed",
+        Action::Add => "Added",
+        Action::Remove => "Removed",
     };
-    ctx.success(format!(
-        "{verb} {entry} (list now has {} entries)",
-        entries.len()
-    ));
+    ctx.success(format!("{verb} {entry} ({} in the list).", entries.len()));
 
     // A server started here can be stopped freely. One that was already
     // running has the user's programs in it.
@@ -191,7 +188,7 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
         Ok(false)
     } else {
         let question = format!(
-            "The wineserver for {} is running. Restarting it now will terminate every program running in it. Restart wineserver?",
+            "wineserver is running for {}. Restarting it closes every program in that Wine prefix. Restart wineserver?",
             pfx.display()
         );
         ctx.ui.confirm(Question::new(&question), false)
@@ -200,10 +197,10 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
     // The change is already made, so a cancel still says how to apply it.
     if asked == Ok(true) {
         let _ = ctx.status(ctx.wineserver().arg("-k"));
-        ctx.info("wineserver stopped, the change applies on next start");
+        ctx.info("wineserver stopped. The change applies when it next starts.");
     } else {
         ctx.info(format!(
-            "the change will not take effect until wineserver is restarted:\n  WINEPREFIX=\"{}\" \"{}\" -k",
+            "The change applies once wineserver is restarted:\n  WINEPREFIX=\"{}\" \"{}\" -k",
             pfx.display(),
             ctx.layout.bin.join("wineserver").display()
         ));

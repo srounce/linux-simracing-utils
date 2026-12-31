@@ -86,7 +86,7 @@ impl PluginSource {
         if let Some(url) = spec.strip_prefix("git+") {
             let (url, reference) = split_reference(url);
             if url.is_empty() {
-                bail!("'{spec}' names no repository");
+                bail!("'{spec}' has no repository");
             }
             return Ok(Self {
                 location: Location::Git {
@@ -183,7 +183,7 @@ impl PluginSource {
     /// effect without fetching again.
     pub fn fetch(&self, ctx: &Ctx, dest: &Path, link: bool) -> Result<()> {
         if link && !matches!(self.location, Location::Dir(_)) {
-            bail!("only a folder can be linked");
+            bail!("only a directory can be linked");
         }
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
@@ -192,7 +192,7 @@ impl PluginSource {
         match &self.location {
             Location::Dir(path) => {
                 if !path.is_dir() {
-                    bail!("{} is not a folder", path.display());
+                    bail!("{} is not a directory", path.display());
                 }
                 if link {
                     symlink(path, dest).with_context(|| format!("linking {}", path.display()))
@@ -211,7 +211,7 @@ impl PluginSource {
 
     fn clone_into(&self, ctx: &Ctx, url: &str, dest: &Path) -> Result<()> {
         let Some(git) = which_in("git", &ctx.path_env()) else {
-            bail!("git is not installed, and it is needed to fetch {url}. Install git and run this again.");
+            bail!("git is needed to fetch {url} but is not installed. Install git and try again.");
         };
         let mut clone = ctx.cmd(git);
         clone.args(["clone", "--quiet", "--depth", "1"]);

@@ -25,17 +25,8 @@ pub struct Options {
 }
 
 const POSTINSTALL_NOTE: &str = "
----------------------------------------------
-
-Winecarte injection is now automatic!
-
-The winecarte-run tool is now optional, you can remove it from your launch options.
-
----------------------------------------------
-
-Not receiving telemetry after an update?
-
-Run this again in future to repair all desktop launcher entries in the prefix.
+Winecarte is injected automatically. winecarte-run is no longer needed in launch options.
+If telemetry stops after an update, run `lsu install` again to repair the desktop launchers.
 ";
 
 fn env(key: &str) -> Option<String> {
@@ -125,7 +116,7 @@ fn steps(opts: Options, ui: &dyn Frontend, cabextract_url: &str) -> Result<bool>
     ctx.info("Patching desktop launchers...");
     launchers::update(&ctx, false);
     ctx.check()?;
-    ctx.info("Desktop launchers successfully patched.");
+    ctx.info("Desktop launchers patched.");
     // Only once no launcher names them any more.
     scripts::remove_retired(&ctx.layout);
     plugins.fixup()?;

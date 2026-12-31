@@ -53,7 +53,7 @@ for program in "${programs[@]}"; do
     echo "lsu-gui cannot start on this system and was not installed: ${reason#"${bindir}/lsu-gui: "}" >&2
     continue
   fi
-  echo "Installed ${bindir}/${program}"
+  echo "Installed ${bindir}/${program}."
 done
 
 case ":${PATH}:" in

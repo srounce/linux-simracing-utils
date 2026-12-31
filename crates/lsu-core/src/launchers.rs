@@ -313,7 +313,7 @@ fn patch_launcher(ctx: &Ctx, path: &Path) -> bool {
         Some(new) => new != text && fs::write(path, &new).is_ok(),
         None => {
             ctx.warn(format!(
-                "Unable to read what {} starts, leaving it as it is.",
+                "Could not read the Exec line of {}, leaving it unchanged.",
                 path.display()
             ));
             false
@@ -479,7 +479,7 @@ fn generate(ctx: &Ctx) -> (bool, Vec<PathBuf>) {
             break;
         } else {
             ctx.warn(format!(
-                "Unable to write a launcher for {windows}, see {}",
+                "Could not write a launcher for {windows}. See {}.",
                 ctx.layout.install_log().display()
             ));
             failed = true;
@@ -515,7 +515,7 @@ fn refresh_desktop_database(ctx: &Ctx) {
         }
     }
     if !any {
-        ctx.warn("Unsure how to refresh your desktop launcher cache, please do it manually.");
+        ctx.warn("No tool found to refresh the desktop launcher cache. Refresh it manually.");
     }
 }
 

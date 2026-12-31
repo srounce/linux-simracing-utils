@@ -947,7 +947,7 @@ mod tests {
             name: "Pit House".into(),
         };
         let err = run_action(gone, &env, &Quiet::default()).unwrap_err();
-        assert!(err.to_string().contains("No app is named Pit House"));
+        assert!(err.to_string().contains("No app named 'Pit House'"));
     }
 
     #[test]
