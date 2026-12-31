@@ -46,8 +46,7 @@ struct Args {
     #[arg(long, env = "TARGET_DIR", value_name = "DIR")]
     target_dir: Option<PathBuf>,
 
-    /// Read the list of published plugins from this file instead of
-    /// fetching it, for working on the list
+    /// Read the plugin index from this file instead of fetching it
     #[arg(long, env = "LSU_PLUGIN_INDEX", value_name = "FILE")]
     plugin_index: Option<PathBuf>,
 }
@@ -293,7 +292,7 @@ impl App {
             Prompt::decide(question, "Stop and quit")
         } else {
             let title = format!("Stop \"{}\"?", ui.get_job_title());
-            let question = Question::new(&title).detail("What it has done so far stays.");
+            let question = Question::new(&title).detail("Changes already made are kept.");
             Prompt::decide(question, "Stop")
         };
         self.prompt(ui, prompt, "");
@@ -330,7 +329,7 @@ impl App {
             if facts.lsu {
                 ""
             } else {
-                "The lsu program was not found next to lsu-gui or on PATH. Installing, plugins and launcher repair need it, because launchers and plugins call it."
+                "lsu was not found next to lsu-gui or on PATH. Install, plugins and launcher repair need it."
             }
             .into(),
         );
@@ -506,13 +505,13 @@ impl Finish {
             Ok(Ok(Some(false))) => (
                 3,
                 Level::Warn,
-                "Finished, but something in it failed. See above.".to_owned(),
+                "Finished with errors. See above.".to_owned(),
             ),
             Ok(Ok(None)) => (5, Level::Info, "Nothing was done.".to_owned()),
             Ok(Err(err)) if is_cancel(err) && stopped => (7, Level::Info, "Stopped.".to_owned()),
             Ok(Err(err)) if is_cancel(err) => (6, Level::Info, "Cancelled.".to_owned()),
             Ok(Err(err)) => (4, Level::Error, format!("{err:#}")),
-            Err(_) => (4, Level::Error, "The job crashed.".to_owned()),
+            Err(_) => (4, Level::Error, "The job crashed. See above.".to_owned()),
         };
         Self {
             state,

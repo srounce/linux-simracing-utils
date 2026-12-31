@@ -77,24 +77,24 @@ impl Action {
         match self {
             Action::Install => "Install or update".to_owned(),
             Action::PluginAdd { name } => format!("Add {}", id(name)),
-            Action::PluginAddSource { .. } => "Add a plugin from a source".to_owned(),
+            Action::PluginAddSource { .. } => "Add a plugin from URL or path".to_owned(),
             Action::PluginUpdate { name: Some(name) } => format!("Update {}", id(name)),
             Action::PluginUpdate { name: None } => "Update all plugins".to_owned(),
             Action::PluginMove { base, .. } => {
-                format!("Move {} to another branch or tag", id(base))
+                format!("Switch {} to another branch or tag", id(base))
             }
             Action::PluginRemove { label, .. } => format!("Remove {label}"),
-            Action::PluginDo { name, action, .. } => format!("{} {action}", id(name)),
+            Action::PluginDo { name, action, .. } => format!("{}: {action}", id(name)),
             Action::AppStart { name } => format!("Start {name}"),
             Action::WineProgram(args) => format!("Start {}", args.join(" ")),
             Action::WineCommand => "Run a Wine program".to_owned(),
             Action::StopWineserver { .. } => "Stop the wineserver".to_owned(),
-            Action::HidrawList => "Hidraw devices".to_owned(),
+            Action::HidrawList => "List hidraw devices".to_owned(),
             Action::HidrawAdd { .. } => "Add a hidraw device".to_owned(),
             Action::HidrawRemove => "Remove a hidraw device".to_owned(),
             Action::FixLaunchers => "Repair desktop launchers".to_owned(),
-            Action::Migrate => "Move the install into the XDG directories".to_owned(),
-            Action::SelfUpdate { check: true } => "Check for a newer lsu".to_owned(),
+            Action::Migrate => "Migrate to the XDG directories".to_owned(),
+            Action::SelfUpdate { check: true } => "Check for updates".to_owned(),
             Action::SelfUpdate { check: false } => "Update lsu".to_owned(),
         }
     }
@@ -198,12 +198,12 @@ pub fn question(action: &Action) -> Option<Prompt> {
     Some(match action {
         Action::PluginAddSource { source: None, .. } => input(
             "Plugin source",
-            "A git URL (with #branch-or-tag if wanted), the URL or path of a .tar.gz, .tar.xz or .zip, or the path of a folder.",
+            "A git URL (optionally with #branch or #tag), a URL or path to a .tar.gz, .tar.xz or .zip, or a path to a directory.",
             "",
         ),
         Action::PluginAddSource { link: None, .. } => Prompt::new(
-            Question::new("Link the folder instead of copying it?")
-                .detail("Edits to a linked folder take effect without an update."),
+            Question::new("Link the directory instead of copying it?")
+                .detail("Edits to a linked directory take effect without an update."),
             bridge::Kind::Confirm {
                 yes: "Link".to_owned(),
                 no: "Copy".to_owned(),
@@ -212,21 +212,21 @@ pub fn question(action: &Action) -> Option<Prompt> {
         ),
         Action::PluginMove {
             reference: None, ..
-        } => input("Branch or tag to move to", "", ""),
+        } => input("Branch or tag to switch to", "", ""),
         Action::PluginRemove {
             label,
             confirmed: false,
             ..
         } => Prompt::decide(
             Question::new(&format!("Remove {label}?")).detail(
-                "Its remove step runs first, then the plugin is deleted. Plugins installed only because it needed them go too.",
+                "Runs the plugin's remove step, then removes its files. Dependencies nothing else needs are removed too.",
             ),
             "Remove",
         ),
         Action::PluginDo {
             action, args: None, ..
         } => input(&format!("Arguments for {action}"), "", ""),
-        Action::WineCommand => input("Wine command line", "For example notepad or control.", ""),
+        Action::WineCommand => input("Wine command line", "e.g. notepad or control", ""),
         Action::StopWineserver { confirmed: false } => Prompt::decide(
             Question::new("Stop the wineserver?")
                 .detail("This ends every program running in the prefix."),
@@ -234,10 +234,10 @@ pub fn question(action: &Action) -> Option<Prompt> {
         ),
         Action::HidrawAdd { vid: None, .. } => input(
             "Vendor ID",
-            "4 hex digits as lsusb shows them, for example 1209.",
+            "4 hex digits as lsusb shows them, e.g. 1209",
             "",
         ),
-        Action::HidrawAdd { pid: None, .. } => input("Product ID", "For example ffb0.", ""),
+        Action::HidrawAdd { pid: None, .. } => input("Product ID", "e.g. ffb0", ""),
         _ => return None,
     })
 }
@@ -345,12 +345,12 @@ fn remove(ui: &impl Ask, label: &str, run: impl Fn(bool) -> Result<bool>) -> Out
     // Without the advice to pass a command line flag.
     let text = format!("{err:#}").replace(&needs.to_string(), &needs.why);
     ui.message(Level::Error, &text);
-    let question = format!("Delete {label} anyway?");
+    let question = format!("Remove {label} anyway?");
     let detail = format!(
-        "{}\nWhat it installed in the Wine prefix may stay behind.",
+        "{}\nFiles it installed in the Wine prefix may be left behind.",
         needs.why
     );
-    if ui.decide(Question::new(&question).warning(&detail), "Delete anyway") {
+    if ui.decide(Question::new(&question).warning(&detail), "Remove anyway") {
         run(true).map(Some)
     } else {
         // A stop answers the question too, and is not a failed remove.
@@ -365,10 +365,7 @@ fn start_wine(env: &Env, ui: &dyn Frontend, args: &[String]) -> Outcome {
     let log = run::spawn_detached(&layout, &args)?;
     ui.message(
         Level::Success,
-        &format!(
-            "Started. It runs on its own from here, and its output goes to {}",
-            log.display()
-        ),
+        &format!("Started. Output goes to {}", log.display()),
     );
     Ok(Some(true))
 }
@@ -380,11 +377,7 @@ fn start_app(env: &Env, ui: &dyn Frontend, name: &str) -> Outcome {
     let log = apps::start(&layout, app, &[])?;
     ui.message(
         Level::Success,
-        &format!(
-            "Started {}. It runs on its own from here, and its output goes to {}",
-            app.name,
-            log.display()
-        ),
+        &format!("Started {}. Output goes to {}", app.name, log.display()),
     );
     Ok(Some(true))
 }
@@ -403,7 +396,7 @@ fn hidraw_job(env: &Env, ui: &impl Ask, action: Action) -> Outcome {
         list_or_remove => {
             let devices = hidraw::list(ctx)?;
             if devices.is_empty() {
-                ui.message(Level::Info, "No device is read through hidraw.");
+                ui.message(Level::Info, "No hidraw devices.");
                 return Ok(Some(true));
             }
             if list_or_remove == Action::HidrawList {
@@ -563,7 +556,7 @@ pub fn facts(env: &Env) -> Facts {
     let Ok((layout, _)) = layout::resolve(env.target().as_deref()) else {
         return Facts {
             lsu: lsu.is_some(),
-            folder: "the install folder cannot be read".to_owned(),
+            folder: "the install directory cannot be read".to_owned(),
             ..Facts::default()
         };
     };
@@ -591,7 +584,7 @@ pub fn facts(env: &Env) -> Facts {
         folder: layout.target.display().to_string(),
         layout: match layout.kind {
             Kind::Xdg => "XDG directories",
-            Kind::Portable => "Portable, everything in one folder",
+            Kind::Portable => "Portable, everything in one directory",
         }
         .to_owned(),
         wine: version_file(&layout.wine_dir().join(".wine-version")).unwrap_or_else(missing),
@@ -747,7 +740,7 @@ mod tests {
         assert_eq!(runs, [false, true]);
         assert_eq!(
             *lock(&ui.asked),
-            ["Delete Demo anyway? [Delete anyway] Demo's remove step failed (exit 1). It stays installed.\nWhat it installed in the Wine prefix may stay behind."]
+            ["Remove Demo anyway? [Remove anyway] Demo's remove step failed (exit 1). It stays installed.\nFiles it installed in the Wine prefix may be left behind."]
         );
         // The log gets the failure without the advice to pass a flag.
         assert_eq!(

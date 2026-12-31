@@ -391,7 +391,7 @@ export component AppWindow inherits Window {
     property <string> job-result: root.stopping ? "Stopping..."
         : root.job-state == 1 ? "Running"
         : root.job-state == 2 ? "Done"
-        : root.job-state == 3 ? "Finished, with a failure"
+        : root.job-state == 3 ? "Finished with errors"
         : root.job-state == 4 ? "Failed"
         : root.job-state == 5 ? "Nothing was done"
         : root.job-state == 6 ? "Cancelled"
@@ -457,7 +457,7 @@ export component AppWindow inherits Window {
                     }
 
                     NavItem {
-                        text: "Activity";
+                        text: "Log";
                         current: root.page == 4;
                         clicked => {
                             root.page = 4;
@@ -482,7 +482,7 @@ export component AppWindow inherits Window {
                     }
 
                     Text {
-                        text: root.installed ? "Wine, the Wine prefix and Winecarte are set up. Programs are added on the Plugins page." : "Install sets up Wine, the Wine prefix and Winecarte. Programs are added afterwards on the Plugins page.";
+                        text: root.installed ? "Wine, the Wine prefix and Winecarte are installed. Add programs on the Plugins page." : "Installs Wine, the Wine prefix and Winecarte. Add programs afterwards on the Plugins page.";
                         color: Tones.muted;
                         wrap: word-wrap;
                     }
@@ -490,7 +490,7 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         spacing: 8px;
                         Field {
-                            name: "Folder";
+                            name: "Install directory";
                             value: root.folder;
                         }
 
@@ -524,7 +524,7 @@ export component AppWindow inherits Window {
                     }
 
                     GroupBox {
-                        title: "Details";
+                        title: "Install details";
                         VerticalLayout {
                             spacing: 6px;
                             for fact in root.details: Field {
@@ -546,7 +546,7 @@ export component AppWindow inherits Window {
                             spacing: 8px;
                             alignment: start;
                             Button {
-                                text: "Add from a source...";
+                                text: "Add from URL or path...";
                                 enabled: root.ready && root.has-lsu;
                                 clicked => {
                                     root.plugin-add-source();
@@ -590,7 +590,7 @@ export component AppWindow inherits Window {
                             }
 
                             Text {
-                                text: "Reading the plugin list and asking each plugin for its status...";
+                                text: "Loading plugins...";
                                 color: Tones.muted;
                                 vertical-alignment: top;
                             }
@@ -666,7 +666,7 @@ export component AppWindow inherits Window {
                         background: Palette.alternate-background;
                         border-radius: 6px;
                         if root.selected < 0: Text {
-                            text: "Pick a plugin to see what can be done with it.";
+                            text: "Select a plugin.";
                             color: Tones.muted;
                             wrap: word-wrap;
                             width: parent.width - 32px;
@@ -709,7 +709,7 @@ export component AppWindow inherits Window {
                                 }
                             }
                             if root.current.installed && !root.current.library: Button {
-                                text: "Move to another branch or tag...";
+                                text: "Switch branch or tag...";
                                 enabled: root.ready && root.has-lsu;
                                 clicked => {
                                     root.plugin-move(root.selected);
@@ -771,7 +771,7 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 12px;
                         Text {
-                            text: "The programs in the prefix. Each one starts with winehub and runs on its own.";
+                            text: "Programs in the Wine prefix, started through winehub.";
                             color: Tones.muted;
                             wrap: word-wrap;
                             horizontal-stretch: 1;
@@ -866,7 +866,7 @@ export component AppWindow inherits Window {
 
                                 Task {
                                     title: "Run a Wine program";
-                                    detail: "Asks for a command line and starts it with the bundled Wine.";
+                                    detail: "Runs a command with the bundled Wine.";
                                     button: "Run...";
                                     enabled: root.ready;
                                     run => {
@@ -891,9 +891,9 @@ export component AppWindow inherits Window {
                             VerticalLayout {
                                 spacing: 12px;
                                 Task {
-                                    title: "List";
-                                    detail: "The USB devices Wine reads through hidraw instead of SDL.";
-                                    button: "List";
+                                    title: "List devices";
+                                    detail: "Lists the USB devices Wine reads through hidraw instead of SDL.";
+                                    button: "Show";
                                     enabled: root.ready;
                                     run => {
                                         root.tool("hidraw-list");
@@ -902,7 +902,7 @@ export component AppWindow inherits Window {
 
                                 Task {
                                     title: "Add a device";
-                                    detail: "Asks for the vendor and product ID. Applies when the wineserver next starts.";
+                                    detail: "Adds a device by vendor and product ID. Takes effect when the wineserver next starts.";
                                     button: "Add...";
                                     enabled: root.ready;
                                     run => {
@@ -912,7 +912,7 @@ export component AppWindow inherits Window {
 
                                 Task {
                                     title: "Remove a device";
-                                    detail: "Picks one from the current list.";
+                                    detail: "Stops reading a device through hidraw.";
                                     button: "Remove...";
                                     enabled: root.ready;
                                     run => {
@@ -928,7 +928,7 @@ export component AppWindow inherits Window {
                                 spacing: 12px;
                                 Task {
                                     title: "Repair desktop launchers";
-                                    detail: "Writes launchers for new shortcuts and points every launcher for this install at its Wine.";
+                                    detail: "Creates missing launchers and updates the rest to use this install's Wine.";
                                     button: "Repair";
                                     enabled: root.ready && root.has-lsu;
                                     run => {
@@ -937,9 +937,9 @@ export component AppWindow inherits Window {
                                 }
 
                                 Task {
-                                    title: "Move the install into the XDG directories";
+                                    title: "Migrate to the XDG directories";
                                     detail: "For a portable install, when lsu is on PATH.";
-                                    button: "Move...";
+                                    button: "Migrate...";
                                     enabled: root.ready && root.has-lsu;
                                     run => {
                                         root.tool("migrate");
@@ -947,8 +947,8 @@ export component AppWindow inherits Window {
                                 }
 
                                 Task {
-                                    title: "Check for a newer lsu";
-                                    detail: "Compares this version with the newest release.";
+                                    title: "Check for updates";
+                                    detail: "Compares this version with the latest release.";
                                     button: "Check";
                                     enabled: !root.busy;
                                     run => {
@@ -958,7 +958,7 @@ export component AppWindow inherits Window {
 
                                 Task {
                                     title: "Update lsu";
-                                    detail: "Replaces lsu and lsu-tui with the newest release.";
+                                    detail: "Replaces lsu, lsu-tui and lsu-gui with the latest release.";
                                     button: "Update";
                                     enabled: !root.busy;
                                     run => {
@@ -977,7 +977,7 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 12px;
                         Text {
-                            text: root.job-state == 0 ? "Nothing has run yet" : root.job-title;
+                            text: root.job-state == 0 ? "No job has run yet" : root.job-title;
                             font-size: 18px;
                             font-weight: 600;
                             overflow: elide;
@@ -1046,7 +1046,7 @@ export component AppWindow inherits Window {
                                     }
 
                                     MenuItem {
-                                        title: "Select All";
+                                        title: "Select all";
                                         activated => {
                                             log-lines.select-all();
                                         }
@@ -1092,7 +1092,7 @@ export component AppWindow inherits Window {
                         alignment: start;
                         spacing: 12px;
                         CheckBox {
-                            text: "Follow new lines";
+                            text: "Auto-scroll";
                             checked <=> root.follow;
                         }
 
@@ -1146,7 +1146,7 @@ export component AppWindow inherits Window {
                 if root.job-state != 0 && root.page != 4: VerticalLayout {
                     alignment: center;
                     Button {
-                        text: "Show activity";
+                        text: "Show log";
                         clicked => {
                             root.page = 4;
                         }

@@ -27,7 +27,7 @@ const CONFIRM_HINTS: [(&str, &str); 6] = [
 ];
 
 const STOP_QUESTION: &str = "Stop this job?";
-const STOP_DETAIL: &str = "What it has done so far stays.";
+const STOP_DETAIL: &str = "Changes already made are kept.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogLine {
@@ -597,11 +597,11 @@ impl State {
             (Some(Prompt::Finished), _) => match self.result {
                 Some(true) => Line::from(vec![
                     Span::styled(theme::TICK, theme::bold(Role::Success)),
-                    Span::styled(" Finished.", theme::fg(Role::Success)),
+                    Span::styled(" Done.", theme::fg(Role::Success)),
                 ]),
                 Some(false) => Line::from(vec![
                     Span::styled(theme::CROSS, theme::fg(Role::Error)),
-                    Span::styled(" Finished, with failures.", theme::fg(Role::Error)),
+                    Span::styled(" Finished with errors.", theme::fg(Role::Error)),
                 ]),
                 None if self.stopped => quiet(theme::status(Status::Off), "Stopped."),
                 None => quiet(theme::status(Status::Off), "Finished."),
@@ -1323,7 +1323,7 @@ mod tests {
         let rows = screen(&mut state, 80, 16);
         let shown = text(&rows).join("\n");
         assert!(shown.contains("Stop this job?"), "{shown}");
-        assert!(shown.contains("What it has done so far stays."), "{shown}");
+        assert!(shown.contains("Changes already made are kept."), "{shown}");
         assert_eq!(state.stopping, Some(false));
         assert!(rows[15].contains("y yes") && rows[15].contains("esc cancel"));
         assert!(!rows[15].contains("s stop"));
@@ -1384,7 +1384,7 @@ mod tests {
         state.finish(Some(true));
         let rows = screen(&mut state, 80, 16);
         assert!(!text(&rows).join("\n").contains("Stop this job?"));
-        assert!(rows[14].contains("✓ Finished."));
+        assert!(rows[14].contains("✓ Done."));
         assert_eq!(answer(&mut state, KeyCode::Char('y')), None);
     }
 
@@ -1426,9 +1426,9 @@ mod tests {
     fn the_end_says_how_the_action_went() {
         let mut state = State::default();
         state.finish(Some(true));
-        assert!(screen(&mut state, 60, 6)[4].contains("✓ Finished."));
+        assert!(screen(&mut state, 60, 6)[4].contains("✓ Done."));
         state.finish(Some(false));
-        assert!(screen(&mut state, 60, 6)[4].contains("✗ Finished, with failures."));
+        assert!(screen(&mut state, 60, 6)[4].contains("✗ Finished with errors."));
         state.finish(None);
         assert!(screen(&mut state, 60, 6)[4].contains("○ Finished."));
         state.finish_stopped();
