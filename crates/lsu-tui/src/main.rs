@@ -41,16 +41,15 @@ const SPIN: Duration = Duration::from_millis(100);
 #[command(
     name = "lsu-tui",
     version,
-    about = "Full-screen interface to lsu, the sim racing utilities for Linux"
+    about = "Terminal interface to lsu, the sim racing utilities for Linux"
 )]
 struct Args {
-    /// Work on the portable install in this folder. The default is the XDG
+    /// Work on the portable install in this directory. The default is the XDG
     /// directories when lsu is on PATH, else ~/linux-simracing-utils
     #[arg(long, env = "TARGET_DIR", value_name = "DIR")]
     target_dir: Option<PathBuf>,
 
-    /// Read the list of published plugins from this file instead of
-    /// fetching it, for working on the list
+    /// Read the plugin index from this file instead of fetching it
     #[arg(long, env = "LSU_PLUGIN_INDEX", value_name = "FILE")]
     plugin_index: Option<PathBuf>,
 }
@@ -80,8 +79,7 @@ struct Tui {
 impl Tui {
     fn start(&mut self, action: Action) {
         if self.app.plugins == Plugins::Loading {
-            self.app
-                .set_notice("Still reading the plugin list. Try again in a moment.");
+            self.app.set_notice("The plugin list is still loading.");
             return;
         }
         let (title, changes_plugins) = (action.title(), action.changes_plugins());
@@ -144,17 +142,13 @@ impl Tui {
                 let (level, text) = match result {
                     _ if stopped => (Level::Info, "Stopped.".to_owned()),
                     Ok(Ok(Some(true))) => (Level::Success, "Done.".to_owned()),
-                    Ok(Ok(Some(false))) => (
-                        Level::Warn,
-                        "Finished, but something in it failed. See above.".to_owned(),
-                    ),
+                    Ok(Ok(Some(false))) => {
+                        (Level::Warn, "Finished with errors. See above.".to_owned())
+                    }
                     Ok(Ok(None)) => (Level::Info, "Nothing was done.".to_owned()),
                     Ok(Err(err)) if is_cancel(&err) => (Level::Info, "Cancelled.".to_owned()),
                     Ok(Err(err)) => (Level::Error, format!("{err:#}")),
-                    Err(_) => (
-                        Level::Error,
-                        "The action crashed. Its message is above.".to_owned(),
-                    ),
+                    Err(_) => (Level::Error, "The job crashed. See above.".to_owned()),
                 };
                 let worked = match level {
                     Level::Success => Some(true),
@@ -273,7 +267,7 @@ fn main() -> ExitCode {
     let (mut screen, capture) = match term::start() {
         Ok(started) => started,
         Err(err) => {
-            eprintln!("lsu-tui cannot take over the terminal: {err}. For scripts, use lsu.");
+            eprintln!("lsu-tui needs an interactive terminal: {err}. Use lsu in scripts.");
             return ExitCode::FAILURE;
         }
     };
@@ -377,7 +371,7 @@ mod tests {
         typed(&mut tui, "s");
         let asked = screen(&tui);
         assert!(asked.contains("Stop this job?"), "{asked}");
-        assert!(asked.contains("What it has done so far stays."), "{asked}");
+        assert!(asked.contains("Changes already made are kept."), "{asked}");
 
         typed(&mut tui, "n");
         assert!(!screen(&tui).contains("Stop this job?"));

@@ -68,22 +68,22 @@ impl Action {
         match self {
             Action::Install => "Install or update".to_owned(),
             Action::PluginAdd { name } => format!("Add {name}"),
-            Action::PluginAddSource => "Add a plugin from a source".to_owned(),
+            Action::PluginAddSource => "Add a plugin from URL or path".to_owned(),
             Action::PluginUpdate { name: Some(name) } => format!("Update {}", id(name)),
             Action::PluginUpdate { name: None } => "Update all plugins".to_owned(),
-            Action::PluginMove { base } => format!("Move {} to another branch or tag", id(base)),
+            Action::PluginMove { base } => format!("Switch {} to another branch or tag", id(base)),
             Action::PluginRemove { label, .. } => format!("Remove {label}"),
             Action::PluginDo { name, action, .. } => format!("{}: {action}", id(name)),
             Action::AppStart { name } => format!("Start {name}"),
             Action::WineProgram(args) => format!("Start {}", args.join(" ")),
             Action::WineCommand => "Run a Wine program".to_owned(),
             Action::StopWineserver => "Stop the wineserver".to_owned(),
-            Action::HidrawList => "Hidraw devices".to_owned(),
+            Action::HidrawList => "List hidraw devices".to_owned(),
             Action::HidrawAdd => "Add a hidraw device".to_owned(),
             Action::HidrawRemove => "Remove a hidraw device".to_owned(),
             Action::FixLaunchers => "Repair desktop launchers".to_owned(),
-            Action::Migrate => "Move the install into the XDG directories".to_owned(),
-            Action::SelfUpdate { check: true } => "Check for a newer lsu".to_owned(),
+            Action::Migrate => "Migrate to the XDG directories".to_owned(),
+            Action::SelfUpdate { check: true } => "Check for updates".to_owned(),
             Action::SelfUpdate { check: false } => "Update lsu".to_owned(),
         }
     }
@@ -224,10 +224,10 @@ enum PluginItem {
     Remove,
 }
 
-const NO_INSTALL: &str = "Nothing is installed yet. Choose Install on the home screen first.";
-const NO_LSU: &str = "The lsu program was not found next to lsu-tui or on PATH. \
-    Launchers and plugins call it, so this cannot run without it.";
-const NO_APPS: &str = "No apps yet. Add a program under Plugins on the home screen.";
+const NO_INSTALL: &str = "Nothing is installed yet. Choose Install on the Overview screen first.";
+const NO_LSU: &str = "lsu was not found next to lsu-tui or on PATH. \
+    Install, plugins and launcher repair need it.";
+const NO_APPS: &str = "No apps yet. Add a program under Plugins on the Overview screen.";
 
 fn tools() -> Vec<(Entry, Action)> {
     let tool = |label: &str, detail: &str, action: Action| (Entry::new(label, detail), action);
@@ -244,47 +244,47 @@ fn tools() -> Vec<(Entry, Action)> {
         ),
         tool(
             "Run a Wine program...",
-            "Starts a command line you type with the bundled Wine, without winehub.",
+            "Runs a command with the bundled Wine.",
             Action::WineCommand,
         ),
         tool(
-            "Stop the wineserver",
+            "Stop the wineserver...",
             "Ends every program running in the prefix.",
             Action::StopWineserver,
         ),
         tool(
             "List hidraw devices",
-            "The USB devices Wine reads through hidraw instead of SDL.",
+            "Lists the USB devices Wine reads through hidraw instead of SDL.",
             Action::HidrawList,
         ),
         tool(
             "Add a hidraw device...",
-            "Asks for a vendor and product ID, as lsusb shows them.",
+            "Adds a device by vendor and product ID. Takes effect when the wineserver next starts.",
             Action::HidrawAdd,
         ),
         tool(
             "Remove a hidraw device...",
-            "Picks one from the current list.",
+            "Stops reading a device through hidraw.",
             Action::HidrawRemove,
         ),
         tool(
             "Repair desktop launchers",
-            "Writes launchers for new shortcuts and points every launcher at this install.",
+            "Creates missing launchers and updates the rest to use this install's Wine.",
             Action::FixLaunchers,
         ),
         tool(
-            "Move the install into the XDG directories",
+            "Migrate to the XDG directories...",
             "For a portable install, when lsu is on PATH.",
             Action::Migrate,
         ),
         tool(
-            "Check for a newer lsu",
-            "Compares this version with the newest release.",
+            "Check for updates",
+            "Compares this version with the latest release.",
             Action::SelfUpdate { check: true },
         ),
         tool(
             "Update lsu",
-            "Replaces lsu and lsu-tui with the newest release.",
+            "Replaces lsu, lsu-tui and lsu-gui with the latest release.",
             Action::SelfUpdate { check: false },
         ),
     ]
@@ -312,7 +312,7 @@ fn plugin_items(row: &Row) -> Vec<(Entry, PluginItem)> {
     if !row.library {
         items.push((
             Entry::new(
-                "Move to another branch or tag...",
+                "Switch branch or tag...",
                 "For a plugin from a git repository.",
             ),
             PluginItem::Move,
@@ -321,7 +321,7 @@ fn plugin_items(row: &Row) -> Vec<(Entry, PluginItem)> {
     items.push((
         Entry::new(
             "Remove...",
-            "Runs the plugin's remove step, then deletes the plugin.",
+            "Runs the plugin's remove step, then removes its files.",
         ),
         PluginItem::Remove,
     ));
@@ -528,16 +528,16 @@ impl App {
             ),
             HomeItem::Details => Entry::new(
                 "Install details",
-                "Where the install lives and which lsu its launchers call.",
+                "Install paths, versions and environment.",
             ),
             HomeItem::Log => {
-                let mut entry = Entry::new("Last log", "What the last action printed.");
+                let mut entry = Entry::new("Last log", "What the last job printed.");
                 if !self.has_log {
-                    entry.off = Some("No action has run yet.".to_owned());
+                    entry.off = Some("No job has run yet.".to_owned());
                 }
                 entry
             }
-            HomeItem::Quit => Entry::new("Quit", "Leaves lsu-tui."),
+            HomeItem::Quit => Entry::new("Quit", ""),
         }
     }
 
@@ -630,7 +630,7 @@ impl App {
             KeyCode::Esc | KeyCode::Char('q') => return self.back(),
             KeyCode::Char('l') if self.has_log => return Some(Request::OpenLog),
             KeyCode::Char('l') => {
-                self.set_notice("No action has run yet.");
+                self.set_notice("No job has run yet.");
                 return None;
             }
             _ => {}
@@ -719,7 +719,7 @@ impl App {
     fn crumbs(&self) -> Vec<String> {
         let one = |text: &str| vec![text.to_owned()];
         match self.screen() {
-            Screen::Home => one("Home"),
+            Screen::Home => one("Overview"),
             Screen::Plugins => one("Plugins"),
             Screen::Plugin(row) if row.library => {
                 vec!["Plugins".to_owned(), format!("{} {}", row.id, row.label)]
@@ -741,7 +741,7 @@ impl App {
                 ("↑/↓", "move"),
                 ("enter", "open"),
                 ("a", "add"),
-                ("s", "add from a source"),
+                ("s", "add from URL or path"),
                 ("u", "update"),
                 ("U", "update all"),
                 ("r", "remove"),
@@ -840,17 +840,14 @@ impl App {
         let message = match &self.plugins {
             Plugins::Unloaded | Plugins::Loading => Some(vec![
                 Span::styled(format!("{} ", theme::spinner()), theme::fg(Role::Accent)),
-                Span::styled(
-                    "Loading the plugin list and asking each plugin for its status...",
-                    theme::fg(Role::Muted),
-                ),
+                Span::styled("Loading plugins...", theme::fg(Role::Muted)),
             ]),
             Plugins::Failed(why) => Some(vec![
                 Span::styled("✗ ", theme::fg(Role::Error)),
                 Span::styled(clean(why), theme::fg(Role::Error)),
             ]),
             Plugins::Loaded(rows) if rows.is_empty() => Some(vec![Span::styled(
-                "No plugins are known. Press s to add one from a source.",
+                "No plugins found. Press s to add one from a URL or path.",
                 theme::fg(Role::Muted),
             )]),
             Plugins::Loaded(_) => None,
@@ -979,7 +976,10 @@ impl App {
             ])
         }));
         lines.push(Line::default());
-        lines.push(Line::styled("Any key closes this.", theme::fg(Role::Faint)));
+        lines.push(Line::styled(
+            "Press any key to close.",
+            theme::fg(Role::Faint),
+        ));
         let popup = centred(area, 46, lines.len() as u16 + 3);
         frame.render_widget(Clear, popup);
         frame.render_widget(Paragraph::new(lines).block(theme::dialog("Keys")), popup);
@@ -1018,7 +1018,7 @@ impl App {
                 Span::styled(" Nothing installed yet", theme::fg(Role::Text)),
             ]));
             if !folder.is_empty() {
-                lines.push(Line::styled("It will go in", theme::fg(Role::Muted)));
+                lines.push(Line::styled("Will install to", theme::fg(Role::Muted)));
                 for row in theme::path_rows(&folder, width) {
                     lines.push(Line::styled(row, theme::fg(Role::Muted)));
                 }
@@ -1261,7 +1261,7 @@ mod tests {
             lsu: true,
             lsu_on_path: true,
             folder: "/opt/lsu-install".to_owned(),
-            layout: "portable folder".to_owned(),
+            layout: "Portable".to_owned(),
             wine: "sangria-11.19".to_owned(),
             winecarte: "v0.6.2".to_owned(),
             details: vec![("Install".to_owned(), "/home/u/x".to_owned())],
@@ -1313,7 +1313,7 @@ mod tests {
             ..Facts::default()
         });
         let rows = screen(&app, 80, 24);
-        assert!(rows[0].contains("lsu-tui ▚▚") && rows[0].ends_with("┄ Home"));
+        assert!(rows[0].contains("lsu-tui ▚▚") && rows[0].ends_with("┄ Overview"));
         assert!(find(&rows, &["▌ Install", "Start here"]).is_some());
         assert!(rows[23].contains("q/esc quit") && rows[23].contains("? keys"));
 
@@ -1336,7 +1336,7 @@ mod tests {
             ..Facts::default()
         });
         let rows = screen(&app, 80, 24);
-        assert!(find(&rows, &["lsu program was not found"]).is_some());
+        assert!(find(&rows, &["lsu was not found"]).is_some());
         assert_eq!(press(&mut app, KeyCode::Enter), None);
 
         // Tools that neither write launchers nor run plugins still work.
@@ -1440,7 +1440,7 @@ mod tests {
         app.set_apps(vec!["SimHub".to_owned()]);
         assert_eq!(press(&mut app, KeyCode::Enter), None);
         let rows = screen(&app, 80, 24);
-        assert!(find(&rows, &["lsu program was not found"]).is_some());
+        assert!(find(&rows, &["lsu was not found"]).is_some());
     }
 
     #[test]
@@ -1452,7 +1452,7 @@ mod tests {
         app.plugins = Plugins::Loading;
         assert!(!app.wants_plugins());
         let rows = screen(&app, 80, 24);
-        assert!(find(&rows, &["Loading the plugin list"]).is_some());
+        assert!(find(&rows, &["Loading plugins"]).is_some());
         assert_eq!(typed(&mut app, "s"), None);
 
         let app = with_plugins();
@@ -1535,7 +1535,7 @@ mod tests {
             "▌ status",
             "  hello",
             "  Update",
-            "  Move to another branch or tag...",
+            "  Switch branch or tag...",
             "  Remove...",
         ];
         let first = rows.iter().position(|row| row.contains(labels[0])).unwrap();
@@ -1616,7 +1616,7 @@ mod tests {
         typed(&mut app, "?");
         let rows = screen(&app, 80, 24);
         assert!(find(&rows, &["╭ Keys ─"]).is_some());
-        assert!(find(&rows, &["s        add from a source"]).is_some());
+        assert!(find(&rows, &["s        add from URL or path"]).is_some());
         assert!(find(&rows, &["ctrl+c   quit"]).is_some());
         assert_eq!(typed(&mut app, "q"), None);
         assert_eq!(app.screen(), &Screen::Plugins);
@@ -1647,7 +1647,7 @@ mod tests {
         });
         let wide = screen(&none, 110, 30);
         assert!(find(&wide, &["○ Nothing installed yet"]).is_some());
-        assert!(find(&wide, &["It will go in"]).is_some());
+        assert!(find(&wide, &["Will install to"]).is_some());
         assert!(find(&wide, &["/opt/new"]).is_some());
         assert!(find(&wide, &["Wine", "not installed"]).is_some());
         assert!(find(&wide, &["✗ not found"]).is_some());

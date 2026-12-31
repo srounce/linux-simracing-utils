@@ -119,15 +119,15 @@ fn install(env: &Env, ui: &dyn Frontend) -> Result<Option<bool>> {
 fn add_source(env: &Env, ui: &dyn Frontend) -> Result<Option<bool>> {
     let Some(source) = typed(
         ui,
-        "Plugin source: a git URL (with #branch-or-tag if wanted), the URL or path of a .tar.gz, .tar.xz or .zip, or the path of a folder",
+        "Plugin source: a git URL (optionally with #branch or #tag), a URL or path to a .tar.gz, .tar.xz or .zip, or a path to a directory",
     ) else {
         return Ok(None);
     };
     let folder = source.strip_prefix("file://").unwrap_or(&source);
     let link = if Path::new(folder).is_dir() {
         let asked = ui.confirm(
-            "Link the folder instead of copying it, so edits to it take effect without an update?"
-                .into(),
+            Question::new("Link the directory instead of copying it?")
+                .detail("Edits to a linked directory take effect without an update."),
             false,
         );
         let Ok(link) = asked else {
@@ -171,10 +171,7 @@ fn start_wine(env: &Env, ui: &dyn Frontend, args: &[String]) -> Result<Option<bo
     let log = run::spawn_detached(&layout, &args)?;
     ui.message(
         Level::Success,
-        &format!(
-            "Started. It runs on its own from here, and its output goes to {}",
-            log.display()
-        ),
+        &format!("Started. Output goes to {}", log.display()),
     );
     Ok(Some(true))
 }
@@ -186,11 +183,7 @@ fn start_app(env: &Env, ui: &dyn Frontend, name: &str) -> Result<Option<bool>> {
     let log = apps::start(&layout, app, &[])?;
     ui.message(
         Level::Success,
-        &format!(
-            "Started {}. It runs on its own from here, and its output goes to {}",
-            app.name,
-            log.display()
-        ),
+        &format!("Started {}. Output goes to {}", app.name, log.display()),
     );
     Ok(Some(true))
 }
@@ -214,7 +207,7 @@ fn hidraw_job(env: &Env, ui: &dyn Frontend, action: &Action) -> Result<Option<bo
         list_or_remove => {
             let devices = hidraw::list(ctx)?;
             if devices.is_empty() {
-                ui.message(Level::Info, "No device is read through hidraw.");
+                ui.message(Level::Info, "No hidraw devices.");
                 return Ok(Some(true));
             }
             if *list_or_remove == Action::HidrawList {
@@ -253,7 +246,7 @@ pub fn build(action: Action, env: Env) -> Job {
             Action::PluginUpdate { name } => plugins(action::Command::Update {
                 plugins: name.into_iter().collect(),
             }),
-            Action::PluginMove { base } => match typed(ui, "Branch or tag to move to") {
+            Action::PluginMove { base } => match typed(ui, "Branch or tag to switch to") {
                 Some(reference) => plugins(action::Command::Update {
                     plugins: vec![format!("{base}#{reference}")],
                 }),
@@ -375,18 +368,18 @@ pub fn facts(env: &Env) -> Facts {
 
     let mut details = vec![
         (
-            "Install".to_owned(),
+            "Install directory".to_owned(),
             if installed {
                 folder.clone()
             } else {
-                format!("none yet, it will go in {folder}")
+                format!("not installed, will use {folder}")
             },
         ),
         (
             "Layout".to_owned(),
             match layout.kind {
                 Kind::Xdg => "XDG directories",
-                Kind::Portable => "portable, everything in one folder",
+                Kind::Portable => "Portable, everything in one directory",
             }
             .to_owned(),
         ),
@@ -414,7 +407,7 @@ pub fn facts(env: &Env) -> Facts {
         folder,
         layout: match layout.kind {
             Kind::Xdg => "XDG directories",
-            Kind::Portable => "portable folder",
+            Kind::Portable => "Portable",
         }
         .to_owned(),
         wine,

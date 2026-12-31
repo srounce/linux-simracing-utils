@@ -66,7 +66,7 @@ pub fn shown(rows: &[Row]) -> Vec<Shown> {
             .map(line),
     );
     if rows.iter().any(|r| r.library) {
-        list.push(heading("Libraries used by plugins"));
+        list.push(heading("Libraries"));
         list.extend(rows.iter().enumerate().filter(|(_, r)| r.library).map(line));
     }
     list
@@ -214,7 +214,7 @@ mod tests {
                 ("Programs", None),
                 ("Name", Some(0)),
                 ("Name", Some(2)),
-                ("Libraries used by plugins", None),
+                ("Libraries", None),
                 ("lsu-bash v1", Some(1)),
             ]
         );
