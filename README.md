@@ -87,7 +87,7 @@ lsu app list                     # the programs that have a shortcut in the Wine
 lsu app run <name> [args]        # start an app with winehub. A unique prefix of the name is enough
 lsu run <program> [args]         # start a Windows program in the Wine prefix with winehub
 lsu wine <args>                  # the bundled Wine in the Wine prefix, without winehub: lsu wine winecfg
-lsu wineserver <args>            # the bundled wineserver: lsu wineserver -k terminates all programs in the Wine prefix
+lsu wineserver <args>            # the bundled wineserver: lsu wineserver -k stops all programs in the Wine prefix
 lsu winetricks <args>            # the bundled winetricks with the bundled Wine: lsu winetricks list-installed
 lsu hidraw add <vid> <pid>       # expose a USB device to Wine through hidraw instead of SDL
 lsu hidraw remove <vid> <pid>
@@ -104,7 +104,7 @@ Every command accepts `--target-dir DIR` to use a portable install.
 
 Unused dependencies are removed, with their remove step, after every remove, update and install. `lsu plugin add <id>` on a dependency marks it as added by you, and it is then not removed as unused.
 
-`lsu hidraw` takes 4-digit hex IDs with or without `0x`, as `lsusb` prints them. The change applies when wineserver next starts. If wineserver is running, `lsu` asks before restarting it. With `NO_RESTART=1` it is never restarted.
+`lsu hidraw` takes 4-digit hex IDs with or without `0x`, as `lsusb` prints them. The change takes effect when wineserver next starts. If wineserver is running, `lsu` asks before restarting it. With `NO_RESTART=1` it is never restarted.
 
 `lsu self-update` fails if `lsu` is in the nix store or in a directory that is not writable.
 

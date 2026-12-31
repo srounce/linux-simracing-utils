@@ -197,7 +197,7 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
         Ok(false)
     } else {
         let question = format!(
-            "wineserver is running for {}. Restarting wineserver terminates all programs in the Wine prefix. Restart wineserver?",
+            "wineserver is running for {}. Restarting wineserver stops all programs in the Wine prefix. Restart wineserver?",
             pfx.display()
         );
         ctx.ui.confirm(Question::new(&question), false)
@@ -206,7 +206,7 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
     // The change is already made, so a cancel still says how to apply it.
     if asked == Ok(true) {
         let _ = ctx.status(ctx.wineserver().arg("-k"));
-        ctx.info("Stopped wineserver. The change applies when wineserver next starts.");
+        ctx.info("Stopped wineserver. The change takes effect when wineserver next starts.");
     } else {
         ctx.info(format!(
             "Restart wineserver to apply the change:\n  WINEPREFIX=\"{}\" \"{}\" -k",

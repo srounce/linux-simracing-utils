@@ -795,7 +795,10 @@ fn show_test_dialog() {
             no: "No".to_owned(),
             default: false,
         };
-        Prompt::new(Question::new("Remove them all?").warning(&why), kind)
+        Prompt::new(
+            Question::new("Remove all listed plugins?").warning(&why),
+            kind,
+        )
     } else {
         let kind = Kind::Select {
             items: vec![

@@ -96,7 +96,7 @@ enum Command {
     },
 
     /// Run the bundled wineserver for the Wine prefix, e.g. lsu wineserver -k
-    /// to terminate all programs in the Wine prefix
+    /// to stop all programs in the Wine prefix
     Wineserver {
         /// Arguments for wineserver
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -118,7 +118,7 @@ enum Command {
     },
 
     /// Make Wine use hidraw instead of SDL for a USB device. The change
-    /// applies when wineserver next starts. With NO_RESTART=1 a running
+    /// takes effect when wineserver next starts. With NO_RESTART=1 a running
     /// wineserver is not restarted.
     Hidraw {
         #[command(subcommand)]

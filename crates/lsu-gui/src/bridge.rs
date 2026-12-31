@@ -464,7 +464,7 @@ mod tests {
     #[test]
     fn the_cores_question_brings_its_detail_which_joins_the_log() {
         let (ui, events) = bridge(vec![Answer::Bool(true), Answer::Bool(true)]);
-        let warned = Question::new("Add it?").warning("It runs its own code.");
+        let warned = Question::new("Add this plugin?").warning("It runs its own code.");
         ui.confirm(warned, false).unwrap();
         ui.confirm(Question::new("Keep it?"), true).unwrap();
         let yes_no = |default| Kind::Confirm {
@@ -477,7 +477,7 @@ mod tests {
             [
                 Event::Line(Some(Level::Warn), "It runs its own code.".into()),
                 Event::Prompt(Prompt {
-                    text: "Add it?".into(),
+                    text: "Add this plugin?".into(),
                     detail: "It runs its own code.".into(),
                     warn: true,
                     kind: yes_no(false),
@@ -500,7 +500,7 @@ mod tests {
             Answer::Bool(false),
         ]);
         ui.agree_as("Remove all");
-        let warned = Question::new("Remove them all?").warning("b needs a.");
+        let warned = Question::new("Remove all listed plugins?").warning("b needs a.");
         assert_eq!(ui.confirm(warned, false), Ok(true));
         assert_eq!(ui.confirm(warned, false), Err(Cancelled));
         // A plugin's question in the same job keeps Yes and No.
