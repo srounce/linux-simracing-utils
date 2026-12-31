@@ -2,6 +2,7 @@
 //! its wording is here, so that no front end reads meaning out of text.
 
 use crate::frontend::Level;
+use crate::{text, tr};
 
 /// The state of one line of the plugin list.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,30 +52,45 @@ impl Status {
         }
     }
 
+    /// As the plugin list words it, each under the context "plugin state".
     pub fn text(&self) -> String {
         match self {
-            Self::NotInstalled => "not installed".to_owned(),
-            Self::Installed { version } => format!("{version} installed"),
-            Self::UpToDate { version } => format!("{version}, up to date"),
+            Self::NotInstalled => tr!("plugin state" => "not installed").to_owned(),
+            Self::Installed { version } => tr!("plugin state" => "{version} installed", version),
+            Self::UpToDate { version } => tr!("plugin state" => "{version}, up to date", version),
             Self::UpdateAvailable {
                 installed,
                 available,
-            } => format!("{installed} installed, {available} available"),
-            Self::NothingInstalled => "added, nothing installed".to_owned(),
-            Self::FilesMissing => "plugin files missing".to_owned(),
+            } => tr!(
+                "plugin state" => "{installed} installed, {available} available",
+                installed,
+                available
+            ),
+            Self::NothingInstalled => tr!("plugin state" => "added, nothing installed").to_owned(),
+            Self::FilesMissing => tr!("plugin state" => "plugin files missing").to_owned(),
             Self::LibraryInUse {
                 plugins,
                 by_user,
                 origin,
             } => {
-                let ids = plugins.join(", ");
+                let ids = text::join(plugins);
                 match (plugins.is_empty(), by_user) {
-                    (_, false) => format!("for {ids} (from {origin})"),
-                    (true, true) => format!("for you (from {origin})"),
-                    (false, true) => format!("for {ids}, you (from {origin})"),
+                    // The state of a library: the plugins it was added for,
+                    // and where it was fetched from.
+                    (_, false) => tr!("plugin state" => "for {ids} (from {origin})", ids, origin),
+                    // The state of a library that the user added.
+                    (true, true) => tr!("plugin state" => "for you (from {origin})", origin),
+                    // The state of a library that plugins need and that the
+                    // user added too.
+                    (false, true) => {
+                        tr!("plugin state" => "for {ids}, you (from {origin})", ids, origin)
+                    }
                 }
             }
-            Self::LibraryUnused { origin } => format!("unused (from {origin})"),
+            // The state of a library that nothing needs.
+            Self::LibraryUnused { origin } => {
+                tr!("plugin state" => "unused (from {origin})", origin)
+            }
         }
     }
 }
@@ -93,10 +109,16 @@ pub enum Tag {
 impl Tag {
     pub fn text(&self) -> String {
         match self {
-            Self::At(reference) => format!("at {reference}"),
-            Self::From(origin) => format!("from {origin}"),
-            Self::Linked => "linked".to_owned(),
-            Self::Dependency => "dependency".to_owned(),
+            // In brackets after the state of a plugin: its branch or tag.
+            Self::At(reference) => tr!("plugin tag" => "at {reference}", reference),
+            // In brackets after the state of a plugin: where it was fetched from.
+            Self::From(origin) => tr!("plugin tag" => "from {origin}", origin),
+            // In brackets after the state of a plugin: it is a link to a
+            // folder, not a copy.
+            Self::Linked => tr!("plugin tag" => "linked").to_owned(),
+            // In brackets after the state of a plugin: it was installed
+            // because another plugin needs it.
+            Self::Dependency => tr!("plugin tag" => "dependency").to_owned(),
         }
     }
 }
@@ -126,46 +148,68 @@ pub(crate) enum Note {
 }
 
 impl Note {
+    /// As the summary of a run words it, each under the context "plugin summary".
     pub fn text(&self) -> String {
         match self {
-            Self::LibraryAdded => "library added".to_owned(),
-            Self::Cancelled => "cancelled".to_owned(),
+            Self::LibraryAdded => tr!("plugin summary" => "library added").to_owned(),
+            Self::Cancelled => tr!("plugin summary" => "cancelled").to_owned(),
             Self::UpToDate(version) => Status::UpToDate {
                 version: version.clone(),
             }
             .text(),
-            Self::Installed(Some(version)) => format!("installed {version}"),
-            Self::Installed(None) => "installed".to_owned(),
-            Self::Updated { from, to } => format!("updated {from} to {to}"),
-            Self::Reinstalled(version) => format!("reinstalled {version}"),
-            Self::SkippedInstalled(version) => format!("skipped ({version} installed)"),
-            Self::Skipped => "skipped".to_owned(),
-            Self::NoInstallStep => "added (no install step)".to_owned(),
-            Self::Unmet(Some(message)) => format!("skipped ({message})"),
-            Self::Unmet(None) => "skipped (requirement not met)".to_owned(),
-            Self::Failed(Some(message)) => format!("failed ({message})"),
-            Self::Failed(None) => "failed".to_owned(),
-            Self::NotRemoved => "failed (not removed)".to_owned(),
-            Self::RemovedUnused => "removed (unused)".to_owned(),
+            Self::Installed(Some(version)) => {
+                tr!("plugin summary" => "installed {version}", version)
+            }
+            Self::Installed(None) => tr!("plugin summary" => "installed").to_owned(),
+            Self::Updated { from, to } => {
+                tr!("plugin summary" => "updated {from} to {to}", from, to)
+            }
+            Self::Reinstalled(version) => tr!("plugin summary" => "reinstalled {version}", version),
+            Self::SkippedInstalled(version) => {
+                tr!("plugin summary" => "skipped ({version} installed)", version)
+            }
+            Self::Skipped => tr!("plugin summary" => "skipped").to_owned(),
+            Self::NoInstallStep => tr!("plugin summary" => "added (no install step)").to_owned(),
+            // The message is the plugin's own, and says why it skipped.
+            Self::Unmet(Some(message)) => tr!("plugin summary" => "skipped ({message})", message),
+            Self::Unmet(None) => {
+                tr!("plugin summary" => "skipped (requirement not met)").to_owned()
+            }
+            // The message is the plugin's own, or an error, and says what failed.
+            Self::Failed(Some(message)) => tr!("plugin summary" => "failed ({message})", message),
+            Self::Failed(None) => tr!("plugin summary" => "failed").to_owned(),
+            Self::NotRemoved => tr!("plugin summary" => "failed (not removed)").to_owned(),
+            Self::RemovedUnused => tr!("plugin summary" => "removed (unused)").to_owned(),
         }
     }
 
     /// The error for a new plugin that this left out of the install.
     pub fn not_installed(&self, name: &str) -> String {
         match self {
-            Self::Skipped => format!("{name} was not installed: skipped"),
+            Self::Skipped => tr!("{name} was not installed: skipped", name),
             Self::Unmet(Some(message)) => {
-                format!("{name} was not installed: skipped ({message})")
+                tr!(
+                    "{name} was not installed: skipped ({message})",
+                    name,
+                    message
+                )
             }
             Self::Unmet(None) => {
-                format!("{name} was not installed: skipped (requirement not met)")
+                tr!(
+                    "{name} was not installed: skipped (requirement not met)",
+                    name
+                )
             }
             Self::Failed(Some(message)) => {
-                format!("{name} was not installed: failed ({message})")
+                tr!(
+                    "{name} was not installed: failed ({message})",
+                    name,
+                    message
+                )
             }
-            Self::Failed(None) => format!("{name} was not installed: failed"),
+            Self::Failed(None) => tr!("{name} was not installed: failed", name),
             // The rest leave the plugin installed.
-            _ => format!("{name} was not installed."),
+            _ => tr!("{name} was not installed.", name),
         }
     }
 

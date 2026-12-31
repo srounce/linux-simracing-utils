@@ -2,9 +2,11 @@ use std::collections::HashMap;
 use std::fs;
 
 use super::*;
+use crate::frontend::Cancelled;
 use crate::layout::Layout;
+use crate::plugins::{Row, Status, Tag};
 use crate::settings::{conf_get, conf_set, Channel};
-use crate::{launchers, session};
+use crate::{launchers, session, text};
 
 // Under another name, so that extraction leaves the sentences of the tests out.
 use crate::tr as translate;
@@ -430,6 +432,34 @@ fn a_broken_override_file_is_reported_once_and_passed_over() {
 }
 
 #[test]
+fn a_row_of_the_plugin_list_is_translated_piece_by_piece() {
+    let row = Row {
+        id: "app".to_owned(),
+        label: "App".to_owned(),
+        status: Status::Installed {
+            version: "1.2".to_owned(),
+        },
+        tags: vec![Tag::At("v2".to_owned()), Tag::Linked],
+        name: "app".to_owned(),
+        base: "app".to_owned(),
+        actions: Vec::new(),
+    };
+    assert_eq!(row.state(), "1.2 installed (at v2, linked)");
+
+    let catalogue = leak(
+        "msgid \"{status} ({tags})\"\nmsgstr \"[{tags}] {status}\"\n\
+         msgctxt \"list separator\"\nmsgid \", \"\nmsgstr \"; \"\n\
+         msgctxt \"plugin state\"\nmsgid \"{version} installed\"\nmsgstr \"xinstalled {version}\"\n\
+         msgctxt \"plugin tag\"\nmsgid \"at {reference}\"\nmsgstr \"@{reference}\"\n\
+         msgctxt \"plugin tag\"\nmsgid \"linked\"\nmsgstr \"xlinked\"\n",
+    );
+    with_catalogue(catalogue, || {
+        assert_eq!(row.state(), "[@v2; xlinked] xinstalled 1.2");
+        assert_eq!(text::join(["a", "b"]), "a; b");
+    });
+}
+
+#[test]
 fn what_programs_read_is_the_same_in_any_language() {
     let dir = tempfile::tempdir().unwrap();
     let layout = Layout::portable(dir.path().join("lsu"));
@@ -448,6 +478,8 @@ fn what_programs_read_is_the_same_in_any_language() {
     pseudo::with(|| {
         // Every message is translated here, and none of these change.
         assert_eq!(translate!("Cancelled."), "«Cancelled.»");
+        assert_eq!(Cancelled.to_string(), "«Cancelled.»");
+        assert_eq!(Status::NotInstalled.text(), "«not installed»");
         assert_eq!(
             translate!("{n} device" | "{n} devices" % 2, n = 2),
             "«2 device»"

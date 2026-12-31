@@ -10,6 +10,7 @@ use anyhow::{bail, Context as _, Result};
 use crate::context::Ctx;
 use crate::layout::Layout;
 use crate::net;
+use crate::tr;
 
 pub struct Tool {
     /// The name shown to the user.
@@ -33,11 +34,11 @@ impl Tool {
     pub fn require(&self, layout: &Layout) -> Result<PathBuf> {
         let path = self.path(layout);
         if !path.is_file() {
-            bail!(
-                "The bundled {} was not found in {}. Run `lsu install` to install it.",
-                self.file,
-                layout.bin.display()
-            );
+            bail!(tr!(
+                "The bundled {file} was not found in {dir}. Run `lsu install` to install it.",
+                file = self.file,
+                dir = layout.bin.display()
+            ));
         }
         Ok(path)
     }
@@ -73,7 +74,7 @@ impl Tool {
     /// Installs the pinned release from `url`, or replaces a copy that is not it.
     pub fn install(&self, ctx: &Ctx, url: &str) -> Result<()> {
         let (label, version) = (self.label, self.version);
-        ctx.info(format!("Checking for {label}..."));
+        ctx.info(tr!("Checking for {label}...", label));
         let dest = self.path(&ctx.layout);
         let updating = dest.is_file();
 
@@ -82,9 +83,9 @@ impl Tool {
             .with_context(|| format!("installing {label} {version} from {url}"))?;
 
         ctx.success(match (written, updating) {
-            (false, _) => format!("{label} {version} is already installed."),
-            (true, true) => format!("Updated {label} to {version}."),
-            (true, false) => format!("Installed {label} {version}."),
+            (false, _) => tr!("{label} {version} is already installed.", label, version),
+            (true, true) => tr!("Updated {label} to {version}.", label, version),
+            (true, false) => tr!("Installed {label} {version}.", label, version),
         });
         Ok(())
     }

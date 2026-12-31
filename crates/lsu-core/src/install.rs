@@ -11,7 +11,7 @@ use crate::layout::{self, Choice};
 use crate::plugins::{Plugins, Refresh, Source};
 use crate::wine::Wine;
 use crate::{
-    cabextract, launchers, migrate, prefix, scripts, settings, tools, winecarte, winetricks,
+    cabextract, launchers, migrate, prefix, scripts, settings, tools, tr, winecarte, winetricks,
 };
 
 #[derive(Debug, Default)]
@@ -24,10 +24,12 @@ pub struct Options {
     pub debug: bool,
 }
 
-const POSTINSTALL_NOTE: &str = "
+fn postinstall_note() -> &'static str {
+    tr!("
 Winecarte is injected automatically. winecarte-run is no longer needed in launch options.
 If telemetry stops after an update, run `lsu install` again to repair the desktop launchers.
-";
+")
+}
 
 fn env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
@@ -56,7 +58,7 @@ fn steps(opts: Options, ui: &dyn Frontend, cabextract_url: &str) -> Result<bool>
 
     ui.message(
         Level::Info,
-        &format!("Install directory: {}", layout.target.display()),
+        &tr!("Install directory: {dir}", dir = layout.target.display()),
     );
 
     if let Some(parent) = layout.conf().parent() {
@@ -83,9 +85,9 @@ fn steps(opts: Options, ui: &dyn Frontend, cabextract_url: &str) -> Result<bool>
     wine.choose_channel()?;
 
     for module in scripts::old_local_modules(&ctx.layout) {
-        ctx.warn(format!(
-            "Ignoring {}: install.sh modules are not supported. See plugins/example for the plugin format.",
-            module.display()
+        ctx.warn(tr!(
+            "Ignoring {module}: install.sh modules are not supported. See plugins/example for the plugin format.",
+            module = module.display()
         ));
     }
     let mut plugins = Plugins::open(&ctx, Source::new(opts.plugin_index), Refresh::Always)?;
@@ -105,15 +107,15 @@ fn steps(opts: Options, ui: &dyn Frontend, cabextract_url: &str) -> Result<bool>
     ctx.check()?;
 
     plugins.update_installed()?;
-    ctx.info("Patching desktop launchers...");
+    ctx.info(tr!("Patching desktop launchers..."));
     launchers::update(&ctx, false);
     ctx.check()?;
-    ctx.info("Patched desktop launchers.");
+    ctx.info(tr!("Patched desktop launchers."));
     // Only once no launcher names them any more.
     scripts::remove_retired(&ctx.layout);
     plugins.fixup()?;
 
-    ui.message(Level::Plain, POSTINSTALL_NOTE);
+    ui.message(Level::Plain, postinstall_note());
 
     let version_row = |name: &str, version: Option<String>| SummaryRow {
         name: name.to_owned(),

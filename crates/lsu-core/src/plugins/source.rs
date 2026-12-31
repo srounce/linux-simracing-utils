@@ -14,6 +14,7 @@ use crate::context::Ctx;
 use crate::layout::which_in;
 use crate::net;
 use crate::stop::Stop;
+use crate::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -211,7 +212,10 @@ impl PluginSource {
 
     fn clone_into(&self, ctx: &Ctx, url: &str, dest: &Path) -> Result<()> {
         let Some(git) = which_in("git", &ctx.path_env()) else {
-            bail!("Cannot clone {url}: git is not installed. Install git and try again.");
+            bail!(tr!(
+                "Cannot clone {url}: git is not installed. Install git and try again.",
+                url
+            ));
         };
         let mut clone = ctx.cmd(git);
         clone.args(["clone", "--quiet", "--depth", "1"]);
@@ -221,10 +225,11 @@ impl PluginSource {
         clone.arg("--").arg(url).arg(dest);
         if !ctx.run(&mut clone) {
             ctx.check()?;
-            bail!(
-                "Cannot clone {url}. See {}.",
-                ctx.layout.install_log().display()
-            );
+            bail!(tr!(
+                "Cannot clone {url}. See {log}.",
+                url,
+                log = ctx.layout.install_log().display()
+            ));
         }
         let _ = fs::remove_dir_all(dest.join(".git"));
         Ok(())

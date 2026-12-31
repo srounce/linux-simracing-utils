@@ -22,6 +22,7 @@ use crate::frontend::{Cancelled, Level, Question};
 use crate::launchers;
 use crate::layout::{on_path, Kind, ON_PATH_ENV};
 use crate::proc::{Running, GRACE};
+use crate::tr;
 
 /// Tells a plugin which installed plugin it is, as `<id>@<origin>#<ref>`.
 pub const IDENTITY_ENV: &str = "LSU_PLUGIN_IDENTITY";
@@ -382,7 +383,7 @@ fn run_plugin(
     if status.code().is_none() {
         ctx.ui.message(
             Level::Error,
-            &format!("{} was terminated by a signal.", manifest.name),
+            &tr!("{name} was terminated by a signal.", name = manifest.name),
         );
     }
 

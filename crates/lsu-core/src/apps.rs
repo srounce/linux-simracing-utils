@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Result};
 
 use crate::layout::Layout;
-use crate::{launchers, run, session};
+use crate::{launchers, run, session, text, tr};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
@@ -55,7 +55,9 @@ pub fn list(layout: &Layout) -> Vec<App> {
 /// Case is ignored.
 pub fn find<'a>(apps: &'a [App], name: &str) -> Result<&'a App> {
     if apps.is_empty() {
-        bail!("No apps found. Add a program with `lsu plugin add` first.");
+        bail!(tr!(
+            "No apps found. Add a program with `lsu plugin add` first."
+        ));
     }
     let wanted = name.to_lowercase();
     if let Some(app) = apps.iter().find(|app| app.name.to_lowercase() == wanted) {
@@ -65,21 +67,19 @@ pub fn find<'a>(apps: &'a [App], name: &str) -> Result<&'a App> {
         .iter()
         .filter(|app| app.name.to_lowercase().starts_with(&wanted))
         .collect();
-    let names = |apps: &mut dyn Iterator<Item = &App>| {
-        apps.map(|app| app.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let names = |apps: &mut dyn Iterator<Item = &App>| text::join(apps.map(|app| &app.name));
     match matches.as_slice() {
         [app] => Ok(app),
-        [] => bail!(
-            "No app named '{name}'. Available: {}.",
-            names(&mut apps.iter())
-        ),
-        several => bail!(
-            "'{name}' matches several apps: {}.",
-            names(&mut several.iter().copied())
-        ),
+        [] => bail!(tr!(
+            "No app named '{name}'. Available: {apps}.",
+            name,
+            apps = names(&mut apps.iter())
+        )),
+        several => bail!(tr!(
+            "'{name}' matches several apps: {apps}.",
+            name,
+            apps = names(&mut several.iter().copied())
+        )),
     }
 }
 

@@ -15,6 +15,7 @@ use anyhow::Result;
 use crate::context::Ctx;
 use crate::layout::{self, which_in, Kind, Layout};
 use crate::shortcut;
+use crate::tr;
 
 const STAMP_NAME: &str = ".lsu-launchers";
 const LEGACY_WRAPPER: &str = "/bin/lsu-launch-wrapper";
@@ -312,9 +313,9 @@ fn patch_launcher(ctx: &Ctx, path: &Path) -> bool {
     match patched(&text, &bin, &lsu_command(&ctx.layout)) {
         Some(new) => new != text && fs::write(path, &new).is_ok(),
         None => {
-            ctx.warn(format!(
-                "Skipping {}: cannot parse the Exec line.",
-                path.display()
+            ctx.warn(tr!(
+                "Skipping {path}: cannot parse the Exec line.",
+                path = path.display()
             ));
             false
         }
@@ -478,9 +479,10 @@ fn generate(ctx: &Ctx) -> (bool, Vec<PathBuf>) {
             failed = true;
             break;
         } else {
-            ctx.warn(format!(
-                "Could not write a launcher for {windows}. See {}.",
-                ctx.layout.install_log().display()
+            ctx.warn(tr!(
+                "Could not write a launcher for {windows}. See {log}.",
+                windows,
+                log = ctx.layout.install_log().display()
             ));
             failed = true;
         }
@@ -515,7 +517,7 @@ fn refresh_desktop_database(ctx: &Ctx) {
         }
     }
     if !any {
-        ctx.warn("Could not refresh the application menu: update-desktop-database, kbuildsycoca and xdg-desktop-menu not found.");
+        ctx.warn(tr!("Could not refresh the application menu: update-desktop-database, kbuildsycoca and xdg-desktop-menu not found."));
     }
 }
 

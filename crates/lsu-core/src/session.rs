@@ -8,6 +8,7 @@ use tempfile::TempDir;
 use crate::context::Ctx;
 use crate::frontend::Frontend;
 use crate::layout::{self, Layout};
+use crate::tr;
 
 pub struct Session<'a> {
     pub ctx: Ctx<'a>,
@@ -19,10 +20,10 @@ pub struct Session<'a> {
 pub fn installed(target_dir: Option<&Path>) -> Result<Layout> {
     let (layout, _) = layout::resolve(target_dir)?;
     if !layout.is_install() {
-        bail!(
-            "No install found at {}. Run `lsu install` first, or pass --target-dir.",
-            layout.target.display()
-        );
+        bail!(tr!(
+            "No install found at {dir}. Run `lsu install` first, or pass --target-dir.",
+            dir = layout.target.display()
+        ));
     }
     Ok(layout)
 }

@@ -11,9 +11,16 @@ use crate::context::Ctx;
 use crate::frontend::{is_cancel, Question};
 use crate::net::{self, Compression};
 use crate::settings::{self, Channel, Settings};
-use crate::{nix, version};
+use crate::{nix, text, tr, version};
 
-const UNKNOWN_VERSION: &str = "(unknown version)";
+/// The width of the channel name in the options of the channel question.
+const CHANNEL_COLUMN: usize = 13;
+
+fn unknown_version() -> &'static str {
+    // Stands for a version number that cannot be read, in sentences such as
+    // "Wine {installed} is installed" and in the list of installed versions.
+    tr!("(unknown version)")
+}
 
 /// Entries created in bin/ for the bundled Wine.
 const BIN_TOOLS: &[&str] = &[
@@ -51,7 +58,7 @@ pub fn marked_version(binary: &Path, marker: &Path) -> Option<String> {
     Some(
         fs::read_to_string(marker)
             .map(|v| v.trim().to_owned())
-            .unwrap_or_else(|_| UNKNOWN_VERSION.to_owned()),
+            .unwrap_or_else(|_| unknown_version().to_owned()),
     )
 }
 
@@ -121,10 +128,11 @@ impl<'a> Wine<'a> {
         let tag = &self.settings.wine_version;
         let url = format!("{}/wine-{tag}-amd64.tar.xz", self.release_url(tag));
         if net::head_status(&url, &self.ctx.stop) == Some(404) {
-            bail!(
-                "Wine release {tag} was not found in {}. Check LSU_WINE_VERSION, or set it to \"latest\".",
-                self.settings.wine_repo
-            );
+            bail!(tr!(
+                "Wine release {tag} was not found in {repo}. Check LSU_WINE_VERSION, or set it to \"latest\".",
+                tag,
+                repo = self.settings.wine_repo
+            ));
         }
         Ok(())
     }
@@ -137,19 +145,22 @@ impl<'a> Wine<'a> {
         }
 
         let tags = self.tags().clone();
+        // The channel names are the values of LSU_WINE_CHANNEL, so they stay.
+        let option = |channel: Channel, tag: Option<String>| {
+            let name = text::pad(channel.as_str(), CHANNEL_COLUMN);
+            match tag {
+                Some(tag) => format!("{name}{tag}"),
+                // Shown in place of the version of a Wine channel that has no release.
+                None => format!("{name}{}", tr!("(unavailable)")),
+            }
+        };
         let options = [
-            match tags.release {
-                Some(tag) => format!("release      {tag}"),
-                None => "release      (unavailable)".to_owned(),
-            },
-            match tags.prerelease {
-                Some(tag) => format!("prerelease   {tag}"),
-                None => "prerelease   (unavailable)".to_owned(),
-            },
+            option(Channel::Release, tags.release),
+            option(Channel::Prerelease, tags.prerelease),
         ];
         let title = match self.installed_version() {
-            Some(v) => format!("Wine (sangria) channel ({v} installed):"),
-            None => "Wine (sangria) channel:".to_owned(),
+            Some(v) => tr!("Wine (sangria) channel ({v} installed):", v),
+            None => tr!("Wine (sangria) channel:").to_owned(),
         };
         let default = match self.settings.wine_channel {
             Channel::Release => 0,
@@ -170,16 +181,16 @@ impl<'a> Wine<'a> {
     /// Everything else runs on this Wine, so it is always installed or updated.
     pub fn install(&mut self) -> Result<()> {
         let ctx = self.ctx;
-        ctx.info("Checking for Wine...");
+        ctx.info(tr!("Checking for Wine..."));
 
         let installed = self.installed_version();
         let target = self.target_version();
         ctx.check()?;
 
         if installed.is_some() && installed == target {
-            ctx.success(format!(
-                "Wine {} is already installed.",
-                installed.as_deref().unwrap_or_default()
+            ctx.success(tr!(
+                "Wine {installed} is already installed.",
+                installed = installed.as_deref().unwrap_or_default()
             ));
             return self.install_bin_entries();
         }
@@ -188,40 +199,43 @@ impl<'a> Wine<'a> {
         // the programs in it, so going back takes an explicit yes.
         if let (Some(installed), Some(target)) = (&installed, &target) {
             if version::compare(installed, target) == Some(Ordering::Greater) {
-                let why = format!(
-                    "Wine {installed} is installed and is newer than {target}. Downgrading can break programs in a Wine prefix that the newer Wine has already upgraded."
+                let why = tr!(
+                    "Wine {installed} is installed and is newer than {target}. Downgrading can break programs in a Wine prefix that the newer Wine has already upgraded.",
+                    installed,
+                    target
                 );
                 let downgrade = if ctx.unattended {
                     ctx.warn(why);
                     false
                 } else {
-                    let question = format!("Downgrade Wine to {target}?");
+                    let question = tr!("Downgrade Wine to {target}?", target);
                     ctx.ui
                         .confirm(Question::new(&question).warning(&why), false)?
                 };
                 if !downgrade {
-                    ctx.warn(format!("Wine {installed} was not downgraded."));
+                    ctx.warn(tr!("Wine {installed} was not downgraded.", installed));
                     return self.install_bin_entries();
                 }
             }
         }
 
         ctx.info(if installed.is_some() {
-            "Updating Wine..."
+            tr!("Updating Wine...")
         } else {
-            "Installing Wine..."
+            tr!("Installing Wine...")
         });
 
         // Nothing downstream runs without Wine, so an unresolved release is
         // only survivable when a previous install is already in place.
         let Some(target) = target else {
             if let Some(installed) = installed {
-                ctx.warn(format!(
-                    "Could not find a Wine release to install. Wine {installed} was not updated."
+                ctx.warn(tr!(
+                    "Could not find a Wine release to install. Wine {installed} was not updated.",
+                    installed
                 ));
                 return Ok(());
             }
-            bail!("Cannot find a Wine release to install.");
+            bail!(tr!("Cannot find a Wine release to install."));
         };
 
         let tarball = format!("wine-{target}-amd64.tar.xz");
@@ -255,9 +269,9 @@ impl<'a> Wine<'a> {
         fs::write(wine_dir.join(".wine-version"), format!("{target}\n"))?;
 
         ctx.success(if installed.is_some() {
-            format!("Updated Wine to {target}.")
+            tr!("Updated Wine to {target}.", target)
         } else {
-            format!("Installed Wine {target}.")
+            tr!("Installed Wine {target}.", target)
         });
         Ok(())
     }
@@ -272,10 +286,11 @@ impl<'a> Wine<'a> {
                 if is_cancel(&err) {
                     return err;
                 }
-                anyhow!(
-                    "Cannot set up Wine's nix runtime ({err:#}). Check that nix is available and you are online, then run `lsu install` again. Full log: {}",
-                    ctx.layout.install_log().display()
-                )
+                anyhow!(tr!(
+                    "Cannot set up Wine's nix runtime ({err}). Check that nix is available and you are online, then run `lsu install` again. Full log: {log}",
+                    err = format_args!("{err:#}"),
+                    log = ctx.layout.install_log().display()
+                ))
             })?;
         }
 

@@ -2,6 +2,7 @@
 //! type here is plain data so the trait can later be served over a protocol.
 
 use crate::stop::Stop;
+use crate::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
@@ -35,7 +36,7 @@ pub struct Cancelled;
 
 impl std::fmt::Display for Cancelled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Cancelled.")
+        f.write_str(tr!("Cancelled."))
     }
 }
 

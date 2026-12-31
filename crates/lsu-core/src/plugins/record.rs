@@ -163,11 +163,11 @@ impl Record {
                     .iter()
                     .map(|&i| self.plugins[i].identity().to_string())
                     .collect();
-                bail!(
-                    "Plugin id '{}' is ambiguous. Use a full name:\n  {}",
-                    name.id,
-                    names.join("\n  ")
-                );
+                bail!(crate::tr!(
+                    "Plugin id '{id}' is ambiguous. Use a full name:\n  {names}",
+                    id = name.id,
+                    names = names.join("\n  ")
+                ));
             }
         }
     }

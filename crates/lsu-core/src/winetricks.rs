@@ -12,6 +12,7 @@ use crate::bundled::Tool;
 use crate::cabextract;
 use crate::context::Ctx;
 use crate::layout::Layout;
+use crate::tr;
 
 /// The upstream release tag lsu ships, and the sha256 of its src/winetricks.
 pub const VERSION: &str = "20260125";
@@ -77,7 +78,7 @@ fn tail(path: &Path, lines: usize) -> String {
 /// Runs a winetricks verb unless `marker` already exists.
 pub fn require(ctx: &Ctx, verb: &str, marker: Option<&Path>, label: &str) -> Result<()> {
     if marker.is_some_and(Path::exists) {
-        ctx.success(format!("{label} is already installed."));
+        ctx.success(tr!("{label} is already installed.", label));
         return Ok(());
     }
 
@@ -90,7 +91,7 @@ pub fn require(ctx: &Ctx, verb: &str, marker: Option<&Path>, label: &str) -> Res
     let logged = fs::read_to_string(ctx.layout.pfx.join("winetricks.log"))
         .is_ok_and(|log| log.lines().any(|line| line == verb));
 
-    ctx.info(format!("Installing {label}..."));
+    ctx.info(tr!("Installing {label}...", label));
 
     let log = File::create(&logfile)?;
     let mut cmd = ctx.cmd(winetricks);
@@ -102,14 +103,15 @@ pub fn require(ctx: &Ctx, verb: &str, marker: Option<&Path>, label: &str) -> Res
     let status = ctx.status(cmd.arg(verb).stdout(log.try_clone()?).stderr(log))?;
 
     if !status.success() {
-        bail!(
-            "Cannot install {label}:\n{}\nFull log: {}",
-            tail(&logfile, 50),
-            logfile.display()
-        );
+        bail!(tr!(
+            "Cannot install {label}:\n{output}\nFull log: {log}",
+            label,
+            output = tail(&logfile, 50),
+            log = logfile.display()
+        ));
     }
 
-    ctx.success(format!("Installed {label}."));
+    ctx.success(tr!("Installed {label}.", label));
     Ok(())
 }
 

@@ -12,7 +12,7 @@ use anyhow::{bail, Context as _, Result};
 
 use crate::frontend::{Frontend, Level};
 use crate::stop::Stop;
-use crate::{net, version};
+use crate::{net, tr, version};
 
 /// The release asset for the one platform the bundled Wine supports.
 pub const ASSET: &str = "lsu-x86_64-linux";
@@ -60,16 +60,16 @@ fn writable(dir: &Path) -> bool {
 /// Why `exe` cannot be replaced, if it cannot.
 fn refusal(exe: &Path) -> Option<String> {
     if exe.starts_with("/nix/store") {
-        return Some(format!(
-            "Cannot update lsu: {} is in the nix store. Update lsu the way it was installed.",
-            exe.display()
+        return Some(tr!(
+            "Cannot update lsu: {exe} is in the nix store. Update lsu the way it was installed.",
+            exe = exe.display()
         ));
     }
     let dir = exe.parent()?;
     (!writable(dir)).then(|| {
-        format!(
-            "Cannot update lsu: {} is not writable. Update lsu the way it was installed.",
-            dir.display()
+        tr!(
+            "Cannot update lsu: {dir} is not writable. Update lsu the way it was installed.",
+            dir = dir.display()
         )
     })
 }
@@ -109,17 +109,24 @@ fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
     let current = env!("CARGO_PKG_VERSION");
     let latest = net::github_latest_tag(&repo, stop).filter(|tag| is_lsu_release(tag));
     let Some(latest) = latest else {
-        bail!("Cannot find the latest release of {repo}.");
+        bail!(tr!("Cannot find the latest release of {repo}.", repo));
     };
 
     if !is_newer(&latest, current) {
-        ui.message(Level::Success, &format!("lsu {current} is up to date."));
+        ui.message(
+            Level::Success,
+            &tr!("lsu {current} is up to date.", current),
+        );
         return Ok(true);
     }
     if check {
         ui.message(
             Level::Info,
-            &format!("lsu {current} installed, {latest} available."),
+            &tr!(
+                "lsu {current} installed, {latest} available.",
+                current,
+                latest
+            ),
         );
         return Ok(false);
     }
@@ -132,7 +139,7 @@ fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
         .parent()
         .context("the executable has no parent directory")?;
 
-    ui.message(Level::Info, &format!("Updating lsu to {latest}..."));
+    ui.message(Level::Info, &tr!("Updating lsu to {latest}...", latest));
     let base = format!("https://github.com/{repo}/releases/download/{latest}");
     // Next to the executable, so the rename cannot cross filesystems.
     let staging = tempfile::Builder::new()
@@ -147,7 +154,10 @@ fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
         if !in_release(asset, &sums) {
             ui.message(
                 Level::Warn,
-                &format!("lsu-gui was not updated: release {latest} does not include it."),
+                &tr!(
+                    "lsu-gui was not updated: release {latest} does not include it.",
+                    latest
+                ),
             );
             continue;
         }
@@ -157,7 +167,10 @@ fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
         fetched.push((new, installed));
     }
     if fetched.is_empty() {
-        bail!("No lsu executable found in {}.", dir.display());
+        bail!(tr!(
+            "No lsu executable found in {dir}.",
+            dir = dir.display()
+        ));
     }
     // Past this check all are replaced, so they stay the same version.
     stop.check()?;
@@ -165,7 +178,7 @@ fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
         replace(new, &sums, installed)?;
     }
 
-    ui.message(Level::Success, &format!("Updated lsu to {latest}."));
+    ui.message(Level::Success, &tr!("Updated lsu to {latest}.", latest));
     Ok(true)
 }
 

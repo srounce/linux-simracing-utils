@@ -7,6 +7,7 @@ use anyhow::{Context as _, Result};
 use crate::context::Ctx;
 use crate::net::{self, Compression};
 use crate::stop::Stop;
+use crate::tr;
 use crate::wine::marked_version;
 
 const REPO: &str = "srounce/winecarte";
@@ -31,7 +32,7 @@ fn target_version(stop: &Stop) -> Option<String> {
 }
 
 pub fn check(ctx: &Ctx) -> Result<()> {
-    ctx.info("Checking for Winecarte...");
+    ctx.info(tr!("Checking for Winecarte..."));
 
     let installed = installed_version(ctx);
     let target = target_version(&ctx.stop);
@@ -39,12 +40,13 @@ pub fn check(ctx: &Ctx) -> Result<()> {
 
     match (&installed, &target) {
         (Some(installed), Some(target)) if installed == target => {
-            ctx.success(format!("Winecarte {installed} is up to date."));
+            ctx.success(tr!("Winecarte {installed} is up to date.", installed));
             return Ok(());
         }
         (Some(installed), None) => {
-            ctx.warn(format!(
-                "Could not find the latest Winecarte release. Winecarte {installed} was not updated."
+            ctx.warn(tr!(
+                "Could not find the latest Winecarte release. Winecarte {installed} was not updated.",
+                installed
             ));
             return Ok(());
         }
@@ -53,19 +55,22 @@ pub fn check(ctx: &Ctx) -> Result<()> {
 
     let updating = installed.is_some();
     ctx.info(if updating {
-        "Updating Winecarte..."
+        tr!("Updating Winecarte...")
     } else {
-        "Installing Winecarte..."
+        tr!("Installing Winecarte...")
     });
 
     let Some(target) = target else {
-        ctx.warn("Could not find a Winecarte release to install, skipping.");
+        ctx.warn(tr!(
+            "Could not find a Winecarte release to install, skipping."
+        ));
         return Ok(());
     };
     let Some(asset_url) = net::github_release_asset_url(REPO, &target, &ctx.stop) else {
         ctx.check()?;
-        ctx.warn(format!(
-            "No release asset found for Winecarte {target}, skipping."
+        ctx.warn(tr!(
+            "No release asset found for Winecarte {target}, skipping.",
+            target
         ));
         return Ok(());
     };
@@ -82,9 +87,9 @@ pub fn check(ctx: &Ctx) -> Result<()> {
     )?;
 
     ctx.success(if updating {
-        format!("Updated Winecarte to {target}.")
+        tr!("Updated Winecarte to {target}.", target)
     } else {
-        format!("Installed Winecarte {target}.")
+        tr!("Installed Winecarte {target}.", target)
     });
     Ok(())
 }

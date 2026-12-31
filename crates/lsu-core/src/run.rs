@@ -13,7 +13,7 @@ use anyhow::{bail, Context as _, Result};
 
 use crate::frontend::{Frontend, Level, LogFrontend};
 use crate::layout::{Kind, Layout};
-use crate::{launchers, session, shortcut, winetricks};
+use crate::{launchers, session, shortcut, tr, winetricks};
 
 fn pidfile(layout: &Layout) -> PathBuf {
     layout.pfx.join("winehub.pid")
@@ -48,7 +48,11 @@ pub fn exec(target_dir: Option<&Path>, tool: &str, args: &[OsString]) -> Result<
     let layout = session::installed(target_dir)?;
     let program = layout.bin.join(tool);
     let err = command(&layout, &program).args(args).exec();
-    bail!("Cannot start {}: {err}", program.display());
+    bail!(tr!(
+        "Cannot start {program}: {err}",
+        program = program.display(),
+        err
+    ));
 }
 
 /// `lsu winetricks`: replaces this process with the bundled winetricks, run
@@ -59,7 +63,11 @@ pub fn exec_winetricks(target_dir: Option<&Path>, args: &[OsString]) -> Result<(
     let mut cmd = command(&layout, &program);
     winetricks::pin_wine(&mut cmd, &layout.bin.join("wine"));
     let err = cmd.args(args).exec();
-    bail!("Cannot start {}: {err}", program.display());
+    bail!(tr!(
+        "Cannot start {program}: {err}",
+        program = program.display(),
+        err
+    ));
 }
 
 /// The Wine command for `args`. A shortcut to a program becomes the program,
@@ -169,7 +177,11 @@ pub fn run(target_dir: Option<&Path>, args: &[OsString]) -> Result<i32> {
 
     if pid_running(&pidfile) {
         let err = wine.exec();
-        bail!("Cannot start {:?}: {err}", wine.get_program());
+        bail!(tr!(
+            "Cannot start {program}: {err}",
+            program = format_args!("{:?}", wine.get_program()),
+            err
+        ));
     }
     let _ = fs::remove_file(&pidfile);
 
@@ -228,6 +240,6 @@ pub fn update_launchers(layout: Layout, ui: &dyn Frontend, only_new: bool) -> Re
     let session = session::open(layout, ui, true, false)?;
     launchers::update(&session.ctx, only_new);
     session.ctx.check()?;
-    ui.message(Level::Info, "Desktop launchers are up to date.");
+    ui.message(Level::Info, tr!("Desktop launchers are up to date."));
     Ok(())
 }

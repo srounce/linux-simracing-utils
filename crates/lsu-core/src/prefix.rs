@@ -12,7 +12,7 @@ use anyhow::{bail, Context as _, Result};
 use crate::context::Ctx;
 use crate::proc::Running;
 use crate::stop::POLL;
-use crate::{launchers, winetricks};
+use crate::{launchers, tr, winetricks};
 
 const DWORD: &str = "REG_DWORD";
 const SZ: &str = "REG_SZ";
@@ -82,7 +82,9 @@ const SERVICES: Duration = Duration::from_secs(90);
 /// that outlives the wait has the user's programs in it, so the run goes on.
 fn wait_for_wineserver(ctx: &Ctx) {
     if !wait(ctx, SERVICES) && !ctx.stopped() {
-        ctx.warn("Timed out waiting for programs in the Wine prefix to exit. Continuing.");
+        ctx.warn(tr!(
+            "Timed out waiting for programs in the Wine prefix to exit. Continuing."
+        ));
     }
 }
 
@@ -136,10 +138,10 @@ fn boot(ctx: &Ctx) -> Result<()> {
             .stderr(log),
     )?;
     if !status.success() {
-        bail!(
-            "Cannot create the Wine prefix. See {}.",
-            ctx.layout.prefix_log().display()
-        );
+        bail!(tr!(
+            "Cannot create the Wine prefix. See {log}.",
+            log = ctx.layout.prefix_log().display()
+        ));
     }
     wait_for_wineserver(ctx);
     Ok(ctx.check()?)
@@ -147,7 +149,10 @@ fn boot(ctx: &Ctx) -> Result<()> {
 
 fn create(ctx: &Ctx) -> Result<()> {
     let pfx = &ctx.layout.pfx;
-    ctx.info(format!("Creating the Wine prefix at {}...", pfx.display()));
+    ctx.info(tr!(
+        "Creating the Wine prefix at {prefix}...",
+        prefix = pfx.display()
+    ));
     let new = !pfx.exists();
     fs::create_dir_all(pfx)?;
 
@@ -160,12 +165,15 @@ fn create(ctx: &Ctx) -> Result<()> {
     }
     booted?;
 
-    ctx.success(format!("Created the Wine prefix at {}.", pfx.display()));
+    ctx.success(tr!(
+        "Created the Wine prefix at {prefix}.",
+        prefix = pfx.display()
+    ));
     Ok(())
 }
 
 fn set_registry_entries(ctx: &Ctx) -> Result<()> {
-    ctx.info("Updating the registry...");
+    ctx.info(tr!("Updating the registry..."));
 
     for (key, name, kind, data) in REGISTRY {
         let log = prefix_log(ctx)?;
@@ -176,10 +184,12 @@ fn set_registry_entries(ctx: &Ctx) -> Result<()> {
                 .stderr(log),
         )?;
         if !status.success() {
-            bail!(
-                "Cannot set registry value {key}\\{name}. See {}.",
-                ctx.layout.prefix_log().display()
-            );
+            bail!(tr!(
+                "Cannot set registry value {key}\\{name}. See {log}.",
+                key,
+                name,
+                log = ctx.layout.prefix_log().display()
+            ));
         }
     }
 
@@ -189,7 +199,7 @@ fn set_registry_entries(ctx: &Ctx) -> Result<()> {
     wait_for_wineserver(ctx);
     ctx.check()?;
 
-    ctx.info("Updated the registry.");
+    ctx.info(tr!("Updated the registry."));
     Ok(())
 }
 

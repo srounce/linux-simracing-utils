@@ -4,6 +4,7 @@ use anyhow::{bail, Result};
 
 use crate::context::Ctx;
 use crate::layout::which_in;
+use crate::tr;
 
 fn first_number(text: &str) -> Option<u32> {
     let start = text.find(|c: char| c.is_ascii_digit())?;
@@ -29,9 +30,9 @@ fn missing_tools(path: &str) -> (bool, bool) {
 fn missing_tools_message(missing: (bool, bool)) -> Option<&'static str> {
     match missing {
         (false, false) => None,
-        (true, false) => Some("Winetricks requires programs that were not found: wget or curl. Install them with your package manager, then run `lsu install` again."),
-        (false, true) => Some("Winetricks requires programs that were not found: sha256sum. Install them with your package manager, then run `lsu install` again."),
-        (true, true) => Some("Winetricks requires programs that were not found: wget or curl, sha256sum. Install them with your package manager, then run `lsu install` again."),
+        (true, false) => Some(tr!("Winetricks requires programs that were not found: wget or curl. Install them with your package manager, then run `lsu install` again.")),
+        (false, true) => Some(tr!("Winetricks requires programs that were not found: sha256sum. Install them with your package manager, then run `lsu install` again.")),
+        (true, true) => Some(tr!("Winetricks requires programs that were not found: wget or curl, sha256sum. Install them with your package manager, then run `lsu install` again.")),
     }
 }
 
@@ -40,10 +41,10 @@ fn missing_tools_message(missing: (bool, bool)) -> Option<&'static str> {
 pub fn check(ctx: &Ctx) -> Result<()> {
     let wine = ctx.layout.bin.join("wine");
     if which_in("wine", &ctx.path_env()).as_deref() != Some(wine.as_path()) {
-        bail!(
-            "The bundled Wine was not found in {}. Run `lsu install` to install it.",
-            ctx.layout.bin.display()
-        );
+        bail!(tr!(
+            "The bundled Wine was not found in {dir}. Run `lsu install` to install it.",
+            dir = ctx.layout.bin.display()
+        ));
     }
 
     let wine_version = ctx
@@ -53,13 +54,14 @@ pub fn check(ctx: &Ctx) -> Result<()> {
     ctx.check()?;
     if !first_number(&wine_version).is_some_and(|major| major >= 11) {
         if wine_version.is_empty() {
-            bail!(
+            bail!(tr!(
                 "Wine 11 or newer is required (found: unknown). Run `lsu install` to reinstall the bundled Wine."
-            );
+            ));
         }
-        bail!(
-            "Wine 11 or newer is required (found: {wine_version}). Run `lsu install` to reinstall the bundled Wine."
-        );
+        bail!(tr!(
+            "Wine 11 or newer is required (found: {wine_version}). Run `lsu install` to reinstall the bundled Wine.",
+            wine_version
+        ));
     }
 
     if let Some(message) = missing_tools_message(missing_tools(&ctx.path_env())) {

@@ -9,7 +9,7 @@ use anyhow::{bail, Context as _, Result};
 use crate::context::Ctx;
 use crate::frontend::Question;
 use crate::prefix;
-use crate::text::plural;
+use crate::tr;
 
 const KEY: &str = r"HKLM\System\CurrentControlSet\Services\winebus";
 const VALUE: &str = "EnableHidraw";
@@ -25,7 +25,7 @@ pub fn normalise_id(id: &str) -> Result<String> {
     let lower = id.to_ascii_lowercase();
     let digits = lower.strip_prefix("0x").unwrap_or(&lower);
     if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-        bail!("Invalid ID '{id}': expected 4 hex digits.");
+        bail!(tr!("Invalid ID '{id}': expected 4 hex digits.", id));
     }
     Ok(digits.to_owned())
 }
@@ -108,9 +108,10 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
         Some(entries) => entries,
         None => {
             if on_disk_before {
-                bail!(
-                    "Cannot read {VALUE}: `wine reg query` failed. The registry was not changed."
-                );
+                bail!(tr!(
+                    "Cannot read {value}: `wine reg query` failed. The registry was not changed.",
+                    value = VALUE
+                ));
             }
             Vec::new()
         }
@@ -119,11 +120,19 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
     let present = has_entry(&entries, &entry);
     match action {
         Action::Add if present => {
-            ctx.info(format!("{entry} is already in {VALUE}, nothing to do."));
+            ctx.info(tr!(
+                "{entry} is already in {value}, nothing to do.",
+                entry,
+                value = VALUE
+            ));
             return Ok(());
         }
         Action::Remove if !present => {
-            ctx.info(format!("{entry} is not in {VALUE}, nothing to do."));
+            ctx.info(tr!(
+                "{entry} is not in {value}, nothing to do.",
+                entry,
+                value = VALUE
+            ));
             return Ok(());
         }
         Action::Add => entries.push(entry.clone()),
@@ -141,10 +150,17 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
         // falls back to its default.
         let (ok, output) = reg(ctx, &["delete", KEY, "/v", VALUE, "/f"])?;
         if !ok {
-            bail!("Cannot remove {VALUE}: {}", last_lines(&output));
+            bail!(tr!(
+                "Cannot remove {value}: {output}",
+                value = VALUE,
+                output = last_lines(&output)
+            ));
         }
         if read_list(ctx)?.is_some() {
-            bail!("Cannot remove {VALUE}: `reg delete` ran but the value still exists.");
+            bail!(tr!(
+                "Cannot remove {value}: `reg delete` ran but the value still exists.",
+                value = VALUE
+            ));
         }
     } else {
         let data = entries.join(r"\0");
@@ -163,34 +179,49 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
             ],
         )?;
         if !ok {
-            bail!("Cannot write {VALUE}: {}", last_lines(&output));
+            bail!(tr!(
+                "Cannot write {value}: {output}",
+                value = VALUE,
+                output = last_lines(&output)
+            ));
         }
         // The exit status alone is not trusted: the value is read back.
         let Some(written) = read_list(ctx)? else {
-            bail!("Cannot write {VALUE}: `reg add` ran but the value cannot be read back.");
+            bail!(tr!(
+                "Cannot write {value}: `reg add` ran but the value cannot be read back.",
+                value = VALUE
+            ));
         };
         match (action, has_entry(&written, &entry)) {
-            (Action::Add, false) => {
-                bail!("Cannot add {entry}: `reg add` ran but the entry is not in {VALUE}.")
-            }
-            (Action::Remove, true) => {
-                bail!("Cannot remove {entry}: `reg add` ran but the entry is still in {VALUE}.")
-            }
+            (Action::Add, false) => bail!(tr!(
+                "Cannot add {entry}: `reg add` ran but the entry is not in {value}.",
+                entry,
+                value = VALUE
+            )),
+            (Action::Remove, true) => bail!(tr!(
+                "Cannot remove {entry}: `reg add` ran but the entry is still in {value}.",
+                entry,
+                value = VALUE
+            )),
             _ => {}
         }
     }
 
     let n = entries.len();
     ctx.success(match action {
-        Action::Add => plural(
+        Action::Add => tr!(
+            "Added {entry} ({n} device in {value})."
+                | "Added {entry} ({n} devices in {value})." % n,
+            entry,
             n,
-            format!("Added {entry} ({n} device in {VALUE})."),
-            format!("Added {entry} ({n} devices in {VALUE})."),
+            value = VALUE
         ),
-        Action::Remove => plural(
+        Action::Remove => tr!(
+            "Removed {entry} ({n} device in {value})."
+                | "Removed {entry} ({n} devices in {value})." % n,
+            entry,
             n,
-            format!("Removed {entry} ({n} device in {VALUE})."),
-            format!("Removed {entry} ({n} devices in {VALUE})."),
+            value = VALUE
         ),
     });
 
@@ -202,9 +233,9 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
     } else if no_restart || ctx.unattended {
         Ok(false)
     } else {
-        let question = format!(
-            "wineserver is running for {}. Restarting wineserver stops all programs in the Wine prefix. Restart wineserver?",
-            pfx.display()
+        let question = tr!(
+            "wineserver is running for {prefix}. Restarting wineserver stops all programs in the Wine prefix. Restart wineserver?",
+            prefix = pfx.display()
         );
         ctx.ui.confirm(Question::new(&question), false)
     };
@@ -212,12 +243,15 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
     // The change is already made, so a cancel still says how to apply it.
     if asked == Ok(true) {
         let _ = ctx.status(ctx.wineserver().arg("-k"));
-        ctx.info("Stopped wineserver. The change takes effect when wineserver next starts.");
+        ctx.info(tr!(
+            "Stopped wineserver. The change takes effect when wineserver next starts."
+        ));
     } else {
-        ctx.info(format!(
-            "Restart wineserver to apply the change:\n  WINEPREFIX=\"{}\" \"{}\" -k",
-            pfx.display(),
-            ctx.layout.bin.join("wineserver").display()
+        // The command is kept as it is, for the user to copy.
+        ctx.info(tr!(
+            "Restart wineserver to apply the change:\n  WINEPREFIX=\"{prefix}\" \"{wineserver}\" -k",
+            prefix = pfx.display(),
+            wineserver = ctx.layout.bin.join("wineserver").display()
         ));
     }
     asked?;

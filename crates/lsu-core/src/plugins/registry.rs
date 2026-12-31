@@ -9,6 +9,7 @@ use super::source::PluginSource;
 use crate::context::Ctx;
 use crate::layout::same_file;
 use crate::net;
+use crate::tr;
 
 pub const FILE_NAME: &str = "index";
 
@@ -89,8 +90,9 @@ impl Registry {
             let library = fields.next() == Some("library");
 
             if !is_name(id) {
-                problems.push(format!(
-                    "Ignoring plugin '{id}': invalid id, only lowercase letters, digits, - and _ are allowed."
+                problems.push(tr!(
+                    "Ignoring plugin '{id}': invalid id, only lowercase letters, digits, - and _ are allowed.",
+                    id
                 ));
                 continue;
             }
@@ -102,7 +104,11 @@ impl Registry {
                     source,
                     library,
                 }),
-                Err(err) => problems.push(format!("Ignoring plugin '{id}': {err:#}.")),
+                Err(err) => problems.push(tr!(
+                    "Ignoring plugin '{id}': {err}.",
+                    id,
+                    err = format_args!("{err:#}")
+                )),
             }
         }
         (registry, problems)

@@ -16,7 +16,7 @@ use crate::layout::{self, Kind, Layout};
 use crate::settings::{self, conf_get, conf_set};
 use crate::stop::Stop;
 use crate::wine::Wine;
-use crate::{launchers, prefix, proc, run, scripts, session};
+use crate::{launchers, prefix, proc, run, scripts, session, tr};
 
 /// Set in the user's settings once the offer has been answered.
 const OFFER_KEY: &str = "LSU_MIGRATE_OFFER";
@@ -92,7 +92,11 @@ fn tree_size(path: &Path) -> u64 {
 }
 
 fn gib(bytes: u64) -> String {
-    format!("{:.1} GiB", bytes as f64 / (1u64 << 30) as f64)
+    // A size in gibibytes, such as "1.5 GiB".
+    tr!(
+        "{size} GiB",
+        size = format_args!("{:.1}", bytes as f64 / (1u64 << 30) as f64)
+    )
 }
 
 fn remove(path: &Path) -> std::io::Result<()> {
@@ -132,16 +136,25 @@ fn move_entry(src: &Path, dest: &Path, stop: &Stop) -> Result<()> {
 /// Fails unless the install can be moved now.
 fn preflight(from: &Layout, to: &Layout, list: &[(PathBuf, PathBuf)]) -> Result<()> {
     if from.kind != Kind::Portable || !from.is_install() {
-        bail!("No install found at {}.", from.target.display());
+        bail!(tr!(
+            "No install found at {dir}.",
+            dir = from.target.display()
+        ));
     }
     if to.is_install() {
-        bail!("An install already exists at {}.", to.target.display());
+        bail!(tr!(
+            "An install already exists at {dir}.",
+            dir = to.target.display()
+        ));
     }
     if let Some((_, dest)) = list
         .iter()
         .find(|(_, dest)| exists(dest) && !is_empty_dir(dest))
     {
-        bail!("{} already exists and is not empty.", dest.display());
+        bail!(tr!(
+            "{path} already exists and is not empty.",
+            path = dest.display()
+        ));
     }
     Ok(())
 }
@@ -158,7 +171,9 @@ fn require_idle(from: &Layout, ui: &dyn Frontend, unattended: bool) -> Result<()
     }
     session.ctx.check()?;
     if prefix::server_running(&from.pfx) || run::manager_running(from) {
-        bail!("Programs are running in the Wine prefix. Close them and try again.");
+        bail!(tr!(
+            "Programs are running in the Wine prefix. Close them and try again."
+        ));
     }
     Ok(())
 }
@@ -176,20 +191,20 @@ fn check_copies(list: &[(PathBuf, PathBuf)], ui: &dyn Frontend, unattended: bool
     let size: u64 = copied.iter().map(|(src, _)| tree_size(src)).sum();
     if let Some(free) = free_bytes(first_dest) {
         if size > free {
-            bail!(
-                "Not enough free space at the destination: {} available, {} required.",
-                gib(free),
-                gib(size)
-            );
+            bail!(tr!(
+                "Not enough free space at the destination: {free} available, {size} required.",
+                free = gib(free),
+                size = gib(size)
+            ));
         }
     }
-    let why = format!(
-        "The destination is on another filesystem. {} must be copied, which can take a while.",
-        gib(size)
+    let why = tr!(
+        "The destination is on another filesystem. {size} must be copied, which can take a while.",
+        size = gib(size)
     );
     if unattended {
         ui.message(Level::Warn, &why);
-    } else if !ui.confirm(Question::new("Continue?").warning(&why), true)? {
+    } else if !ui.confirm(Question::new(tr!("Continue?")).warning(&why), true)? {
         return Err(Cancelled.into());
     }
     Ok(())
@@ -246,10 +261,10 @@ pub fn run(from: Layout, ui: &dyn Frontend, unattended: bool) -> Result<Layout> 
 
     ui.message(
         Level::Info,
-        &format!(
-            "Moving {} to {}...",
-            from.target.display(),
-            to.target.display()
+        &tr!(
+            "Moving {from} to {to}...",
+            from = from.target.display(),
+            to = to.target.display()
         ),
     );
     for (done, (src, dest)) in list.iter().enumerate() {
@@ -273,9 +288,9 @@ pub fn run(from: Layout, ui: &dyn Frontend, unattended: bool) -> Result<Layout> 
     if fs::remove_dir(&from.target).is_err() && from.target.exists() {
         ui.message(
             Level::Info,
-            &format!(
-                "{} was not removed: directory not empty.",
-                from.target.display()
+            &tr!(
+                "{dir} was not removed: directory not empty.",
+                dir = from.target.display()
             ),
         );
     }
@@ -283,13 +298,14 @@ pub fn run(from: Layout, ui: &dyn Frontend, unattended: bool) -> Result<Layout> 
     match rebuild(&to, ui, unattended) {
         Ok(()) => ui.message(
             Level::Success,
-            &format!("Moved the install to {}.", to.target.display()),
+            &tr!("Moved the install to {dir}.", dir = to.target.display()),
         ),
         Err(err) => ui.message(
             Level::Warn,
-            &format!(
-                "Moved the install to {}, but setup failed ({err:#}). Run `lsu install` to finish.",
-                to.target.display()
+            &tr!(
+                "Moved the install to {dir}, but setup failed ({err}). Run `lsu install` to finish.",
+                dir = to.target.display(),
+                err = format_args!("{err:#}")
             ),
         ),
     }
@@ -304,19 +320,19 @@ pub fn offer(from: &Layout, ui: &dyn Frontend, unattended: bool) -> Result<Optio
         return Ok(None);
     }
 
-    let why = format!(
-        "The install is in {}. The default location is the XDG directories ({}).",
-        from.target.display(),
-        Layout::xdg().target.display()
+    let why = tr!(
+        "The install is in {dir}. The default location is the XDG directories ({xdg}).",
+        dir = from.target.display(),
+        xdg = Layout::xdg().target.display()
     );
     if !ui.confirm(
-        Question::new("Move the install to the XDG directories?").detail(&why),
+        Question::new(tr!("Move the install to the XDG directories?")).detail(&why),
         false,
     )? {
         let _ = conf_set(&conf, OFFER_KEY, "declined");
         ui.message(
             Level::Info,
-            "The install was not moved. Run `lsu fix migrate` to move it later.",
+            tr!("The install was not moved. Run `lsu fix migrate` to move it later."),
         );
         return Ok(None);
     }
@@ -325,7 +341,13 @@ pub fn offer(from: &Layout, ui: &dyn Frontend, unattended: bool) -> Result<Optio
         Ok(to) => Ok(Some(to)),
         Err(err) if is_cancel(&err) => Err(err),
         Err(err) => {
-            ui.message(Level::Warn, &format!("The install was not moved: {err:#}"));
+            ui.message(
+                Level::Warn,
+                &tr!(
+                    "The install was not moved: {err}",
+                    err = format_args!("{err:#}")
+                ),
+            );
             Ok(None)
         }
     }

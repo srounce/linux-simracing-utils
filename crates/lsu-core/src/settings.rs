@@ -5,6 +5,8 @@ use std::path::Path;
 
 use anyhow::{bail, Context as _, Result};
 
+use crate::tr;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
     Release,
@@ -92,7 +94,10 @@ pub fn load(conf: &Path, env: impl Fn(&str) -> Option<String>) -> Result<Setting
     let wine_channel = match setting("LSU_WINE_CHANNEL", "prerelease").as_str() {
         "release" => Channel::Release,
         "prerelease" => Channel::Prerelease,
-        other => bail!("Invalid LSU_WINE_CHANNEL '{other}': expected release or prerelease."),
+        other => bail!(tr!(
+            "Invalid LSU_WINE_CHANNEL '{other}': expected release or prerelease.",
+            other
+        )),
     };
 
     Ok(Settings {
