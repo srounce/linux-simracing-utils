@@ -701,7 +701,7 @@ mod tests {
 
         if which_in("git", &ctx.path_env()).is_none() {
             let err = source.fetch(&ctx, &dest, false).unwrap_err();
-            assert!(err.to_string().contains("git is not installed"), "{err}");
+            assert!(err.to_string().contains("but is not installed"), "{err}");
             return;
         }
 

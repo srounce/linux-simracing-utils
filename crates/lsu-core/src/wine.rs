@@ -5,10 +5,10 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-use anyhow::{bail, Context as _, Result};
+use anyhow::{anyhow, bail, Context as _, Result};
 
 use crate::context::Ctx;
-use crate::frontend::Question;
+use crate::frontend::{is_cancel, Question};
 use crate::net::{self, Compression};
 use crate::settings::{self, Channel, Settings};
 use crate::{nix, version};
@@ -269,9 +269,12 @@ impl<'a> Wine<'a> {
         let wine_bin = ctx.layout.wine_dir().join("bin");
 
         if Path::new("/etc/NIXOS").exists() {
-            nix::setup_wine_runtime(ctx).with_context(|| {
-                format!(
-                    "Failed to set up Wine's nix runtime (see {}). Check that nix is available and you are online, then run this again.",
+            nix::setup_wine_runtime(ctx).map_err(|err| {
+                if is_cancel(&err) {
+                    return err;
+                }
+                anyhow!(
+                    "Cannot set up Wine's nix runtime ({err:#}). Check that nix is available and you are online, then run `lsu install` again. Full log: {}",
                     ctx.layout.install_log().display()
                 )
             })?;
