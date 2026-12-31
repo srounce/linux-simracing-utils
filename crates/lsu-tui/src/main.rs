@@ -372,7 +372,7 @@ mod tests {
         let asked = screen(&tui);
         assert!(asked.contains("Stop the running job?"), "{asked}");
         assert!(
-            asked.contains("Changes already made will not be reverted."),
+            asked.contains("Changes already made will not be undone."),
             "{asked}"
         );
 

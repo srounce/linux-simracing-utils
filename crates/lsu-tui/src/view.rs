@@ -27,7 +27,7 @@ const CONFIRM_HINTS: [(&str, &str); 6] = [
 ];
 
 const STOP_QUESTION: &str = "Stop the running job?";
-const STOP_DETAIL: &str = "Changes already made will not be reverted.";
+const STOP_DETAIL: &str = "Changes already made will not be undone.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogLine {
@@ -1324,7 +1324,7 @@ mod tests {
         let shown = text(&rows).join("\n");
         assert!(shown.contains("Stop the running job?"), "{shown}");
         assert!(
-            shown.contains("Changes already made will not be reverted."),
+            shown.contains("Changes already made will not be undone."),
             "{shown}"
         );
         assert_eq!(state.stopping, Some(false));

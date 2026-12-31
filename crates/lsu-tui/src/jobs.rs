@@ -112,7 +112,7 @@ fn add_source(env: &Env, ui: &dyn Frontend) -> Result<Option<bool>> {
     let link = if Path::new(folder).is_dir() {
         let asked = ui.confirm(
             Question::new("Symlink the directory instead of copying?")
-                .detail("Changes to a symlinked directory apply without an update."),
+                .detail("Changes to a symlinked directory take effect without an update."),
             false,
         );
         let Ok(link) = asked else {
@@ -136,9 +136,7 @@ fn remove(env: &Env, ui: &dyn Frontend, name: String, label: &str) -> Result<Opt
         "Remove".to_owned(),
         "Force remove".to_owned(),
     ];
-    let question = format!(
-        "Remove {label}? Force remove ignores a failed remove step. Installed files require manual removal."
-    );
+    let question = format!("Remove {label}?");
     let force = match ui.choose(Question::new(&question), &options, 0) {
         Ok(1) => false,
         Ok(2) => true,
@@ -272,7 +270,7 @@ pub fn build(action: Action, env: Env) -> Job {
             Action::StopWineserver => {
                 let layout = session::installed(env.target().as_deref())?;
                 let stop = ui.confirm(
-                    "Stop wineserver? All programs running in the Wine prefix will be terminated."
+                    "Stop wineserver? All programs running in the Wine prefix will be stopped."
                         .into(),
                     false,
                 );
@@ -367,7 +365,7 @@ pub fn facts(env: &Env) -> Facts {
             "Layout".to_owned(),
             match layout.kind {
                 Kind::Xdg => "XDG directories",
-                Kind::Portable => "Portable, single directory",
+                Kind::Portable => "Portable, everything in one directory",
             }
             .to_owned(),
         ),

@@ -571,7 +571,7 @@ export component AppWindow inherits Window {
                         }
 
                         if !root.installed: Text {
-                            text: "Not installed. Run Install on the Overview page.";
+                            text: "Nothing is installed yet. Click Install on the Overview page.";
                             color: Tones.muted;
                             vertical-stretch: 1;
                             vertical-alignment: top;
@@ -788,7 +788,7 @@ export component AppWindow inherits Window {
                     }
 
                     if !root.installed: Text {
-                        text: "Not installed. Run Install on the Overview page.";
+                        text: "Nothing is installed yet. Click Install on the Overview page.";
                         color: Tones.muted;
                         vertical-stretch: 1;
                         vertical-alignment: top;
@@ -876,7 +876,7 @@ export component AppWindow inherits Window {
 
                                 Task {
                                     title: "Stop wineserver";
-                                    detail: "Terminate all programs running in the Wine prefix.";
+                                    detail: "Stop all programs running in the Wine prefix.";
                                     button: "Stop...";
                                     enabled: root.ready;
                                     run => {
@@ -892,7 +892,7 @@ export component AppWindow inherits Window {
                                 spacing: 12px;
                                 Task {
                                     title: "List devices";
-                                    detail: "List the USB devices Wine uses through hidraw instead of SDL.";
+                                    detail: "List the USB devices that Wine reads through hidraw instead of SDL.";
                                     button: "Show";
                                     enabled: root.ready;
                                     run => {
@@ -902,7 +902,7 @@ export component AppWindow inherits Window {
 
                                 Task {
                                     title: "Add device";
-                                    detail: "Add a device by vendor and product ID. Applies when wineserver next starts.";
+                                    detail: "Add a device by vendor and product ID. The change takes effect when wineserver next starts.";
                                     button: "Add...";
                                     enabled: root.ready;
                                     run => {

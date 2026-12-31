@@ -292,8 +292,7 @@ impl App {
             Prompt::decide(question, "Stop and quit")
         } else {
             let title = format!("Stop \"{}\"?", ui.get_job_title());
-            let question =
-                Question::new(&title).detail("Changes already made will not be reverted.");
+            let question = Question::new(&title).detail("Changes already made will not be undone.");
             Prompt::decide(question, "Stop")
         };
         self.prompt(ui, prompt, "");

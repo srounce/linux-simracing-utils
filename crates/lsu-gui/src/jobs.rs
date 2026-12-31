@@ -203,7 +203,7 @@ pub fn question(action: &Action) -> Option<Prompt> {
         ),
         Action::PluginAddSource { link: None, .. } => Prompt::new(
             Question::new("Symlink the directory instead of copying?")
-                .detail("Changes to a symlinked directory apply without an update."),
+                .detail("Changes to a symlinked directory take effect without an update."),
             bridge::Kind::Confirm {
                 yes: "Symlink".to_owned(),
                 no: "Copy".to_owned(),
@@ -219,7 +219,7 @@ pub fn question(action: &Action) -> Option<Prompt> {
             ..
         } => Prompt::decide(
             Question::new(&format!("Remove {label}?")).detail(
-                "The plugin's remove step will run, then the plugin files and unused dependencies will be removed.",
+                "The plugin files and unused dependencies will be removed.",
             ),
             "Remove",
         ),
@@ -229,7 +229,7 @@ pub fn question(action: &Action) -> Option<Prompt> {
         Action::WineCommand => input("Wine command", "e.g. notepad or control", ""),
         Action::StopWineserver { confirmed: false } => Prompt::decide(
             Question::new("Stop wineserver?")
-                .detail("All programs running in the Wine prefix will be terminated."),
+                .detail("All programs running in the Wine prefix will be stopped."),
             "Stop",
         ),
         Action::HidrawAdd { vid: None, .. } => input(
@@ -581,7 +581,7 @@ pub fn facts(env: &Env) -> Facts {
         folder: layout.target.display().to_string(),
         layout: match layout.kind {
             Kind::Xdg => "XDG directories",
-            Kind::Portable => "Portable, single directory",
+            Kind::Portable => "Portable, everything in one directory",
         }
         .to_owned(),
         wine: version_file(&layout.wine_dir().join(".wine-version")).unwrap_or_else(missing),

@@ -224,7 +224,7 @@ enum PluginItem {
     Remove,
 }
 
-const NO_INSTALL: &str = "Not installed. Run Install on the Overview screen.";
+const NO_INSTALL: &str = "Nothing is installed yet. Select Install on the Overview screen.";
 const NO_LSU: &str = "lsu not found next to lsu-tui or on PATH. \
     Install, plugins and launcher repair require lsu.";
 const NO_APPS: &str = "No apps found. Add programs on the Plugins screen.";
@@ -249,17 +249,17 @@ fn tools() -> Vec<(Entry, Action)> {
         ),
         tool(
             "Stop wineserver...",
-            "Terminate all programs running in the Wine prefix.",
+            "Stop all programs running in the Wine prefix.",
             Action::StopWineserver,
         ),
         tool(
             "List hidraw devices",
-            "List the USB devices Wine uses through hidraw instead of SDL.",
+            "List the USB devices that Wine reads through hidraw instead of SDL.",
             Action::HidrawList,
         ),
         tool(
             "Add hidraw device...",
-            "Add a device by vendor and product ID. Applies when wineserver next starts.",
+            "Add a device by vendor and product ID. The change takes effect when wineserver next starts.",
             Action::HidrawAdd,
         ),
         tool(
@@ -601,7 +601,7 @@ impl App {
                 return None;
             }
             KeyCode::Char('u' | 'r') if !row.installed => {
-                self.set_notice(&format!("{} is not installed. Press a to add.", row.id));
+                self.set_notice(&format!("{} is not installed. Press a to add it.", row.id));
                 return None;
             }
             KeyCode::Char('u') => PluginItem::Update,
@@ -847,7 +847,7 @@ impl App {
                 Span::styled(clean(why), theme::fg(Role::Error)),
             ]),
             Plugins::Loaded(rows) if rows.is_empty() => Some(vec![Span::styled(
-                "No plugins found. Press s to add from URL or path.",
+                "No plugins found. Press s to add one from a URL or path.",
                 theme::fg(Role::Muted),
             )]),
             Plugins::Loaded(_) => None,
@@ -1326,7 +1326,7 @@ mod tests {
         assert_eq!(press(&mut app, KeyCode::Enter), None);
         assert_eq!(app.screen(), &Screen::Home);
         let rows = screen(&app, 80, 24);
-        assert!(find(&rows, &["! Not installed. Run Install"]).is_some());
+        assert!(find(&rows, &["! Nothing is installed yet"]).is_some());
     }
 
     #[test]
