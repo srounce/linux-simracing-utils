@@ -188,7 +188,7 @@ LSU_WINE_VERSION=latest lsu install
 
 ## NixOS
 
-The Wine release is a generic build. On NixOS `lsu` fetches its libraries, glibc and patchelf from a pinned nixpkgs revision, sets the loader of Wine's executables and writes wrappers in `bin/` that add the libraries. This needs `nix` with network access during `lsu install`. No nix-ld or system Wine is used.
+The Wine release is a generic build. On NixOS `lsu` fetches its libraries, glibc and patchelf from a pinned nixpkgs revision, then patches Wine's executables and Unix-side modules to load them. This needs `nix` with network access during `lsu install`. No nix-ld or system Wine is used.
 
 ## Writing a plugin
 

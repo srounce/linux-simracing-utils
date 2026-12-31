@@ -46,8 +46,8 @@ pub fn install(ctx: &Ctx) -> Result<()> {
 }
 
 /// Points winetricks at `wine` as both WINE and WINE64: it otherwise reads the
-/// ELF class of `wine`, gets nothing from a wrapper script, and falls back to
-/// a system wine64.
+/// ELF class of `wine`, gets nothing from a script such as `silent_wine`, and
+/// falls back to a system wine64.
 pub fn pin_wine(cmd: &mut Command, wine: &Path) {
     cmd.env("WINE", wine).env("WINE64", wine);
 }

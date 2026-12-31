@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 use std::fs;
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use anyhow::{bail, Context as _, Result};
@@ -263,47 +263,28 @@ impl<'a> Wine<'a> {
         Ok(())
     }
 
-    /// Plain symlinks, or on NixOS wrappers that add the pinned library set.
+    /// Symlinks to the bundled Wine, which on NixOS is first patched to run.
     pub fn install_bin_entries(&self) -> Result<()> {
         let ctx = self.ctx;
         let wine_bin = ctx.layout.wine_dir().join("bin");
 
-        let lib_path = if Path::new("/etc/NIXOS").exists() {
-            Some(nix::setup_wine_runtime(ctx).with_context(|| {
+        if Path::new("/etc/NIXOS").exists() {
+            nix::setup_wine_runtime(ctx).with_context(|| {
                 format!(
                     "Failed to set up Wine's nix runtime (see {}). Check that nix is available and you are online, then run this again.",
                     ctx.layout.install_log().display()
                 )
-            })?)
-        } else {
-            None
-        };
+            })?;
+        }
 
         for tool in BIN_TOOLS {
             let entry = ctx.layout.bin.join(tool);
-            let target = wine_bin.join(tool);
 
-            // An earlier install may have left a symlink here, and writing
-            // through it would clobber the real binary.
+            // Also clears the wrapper script that older installs wrote on NixOS.
             if entry.is_symlink() || entry.exists() {
                 fs::remove_file(&entry)?;
             }
-
-            match &lib_path {
-                None => symlink(&target, &entry)?,
-                Some(lib_path) => {
-                    fs::write(
-                        &entry,
-                        format!(
-                            "#!/usr/bin/env bash\n\
-                             export LD_LIBRARY_PATH=\"${{LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}}{lib_path}\"\n\
-                             exec \"{}\" \"$@\"\n",
-                            target.display()
-                        ),
-                    )?;
-                    fs::set_permissions(&entry, fs::Permissions::from_mode(0o755))?;
-                }
-            }
+            symlink(wine_bin.join(tool), &entry)?;
         }
         Ok(())
     }
