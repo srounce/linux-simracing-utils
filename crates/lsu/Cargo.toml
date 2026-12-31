@@ -10,3 +10,7 @@ anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 libc = "0.2"
 lsu-core = { path = "../lsu-core" }
+
+[dev-dependencies]
+lsu-core = { path = "../lsu-core", features = ["pseudo"] }
+tempfile = "3"

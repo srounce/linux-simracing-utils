@@ -28,7 +28,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use lsu_core::frontend::{is_cancel, Frontend, Level};
 use lsu_core::install::{self, Options};
-use lsu_core::{action, apps, hidraw, layout, migrate, run, session};
+use lsu_core::{action, apps, hidraw, layout, migrate, run, session, tr};
 
 /// The exit status of a run the user cancelled at a prompt. A shell reports
 /// the same for a program that Ctrl-C ended.
@@ -276,10 +276,16 @@ fn print_dep(target_dir: Option<&Path>, id: &str, from: Option<&Path>) -> anyhow
     Ok(true)
 }
 
+/// What `lsu app list` prints, one name a line. Scripts read it.
+fn app_names(layout: &layout::Layout) -> Vec<String> {
+    let apps = apps::list(layout);
+    apps.into_iter().map(|app| app.name).collect()
+}
+
 fn print_apps(target_dir: Option<&Path>) -> anyhow::Result<bool> {
     let layout = session::installed(target_dir)?;
-    for app in apps::list(&layout) {
-        println!("{}", app.name);
+    for name in app_names(&layout) {
+        println!("{name}");
     }
     Ok(true)
 }
@@ -394,12 +400,45 @@ fn main() -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(err) if is_cancel(&err) => {
-            ui.message(Level::Warn, "Cancelled.");
+            ui.message(Level::Warn, tr!("Cancelled."));
             ExitCode::from(EXIT_CANCELLED)
         }
         Err(err) => {
             ui.message(Level::Error, &format!("{err:#}"));
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use lsu_core::i18n::pseudo;
+    use lsu_core::layout::Layout;
+    // Under another name, so that extraction leaves the sentences of the tests out.
+    use lsu_core::tr as translate;
+
+    use super::app_names;
+
+    #[test]
+    fn the_app_list_is_the_same_in_any_language() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::portable(dir.path().to_owned());
+        let menu = layout
+            .pfx
+            .join("drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs");
+        fs::create_dir_all(&menu).unwrap();
+        // One app is named as a message is, and is still listed as written.
+        for shortcut in ["SimHub.lnk", "Cancelled..lnk", "Uninstall SimHub.lnk"] {
+            fs::write(menu.join(shortcut), "").unwrap();
+        }
+
+        let english = app_names(&layout);
+        assert_eq!(english, ["Cancelled.", "SimHub"]);
+        pseudo::with(|| {
+            assert_eq!(translate!("Cancelled."), "«Cancelled.»");
+            assert_eq!(app_names(&layout), english);
+        });
     }
 }

@@ -40,7 +40,7 @@ fn active() -> Option<&'static Catalogue> {
 
 /// The translation of `msgid`, or `None` to use the English.
 pub fn lookup(context: Option<&str>, msgid: &str) -> Option<&'static str> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "pseudo"))]
     if let Some(marked) = pseudo::mark(msgid) {
         return Some(marked);
     }
@@ -49,7 +49,7 @@ pub fn lookup(context: Option<&str>, msgid: &str) -> Option<&'static str> {
 
 /// The translation of a message for a count of `n`.
 pub fn lookup_plural(context: Option<&str>, msgid: &str, n: u64) -> Option<&'static str> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "pseudo"))]
     if let Some(marked) = pseudo::mark(msgid) {
         return Some(marked);
     }
@@ -57,8 +57,8 @@ pub fn lookup_plural(context: Option<&str>, msgid: &str, n: u64) -> Option<&'sta
 }
 
 /// A language for tests that has every message: the msgid between marks.
-#[cfg(test)]
-pub(crate) mod pseudo {
+#[cfg(any(test, feature = "pseudo"))]
+pub mod pseudo {
     use std::cell::Cell;
 
     thread_local! {
@@ -71,7 +71,7 @@ pub(crate) mod pseudo {
     }
 
     /// Runs `f` with every message of this thread translated.
-    pub(crate) fn with<T>(f: impl FnOnce() -> T) -> T {
+    pub fn with<T>(f: impl FnOnce() -> T) -> T {
         ON.with(|on| on.set(true));
         let result = f();
         ON.with(|on| on.set(false));

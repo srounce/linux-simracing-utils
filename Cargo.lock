@@ -2741,6 +2741,7 @@ dependencies = [
  "clap",
  "libc",
  "lsu-core",
+ "tempfile",
 ]
 
 [[package]]

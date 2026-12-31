@@ -22,6 +22,20 @@ where
     list
 }
 
+/// The key that answers yes in the active language, besides `y`.
+pub fn yes_letter() -> &'static str {
+    // The single key a user presses to answer yes to a question. It is shown
+    // in hints such as [y/N]. One lowercase letter. y always works as well.
+    tr!("answer letter" => "y")
+}
+
+/// The key that answers no in the active language, besides `n`.
+pub fn no_letter() -> &'static str {
+    // The single key a user presses to answer no to a question. It is shown
+    // in hints such as [y/N]. One lowercase letter. n always works as well.
+    tr!("answer letter" => "n")
+}
+
 /// How many terminal columns `text` takes.
 pub fn width(text: &str) -> usize {
     text.width()

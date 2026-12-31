@@ -3,6 +3,7 @@
 use std::io::{self, IsTerminal, Write};
 
 use lsu_core::frontend::{Cancelled, Frontend, Level, Question, SelectItem, SummaryRow};
+use lsu_core::{text, tr};
 
 const RED: &str = "\x1b[0;31m";
 const GREEN: &str = "\x1b[0;32m";
@@ -45,9 +46,9 @@ extern "C" fn interrupted(_signal: libc::c_int) {}
 
 /// The replies a language takes for yes and no, besides y and n.
 #[derive(Debug, Clone, Copy, Default)]
-struct Letters {
-    yes: &'static [&'static str],
-    no: &'static [&'static str],
+struct Letters<'a> {
+    yes: &'a [&'a str],
+    no: &'a [&'a str],
 }
 
 /// What a typed reply answers. Case is ignored, and y and n always count.
@@ -61,6 +62,58 @@ fn yes_no(reply: &str, letters: Letters) -> Option<bool> {
     } else {
         None
     }
+}
+
+/// The letters for yes and no as a question shows them, the default in capitals.
+fn confirm_hint(yes: &str, no: &str, default: bool) -> String {
+    if default {
+        format!("[{}/{no}]", yes.to_uppercase())
+    } else {
+        format!("[{yes}/{}]", no.to_uppercase())
+    }
+}
+
+/// The key that selects every item in the active language, besides `a`.
+fn all_letter() -> &'static str {
+    // The single key a user presses to select every item of a list. One
+    // lowercase letter. a always works as well.
+    tr!("select letter" => "a")
+}
+
+/// The key that selects no item in the active language, besides `n`.
+fn none_letter() -> &'static str {
+    // The single key a user presses to select no item of a list. One
+    // lowercase letter. n always works as well.
+    tr!("select letter" => "n")
+}
+
+/// Whether a reply at a selection asks for every item or for none. Case is
+/// ignored, and a and n always count.
+fn all_or_none(reply: &str, all: &str, none: &str) -> Option<bool> {
+    let reply = reply.to_lowercase();
+    if reply == "a" {
+        Some(true)
+    } else if reply == "n" {
+        Some(false)
+    } else if reply == all.to_lowercase() {
+        Some(true)
+    } else if reply == none.to_lowercase() {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// One item of a selection, its label padded so that the statuses line up.
+fn select_line(number: usize, item: &SelectItem, selected: bool) -> String {
+    let mark = if selected { "x" } else { " " };
+    let label = text::pad(&item.label, 24);
+    format!("  {number:2}) [{mark}] {label} {}", item.status)
+}
+
+/// One row of the summary without its text, which is painted.
+fn summary_name(name: &str) -> String {
+    format!("  {} ", text::pad(name, 24))
 }
 
 /// Reads a reply from stdin. While it waits, Ctrl-C ends the read instead of
@@ -147,7 +200,12 @@ impl Frontend for Cli {
 
     fn confirm(&self, question: Question, default: bool) -> Result<bool, Cancelled> {
         self.explain(question);
-        let hint = if default { "[Y/n]" } else { "[y/N]" };
+        let (yes, no) = (text::yes_letter(), text::no_letter());
+        let letters = Letters {
+            yes: &[yes],
+            no: &[no],
+        };
+        let hint = confirm_hint(yes, no, default);
         loop {
             let Some(reply) = self.ask(&format!("{} {hint} ", question.text))? else {
                 return Ok(default);
@@ -155,9 +213,9 @@ impl Frontend for Cli {
             if reply.is_empty() {
                 return Ok(default);
             }
-            match yes_no(&reply, Letters::default()) {
+            match yes_no(&reply, letters) {
                 Some(answer) => return Ok(answer),
-                None => println!("Enter y or n."),
+                None => println!("{}", tr!("Enter {yes} or {no}.", yes, no)),
             }
         }
     }
@@ -174,7 +232,9 @@ impl Frontend for Cli {
             println!("  {}) {option}", i + 1);
         }
         loop {
-            let Some(reply) = self.ask(&format!("Choose [{}] ", default + 1))? else {
+            // The number in brackets is the choice that Enter alone takes.
+            let prompt = tr!("Choose [{default}]", default = default + 1);
+            let Some(reply) = self.ask(&format!("{prompt} "))? else {
                 return Ok(default);
             };
             if reply.is_empty() {
@@ -182,7 +242,10 @@ impl Frontend for Cli {
             }
             match reply.parse::<usize>() {
                 Ok(n) if (1..=options.len()).contains(&n) => return Ok(n - 1),
-                _ => println!("Enter a number from 1 to {}.", options.len()),
+                _ => println!(
+                    "{}",
+                    tr!("Enter a number from 1 to {last}.", last = options.len())
+                ),
             }
         }
     }
@@ -211,38 +274,44 @@ impl Frontend for Cli {
         mut selected: Vec<bool>,
     ) -> Result<Vec<bool>, Cancelled> {
         self.explain(question);
+        let (all, none) = (all_letter(), none_letter());
         loop {
             println!();
             self.message(Level::Info, question.text);
             for (i, item) in items.iter().enumerate() {
-                let mark = if selected[i] { "x" } else { " " };
-                println!("  {:2}) [{mark}] {:<24} {}", i + 1, item.label, item.status);
+                println!("{}", select_line(i + 1, item, selected[i]));
                 if !item.description.is_empty() {
                     println!("           {}", item.description);
                 }
             }
 
-            let reply = self
-                .ask("Numbers to toggle (e.g. 1 3), a for all, n for none, Enter to continue: ")?;
-            match reply.as_deref() {
-                None | Some("") => return Ok(selected),
-                Some("a" | "A") => selected.fill(true),
-                Some("n" | "N") => selected.fill(false),
-                Some(reply) => {
-                    for choice in reply.split([',', ' ']).filter(|c| !c.is_empty()) {
-                        match choice.parse::<usize>() {
-                            Ok(n) if (1..=items.len()).contains(&n) => {
-                                selected[n - 1] = !selected[n - 1];
-                            }
-                            _ => self.message(
-                                Level::Warn,
-                                &format!(
-                                    "Ignoring '{choice}': not a number from 1 to {}.",
-                                    items.len()
-                                ),
-                            ),
-                        }
+            // {all} and {none} are the keys translated as "select letter".
+            let prompt = tr!(
+                "Numbers to toggle (e.g. 1 3), {all} for all, {none} for none, Enter to continue:",
+                all,
+                none
+            );
+            let reply = self.ask(&format!("{prompt} "))?;
+            let Some(reply) = reply.filter(|reply| !reply.is_empty()) else {
+                return Ok(selected);
+            };
+            if let Some(fill) = all_or_none(&reply, all, none) {
+                selected.fill(fill);
+                continue;
+            }
+            for choice in reply.split([',', ' ']).filter(|c| !c.is_empty()) {
+                match choice.parse::<usize>() {
+                    Ok(n) if (1..=items.len()).contains(&n) => {
+                        selected[n - 1] = !selected[n - 1];
                     }
+                    _ => self.message(
+                        Level::Warn,
+                        &tr!(
+                            "Ignoring '{choice}': not a number from 1 to {last}.",
+                            choice,
+                            last = items.len()
+                        ),
+                    ),
                 }
             }
         }
@@ -263,15 +332,20 @@ impl Frontend for Cli {
 
     fn summary(&self, rows: &[SummaryRow]) {
         println!();
-        self.message(Level::Info, "Summary:");
+        self.message(Level::Info, tr!("Summary:"));
         for row in rows {
-            println!("  {:<24} {}", row.name, self.paint(row.level, &row.text));
+            let name = summary_name(&row.name);
+            println!("{name}{}", self.paint(row.level, &row.text));
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use lsu_core::i18n::{with_catalogue, Catalogue};
+    // Under another name, so that extraction leaves the sentences of the tests out.
+    use lsu_core::tr as translate;
+
     use super::*;
 
     /// A reader over `input` that fails with `end` once it is used up.
@@ -333,6 +407,92 @@ mod tests {
         assert_eq!(yes_no("y", german), Some(true));
         assert_eq!(yes_no("n", german), Some(false));
         assert_eq!(yes_no("o", german), None);
+    }
+
+    /// A made-up language that answers with j and x, and selects with t and k.
+    fn xx() -> &'static Catalogue {
+        let text = "msgctxt \"answer letter\"\nmsgid \"y\"\nmsgstr \"j\"\n\
+                    msgctxt \"answer letter\"\nmsgid \"n\"\nmsgstr \"x\"\n\
+                    msgctxt \"select letter\"\nmsgid \"a\"\nmsgstr \"t\"\n\
+                    msgctxt \"select letter\"\nmsgid \"n\"\nmsgstr \"k\"\n\
+                    msgid \"Enter {yes} or {no}.\"\nmsgstr \"Xenter {no} xor {yes}.\"\n";
+        Box::leak(Box::new(Catalogue::parse(text).unwrap()))
+    }
+
+    #[test]
+    fn a_translation_names_its_answers_and_y_and_n_still_count() {
+        with_catalogue(xx(), || {
+            let (yes, no) = (text::yes_letter(), text::no_letter());
+            assert_eq!((yes, no), ("j", "x"));
+            let letters = Letters {
+                yes: &[yes],
+                no: &[no],
+            };
+            for (reply, answer) in [("j", true), ("J", true), ("x", false), ("X", false)] {
+                assert_eq!(yes_no(reply, letters), Some(answer), "{reply}");
+            }
+            assert_eq!(yes_no("y", letters), Some(true));
+            assert_eq!(yes_no("N", letters), Some(false));
+            assert_eq!(yes_no("t", letters), None);
+
+            assert_eq!(confirm_hint(yes, no, true), "[J/x]");
+            assert_eq!(confirm_hint(yes, no, false), "[j/X]");
+            assert_eq!(
+                translate!("Enter {yes} or {no}.", yes, no),
+                "Xenter x xor j."
+            );
+        });
+
+        let (yes, no) = (text::yes_letter(), text::no_letter());
+        assert_eq!(confirm_hint(yes, no, true), "[Y/n]");
+        assert_eq!(confirm_hint(yes, no, false), "[y/N]");
+        assert_eq!(translate!("Enter {yes} or {no}.", yes, no), "Enter y or n.");
+    }
+
+    #[test]
+    fn a_translation_names_its_select_letters_and_a_and_n_still_count() {
+        with_catalogue(xx(), || {
+            let (all, none) = (all_letter(), none_letter());
+            assert_eq!((all, none), ("t", "k"));
+            for (reply, fill) in [("t", true), ("T", true), ("k", false), ("K", false)] {
+                assert_eq!(all_or_none(reply, all, none), Some(fill), "{reply}");
+            }
+            assert_eq!(all_or_none("a", all, none), Some(true));
+            assert_eq!(all_or_none("N", all, none), Some(false));
+            for other in ["1 3", "j", "tk", ""] {
+                assert_eq!(all_or_none(other, all, none), None, "{other:?}");
+            }
+        });
+
+        let (all, none) = (all_letter(), none_letter());
+        assert_eq!(all_or_none("A", all, none), Some(true));
+        assert_eq!(all_or_none("n", all, none), Some(false));
+        assert_eq!(all_or_none("t", all, none), None);
+    }
+
+    #[test]
+    fn columns_line_up_whatever_the_width_of_a_character() {
+        let item = |label: &str| SelectItem {
+            label: label.to_owned(),
+            status: "installed".to_owned(),
+            description: String::new(),
+        };
+        assert_eq!(
+            select_line(1, &item("SimHub"), true),
+            format!("   1) [x] {:<24} installed", "SimHub")
+        );
+        assert_eq!(summary_name("Wine"), format!("  {:<24} ", "Wine"));
+
+        // The status starts in the same column after a label of wide characters.
+        let column = |line: String| text::width(line.split("installed").next().unwrap());
+        assert_eq!(
+            column(select_line(2, &item("日本語のアプリ"), false)),
+            column(select_line(1, &item("SimHub"), true))
+        );
+        assert_eq!(
+            text::width(&summary_name("ワイン (größe)")),
+            text::width(&summary_name("Wine"))
+        );
     }
 
     #[test]

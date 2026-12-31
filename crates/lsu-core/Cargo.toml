@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# The pseudo language, for the tests of the crates that use this one.
+pseudo = []
+
 [dependencies]
 anyhow = "1"
 flate2 = "1"

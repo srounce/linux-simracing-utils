@@ -622,6 +622,24 @@ mod tests {
     }
 
     #[test]
+    fn a_launcher_is_written_the_same_in_any_language() {
+        let layout = Layout::portable(PathBuf::from("/opt/lsu"));
+        let written = || {
+            let program = "[Desktop Entry]\nName=App\nExec=env \"WINEPREFIX=/opt/lsu/pfx\" wine \"C:\\\\App\\\\App.exe\"\nType=Application\n";
+            let file_type =
+                "Exec=env \"WINEPREFIX=/opt/lsu/pfx\" wine start /ProgIDOpen \"regfile\" %f\n";
+            let lsu = lsu_command(&layout);
+            [program, file_type].map(|text| patched(text, BIN, &lsu).unwrap())
+        };
+        let english = written();
+        assert!(english[0].contains("--target-dir \"/opt/lsu\" run \"C:\\\\App\\\\App.exe\"\n"));
+        crate::i18n::pseudo::with(|| {
+            assert_eq!(crate::frontend::Cancelled.to_string(), "«Cancelled.»");
+            assert_eq!(written(), english);
+        });
+    }
+
+    #[test]
     fn reads_the_install_a_launcher_belongs_to() {
         let portable = |dir: &str| Some(Owner::Portable(PathBuf::from(dir)));
         assert_eq!(owner(r#"lsu run "C:\\a.lnk""#), Some(Owner::Xdg));
