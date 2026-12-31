@@ -491,8 +491,141 @@ fn what_programs_read_is_the_same_in_any_language() {
 }
 
 #[test]
+fn a_translation_uses_only_the_values_of_its_msgid() {
+    let parse = |entry: &str| Catalogue::parse(entry).map(|_| ());
+    let unknown = |name: &str| {
+        Err(format!(
+            "line 2: the msgstr has {{{name}}}, which the msgid does not have"
+        ))
+    };
+    assert_eq!(
+        parse("\nmsgid \"Moving {from}.\"\nmsgstr \"X {form}.\"\n"),
+        unknown("form")
+    );
+    assert_eq!(
+        parse("\nmsgid \"Done.\"\nmsgstr \"X {name}.\"\n"),
+        unknown("name")
+    );
+    // A value may be left out or repeated, and a doubled brace is text.
+    assert_eq!(
+        parse("msgid \"{a} {b}\"\nmsgstr \"{b} {b} {{c}} }\"\n"),
+        Ok(())
+    );
+    // A form may use the values of either msgid.
+    let plural = |forms: &str| {
+        let ids = "\nmsgid \"One of {total}.\"\nmsgid_plural \"{n} of {total}.\"\n";
+        parse(&[ids, forms].concat())
+    };
+    assert_eq!(
+        plural("msgstr[0] \"one\"\nmsgstr[1] \"{total}, {n}\"\n"),
+        Ok(())
+    );
+    assert_eq!(
+        plural("msgstr[0] \"{n}\"\nmsgstr[1] \"{count}\"\n"),
+        unknown("count")
+    );
+    // An entry that is not used is not checked.
+    assert_eq!(parse("#, fuzzy\nmsgid \"a\"\nmsgstr \"{b}\"\n"), Ok(()));
+
+    // The whole file is passed over, with one line that names the entry.
+    let bad = "msgid \"Moving {from} to {to}.\"\nmsgstr \"{from} {too}\"\n";
+    let case = Case::new(&[("LANG", "qq")]).file("qq", bad);
+    let loaded = case.load();
+    let path = case.dir.path().join("po/qq.po");
+    assert_eq!(
+        loaded.warnings,
+        [format!(
+            "lsu: ignoring the translation file {}: line 1: the msgstr has {{too}}, which the \
+             msgid does not have",
+            path.display()
+        )]
+    );
+    assert_eq!(loaded.language, "en");
+    assert!(loaded.catalogue.is_none());
+}
+
+/// `text` as a `.po` file writes a string.
+fn quoted(text: &str) -> String {
+    let mut quoted = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '\n' => quoted.push_str("\\n"),
+            '\t' => quoted.push_str("\\t"),
+            '"' | '\\' => quoted.extend(['\\', c]),
+            c => quoted.push(c),
+        }
+    }
+    quoted + "\""
+}
+
+#[test]
+fn every_message_of_the_template_loads_from_a_translation_of_it() {
+    let template = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../po/lsu.pot"));
+    let mut entries = po::entries(template).unwrap();
+    entries.retain(|entry| !entry.id.is_empty());
+    let has = |context: &str, id: &str| {
+        let mut found = entries.iter();
+        found.any(|entry| entry.context.as_deref() == Some(context) && entry.id == id)
+    };
+    assert!(has("language name", "English"));
+    assert!(has("answer letter", "y") && has("answer letter", "n"));
+    assert!(has("select letter", "a") && has("select letter", "n"));
+    assert!(entries.iter().any(|entry| entry.plural.is_some()));
+
+    // A made-up language with three forms: one, two to four, the rest.
+    let mark = |form: usize, id: &str| format!("«{form}:{id}»");
+    let mut file = String::from(
+        "msgid \"\"\nmsgstr \"Plural-Forms: nplurals=3; plural=n==1 ? 0 : n<5 ? 1 : 2;\\n\"\n",
+    );
+    for entry in &entries {
+        file.push('\n');
+        if let Some(context) = &entry.context {
+            file += &format!("msgctxt {}\n", quoted(context));
+        }
+        file += &format!("msgid {}\n", quoted(&entry.id));
+        match &entry.plural {
+            None => file += &format!("msgstr {}\n", quoted(&mark(0, &entry.id))),
+            Some(plural) => {
+                file += &format!("msgid_plural {}\n", quoted(plural));
+                for (form, id) in [&entry.id, plural, plural].into_iter().enumerate() {
+                    file += &format!("msgstr[{form}] {}\n", quoted(&mark(form, id)));
+                }
+            }
+        }
+    }
+
+    let case = Case {
+        embedded: &[],
+        ..Case::new(&[(LANG_KEY, "zz")])
+    }
+    .file("zz", &file);
+    let loaded = case.load();
+    assert_eq!(loaded.warnings, Vec::<String>::new());
+    assert_eq!(loaded.language, "zz");
+    let catalogue = loaded.catalogue.unwrap();
+    for entry in &entries {
+        let context = entry.context.as_deref();
+        assert_eq!(
+            catalogue.get(context, &entry.id),
+            Some(mark(0, &entry.id).as_str())
+        );
+        let Some(plural) = &entry.plural else {
+            continue;
+        };
+        for (n, form, id) in [(1, 0, &entry.id), (4, 1, plural), (5, 2, plural)] {
+            assert_eq!(
+                catalogue.get_plural(context, &entry.id, n),
+                Some(mark(form, id).as_str())
+            );
+        }
+    }
+}
+
+#[test]
 fn the_languages_built_in_can_be_read() {
     for (code, text) in EMBEDDED {
         assert!(Catalogue::parse(text).is_ok(), "{code}");
+        // The template is not a language.
+        assert_ne!(*code, "lsu");
     }
 }

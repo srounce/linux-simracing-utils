@@ -26,11 +26,21 @@ impl Catalogue {
                 }
                 continue;
             }
-            let wanted = if entry.plural { rule.count } else { 1 };
+            let wanted = if entry.plural.is_some() {
+                rule.count
+            } else {
+                1
+            };
             let translated =
                 entry.forms.len() >= wanted && entry.forms.iter().all(|f| !f.is_empty());
             if entry.fuzzy || !translated {
                 continue;
+            }
+            if let Some(name) = entry.unknown_placeholder() {
+                return Err(format!(
+                    "line {}: the msgstr has {{{name}}}, which the msgid does not have",
+                    entry.line
+                ));
             }
             messages.insert(key(entry.context.as_deref(), &entry.id), entry.forms);
         }
@@ -70,13 +80,50 @@ fn header<'a>(text: &'a str, name: &str) -> Option<&'a str> {
         .map(|(_, value)| value.trim())
 }
 
+/// The names of the `{name}` placeholders of `text`, as `fill` reads them.
+fn placeholders(text: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(['{', '}']) {
+        let from = &rest[at..];
+        let brace = &from[..1];
+        if from[1..].starts_with(brace) {
+            rest = &from[2..];
+            continue;
+        }
+        match from[1..].split_once('}') {
+            Some((name, after)) if brace == "{" && !name.contains('{') => {
+                names.push(name);
+                rest = after;
+            }
+            _ => rest = &from[1..],
+        }
+    }
+    names
+}
+
+/// One entry of a `.po` file, as written.
 #[derive(Debug, Default)]
-struct Entry {
-    context: Option<String>,
-    id: String,
-    plural: bool,
-    forms: Vec<String>,
+pub(super) struct Entry {
+    pub(super) context: Option<String>,
+    pub(super) id: String,
+    /// The msgid_plural of an entry that has one.
+    pub(super) plural: Option<String>,
+    pub(super) forms: Vec<String>,
     fuzzy: bool,
+    /// The line of its msgid.
+    line: usize,
+}
+
+impl Entry {
+    /// A placeholder of a msgstr that the program has no value for. A form
+    /// may use the values of either msgid, and may leave any out.
+    fn unknown_placeholder(&self) -> Option<&str> {
+        let mut known = placeholders(&self.id);
+        known.extend(self.plural.iter().flat_map(|plural| placeholders(plural)));
+        let mut used = self.forms.iter().flat_map(|form| placeholders(form));
+        used.find(|name| !known.contains(name))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -88,7 +135,7 @@ enum Field {
     Form,
 }
 
-fn entries(text: &str) -> Result<Vec<Entry>, String> {
+pub(super) fn entries(text: &str) -> Result<Vec<Entry>, String> {
     let mut done = Vec::new();
     let mut entry = Entry::default();
     let mut field = Field::None;
@@ -129,7 +176,7 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
                 Field::None => return Err(fail("a string with no keyword before it")),
                 Field::Context => entry.context.as_mut().unwrap_or(&mut ignored),
                 Field::Id => &mut entry.id,
-                Field::IdPlural => &mut ignored,
+                Field::IdPlural => entry.plural.as_mut().unwrap_or(&mut ignored),
                 Field::Form => entry.forms.last_mut().unwrap_or(&mut ignored),
             },
             "msgctxt" if field == Field::None => {
@@ -138,19 +185,19 @@ fn entries(text: &str) -> Result<Vec<Entry>, String> {
             }
             "msgid" if matches!(field, Field::None | Field::Context) => {
                 field = Field::Id;
+                entry.line = number + 1;
                 &mut entry.id
             }
             "msgid_plural" if field == Field::Id => {
                 field = Field::IdPlural;
-                entry.plural = true;
-                &mut ignored
+                entry.plural.insert(String::new())
             }
             "msgstr" if field == Field::Id => {
                 field = Field::Form;
                 entry.forms.push(String::new());
                 entry.forms.last_mut().unwrap_or(&mut ignored)
             }
-            _ if matches!(field, Field::IdPlural | Field::Form) && entry.plural => {
+            _ if matches!(field, Field::IdPlural | Field::Form) && entry.plural.is_some() => {
                 let index = keyword
                     .strip_prefix("msgstr[")
                     .and_then(|rest| rest.strip_suffix(']'))
