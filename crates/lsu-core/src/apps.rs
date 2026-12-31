@@ -73,11 +73,11 @@ pub fn find<'a>(apps: &'a [App], name: &str) -> Result<&'a App> {
     match matches.as_slice() {
         [app] => Ok(app),
         [] => bail!(
-            "No app is named {name}. The apps are: {}.",
+            "No app named '{name}'. Available: {}.",
             names(&mut apps.iter())
         ),
         several => bail!(
-            "{name} matches several apps: {}.",
+            "'{name}' matches several apps: {}.",
             names(&mut several.iter().copied())
         ),
     }
@@ -215,12 +215,12 @@ mod tests {
         let several = found("sim").unwrap_err().to_string();
         assert_eq!(
             several,
-            "sim matches several apps: SimHub, SimHub Dash Studio."
+            "'sim' matches several apps: SimHub, SimHub Dash Studio."
         );
         let none = found("pithouse").unwrap_err().to_string();
         assert_eq!(
             none,
-            "No app is named pithouse. The apps are: CrewChief, SimHub, SimHub Dash Studio."
+            "No app named 'pithouse'. Available: CrewChief, SimHub, SimHub Dash Studio."
         );
     }
 }

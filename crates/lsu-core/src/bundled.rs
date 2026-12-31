@@ -54,7 +54,9 @@ impl Tool {
         if self.is_pinned(dest) {
             return Ok(false);
         }
-        let dir = dest.parent().context("the program has no parent folder")?;
+        let dir = dest
+            .parent()
+            .context("the program has no parent directory")?;
         // Staged next to dest so the rename cannot cross filesystems.
         let staged = tempfile::NamedTempFile::new_in(dir)?;
         net::download(url, staged.path(), &ctx.stop)?;
@@ -71,18 +73,18 @@ impl Tool {
     /// Installs the pinned release from `url`, or replaces a copy that is not it.
     pub fn install(&self, ctx: &Ctx, url: &str) -> Result<()> {
         let (label, version) = (self.label, self.version);
-        ctx.info(format!("Checking for existing {label} installation..."));
+        ctx.info(format!("Checking for {label}..."));
         let dest = self.path(&ctx.layout);
         let updating = dest.is_file();
 
         let written = self
             .ensure(&dest, url, ctx)
-            .with_context(|| format!("Failed to install {label} {version} from {url}"))?;
+            .with_context(|| format!("installing {label} {version} from {url}"))?;
 
         ctx.success(match (written, updating) {
             (false, _) => format!("{label} {version} is already installed."),
-            (true, true) => format!("{label} {version} successfully updated."),
-            (true, false) => format!("{label} {version} successfully installed."),
+            (true, true) => format!("{label} {version} updated."),
+            (true, false) => format!("{label} {version} installed."),
         });
         Ok(())
     }

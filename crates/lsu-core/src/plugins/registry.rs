@@ -90,7 +90,7 @@ impl Registry {
 
             if !is_name(id) {
                 problems.push(format!(
-                    "Ignoring plugin '{id}': ids are lower case letters, digits, - and _."
+                    "Ignoring plugin '{id}': ids may contain only lowercase letters, digits, - and _."
                 ));
                 continue;
             }
@@ -102,7 +102,7 @@ impl Registry {
                     source,
                     library,
                 }),
-                Err(err) => problems.push(format!("Ignoring plugin '{id}': {err:#}.")),
+                Err(err) => problems.push(format!("Ignoring plugin '{id}' ({err:#}).")),
             }
         }
         (registry, problems)

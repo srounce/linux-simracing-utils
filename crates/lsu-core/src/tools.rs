@@ -35,7 +35,7 @@ pub fn check(ctx: &Ctx) -> Result<()> {
     let wine = ctx.layout.bin.join("wine");
     if which_in("wine", &ctx.path_env()).as_deref() != Some(wine.as_path()) {
         bail!(
-            "The bundled Wine is missing from {}, run this again to install it.",
+            "The bundled Wine is missing from {}. Run `lsu install` to install it.",
             ctx.layout.bin.display()
         );
     }
@@ -47,7 +47,7 @@ pub fn check(ctx: &Ctx) -> Result<()> {
     ctx.check()?;
     if !first_number(&wine_version).is_some_and(|major| major >= 11) {
         bail!(
-            "Wine 11 or newer is required (found: {}). Run this again to reinstall the bundled Wine.",
+            "Wine 11 or newer is required (found: {}). Run `lsu install` to reinstall the bundled Wine.",
             if wine_version.is_empty() { "unknown" } else { &wine_version }
         );
     }
@@ -55,7 +55,7 @@ pub fn check(ctx: &Ctx) -> Result<()> {
     let missing = missing_tools(&ctx.path_env());
     if !missing.is_empty() {
         bail!(
-            "Winetricks needs programs that were not found: {}. Install them with your package manager and run this again to proceed.",
+            "Winetricks needs programs that were not found: {}. Install them with your package manager, then run `lsu install` again.",
             missing.join(", ")
         );
     }

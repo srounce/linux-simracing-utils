@@ -141,7 +141,7 @@ fn preflight(from: &Layout, to: &Layout, list: &[(PathBuf, PathBuf)]) -> Result<
         .iter()
         .find(|(_, dest)| exists(dest) && !is_empty_dir(dest))
     {
-        bail!("{} is in the way.", dest.display());
+        bail!("{} already exists and is not empty.", dest.display());
     }
     Ok(())
 }
@@ -177,7 +177,7 @@ fn check_copies(list: &[(PathBuf, PathBuf)], ui: &dyn Frontend, unattended: bool
     if let Some(free) = free_bytes(first_dest) {
         if size > free {
             bail!(
-                "The new location is on another filesystem with {} free, and the install needs {}.",
+                "Not enough space at the new location: {} free, {} needed.",
                 gib(free),
                 gib(size)
             );
@@ -274,7 +274,7 @@ pub fn run(from: Layout, ui: &dyn Frontend, unattended: bool) -> Result<Layout> 
         ui.message(
             Level::Info,
             &format!(
-                "{} holds other files and was left in place.",
+                "{} contains other files and was left in place.",
                 from.target.display()
             ),
         );
@@ -288,7 +288,7 @@ pub fn run(from: Layout, ui: &dyn Frontend, unattended: bool) -> Result<Layout> 
         Err(err) => ui.message(
             Level::Warn,
             &format!(
-                "The install was moved to {}, but setting it up there failed: {err:#}. Run `lsu install` to finish.",
+                "The install was moved to {}, but setting it up there failed ({err:#}). Run `lsu install` to finish.",
                 to.target.display()
             ),
         ),
@@ -316,7 +316,7 @@ pub fn offer(from: &Layout, ui: &dyn Frontend, unattended: bool) -> Result<Optio
         let _ = conf_set(&conf, OFFER_KEY, "declined");
         ui.message(
             Level::Info,
-            "Keeping it where it is. `lsu fix migrate` moves it later.",
+            "Not moved. Run `lsu fix migrate` to move it later.",
         );
         return Ok(None);
     }

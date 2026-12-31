@@ -48,7 +48,7 @@ pub fn exec(target_dir: Option<&Path>, tool: &str, args: &[OsString]) -> Result<
     let layout = session::installed(target_dir)?;
     let program = layout.bin.join(tool);
     let err = command(&layout, &program).args(args).exec();
-    bail!("unable to start {}: {err}", program.display());
+    bail!("Cannot start {}: {err}", program.display());
 }
 
 /// `lsu winetricks`: replaces this process with the bundled winetricks, run
@@ -59,7 +59,7 @@ pub fn exec_winetricks(target_dir: Option<&Path>, args: &[OsString]) -> Result<(
     let mut cmd = command(&layout, &program);
     winetricks::pin_wine(&mut cmd, &layout.bin.join("wine"));
     let err = cmd.args(args).exec();
-    bail!("unable to start {}: {err}", program.display());
+    bail!("Cannot start {}: {err}", program.display());
 }
 
 /// The Wine command for `args`. A shortcut to a program becomes the program,
@@ -114,7 +114,7 @@ pub fn spawn_detached(layout: &Layout, args: &[OsString]) -> Result<PathBuf> {
 
 /// The command that starts the winehub manager for this install.
 fn manager(layout: &Layout) -> Result<Command> {
-    let lsu = crate::layout::lsu_exe().context("the lsu program was not found")?;
+    let lsu = crate::layout::lsu_exe().context("the lsu executable was not found")?;
     let mut manager = Command::new(lsu);
     if layout.kind == Kind::Portable {
         manager.arg("--target-dir").arg(&layout.target);
@@ -169,7 +169,7 @@ pub fn run(target_dir: Option<&Path>, args: &[OsString]) -> Result<i32> {
 
     if pid_running(&pidfile) {
         let err = wine.exec();
-        bail!("unable to start {:?}: {err}", wine.get_program());
+        bail!("Cannot start {:?}: {err}", wine.get_program());
     }
     let _ = fs::remove_file(&pidfile);
 

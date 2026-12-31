@@ -77,7 +77,7 @@ fn tail(path: &Path, lines: usize) -> String {
 /// Runs a winetricks verb unless `marker` already exists.
 pub fn require(ctx: &Ctx, verb: &str, marker: Option<&Path>, label: &str) -> Result<()> {
     if marker.is_some_and(Path::exists) {
-        ctx.success(format!("Found existing {label} install."));
+        ctx.success(format!("{label} is already installed."));
         return Ok(());
     }
 
@@ -103,13 +103,13 @@ pub fn require(ctx: &Ctx, verb: &str, marker: Option<&Path>, label: &str) -> Res
 
     if !status.success() {
         bail!(
-            "Installation failed for {label}:\n{}\nFull log: {}",
+            "Cannot install {label}:\n{}\nFull log: {}",
             tail(&logfile, 50),
             logfile.display()
         );
     }
 
-    ctx.success(format!("Successfully installed {label}"));
+    ctx.success(format!("{label} installed."));
     Ok(())
 }
 

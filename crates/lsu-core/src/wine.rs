@@ -122,7 +122,7 @@ impl<'a> Wine<'a> {
         let url = format!("{}/wine-{tag}-amd64.tar.xz", self.release_url(tag));
         if net::head_status(&url, &self.ctx.stop) == Some(404) {
             bail!(
-                "Wine release {tag} was not found in {}. Check LSU_WINE_VERSION, or set it to \"latest\" to follow the newest release.",
+                "Wine release {tag} was not found in {}. Check LSU_WINE_VERSION, or set it to \"latest\" to follow the latest release.",
                 self.settings.wine_repo
             );
         }
@@ -146,7 +146,7 @@ impl<'a> Wine<'a> {
             ),
         ];
         let title = match self.installed_version() {
-            Some(v) => format!("Wine (sangria) channel, {v} is installed:"),
+            Some(v) => format!("Wine (sangria) channel ({v} installed):"),
             None => "Wine (sangria) channel:".to_owned(),
         };
         let default = match self.settings.wine_channel {
@@ -168,7 +168,7 @@ impl<'a> Wine<'a> {
     /// Everything else runs on this Wine, so it is always installed or updated.
     pub fn install(&mut self) -> Result<()> {
         let ctx = self.ctx;
-        ctx.info("Checking for existing Wine installation...");
+        ctx.info("Checking for Wine...");
 
         let installed = self.installed_version();
         let target = self.target_version();
@@ -187,7 +187,7 @@ impl<'a> Wine<'a> {
         if let (Some(installed), Some(target)) = (&installed, &target) {
             if version::compare(installed, target) == Some(Ordering::Greater) {
                 let why = format!(
-                    "Wine {installed} is installed, which is newer than {target}. Going back to an older Wine can break programs in a prefix the newer one has already upgraded."
+                    "Wine {installed} is installed, which is newer than {target}. Downgrading can break programs in a Wine prefix that the newer Wine has already upgraded."
                 );
                 let downgrade = if ctx.unattended {
                     ctx.warn(why);
@@ -215,11 +215,11 @@ impl<'a> Wine<'a> {
         let Some(target) = target else {
             if let Some(installed) = installed {
                 ctx.warn(format!(
-                    "Unable to determine which Wine release to install, keeping {installed}."
+                    "Could not find a Wine release to install, keeping {installed}."
                 ));
                 return Ok(());
             }
-            bail!("Unable to determine which Wine release to install.");
+            bail!("Cannot find a Wine release to install.");
         };
 
         let tarball = format!("wine-{target}-amd64.tar.xz");
@@ -229,10 +229,10 @@ impl<'a> Wine<'a> {
 
         let sums = net::download(&format!("{base_url}/{tarball}"), &archive, &ctx.stop)
             .and_then(|()| net::get_string(&format!("{base_url}/SHA256SUMS"), &ctx.stop))
-            .with_context(|| format!("Failed to download Wine {target} from {base_url}"))?;
+            .with_context(|| format!("downloading Wine {target} from {base_url}"))?;
 
         net::verify_checksum(&archive, &sums, &ctx.stop)
-            .with_context(|| format!("Checksum verification failed for Wine {target}."))?;
+            .with_context(|| format!("verifying Wine {target}"))?;
 
         // Unpacked next to the install first, so that a run stopped while
         // unpacking leaves the Wine it had in place.
@@ -253,7 +253,7 @@ impl<'a> Wine<'a> {
         fs::write(wine_dir.join(".wine-version"), format!("{target}\n"))?;
 
         ctx.success(format!(
-            "Wine {target} successfully {}.",
+            "Wine {target} {}.",
             if installed.is_some() {
                 "updated"
             } else {

@@ -94,7 +94,7 @@ impl Manifest {
 
         if !is_name(&manifest.id) {
             bail!(
-                "id '{}': ids are lower case letters, digits, - and _",
+                "id '{}': ids may contain only lowercase letters, digits, - and _",
                 manifest.id
             );
         }
@@ -104,10 +104,10 @@ impl Manifest {
 
         for name in manifest.actions.keys() {
             if !is_name(name) {
-                bail!("action '{name}': names are lower case letters, digits, - and _");
+                bail!("action '{name}': names may contain only lowercase letters, digits, - and _");
             }
             if RESERVED_VERBS.contains(&name.as_str()) {
-                bail!("action '{name}': that name is a built-in verb");
+                bail!("action '{name}': that name is reserved");
             }
         }
         Ok(manifest)

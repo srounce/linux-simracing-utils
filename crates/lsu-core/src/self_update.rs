@@ -109,7 +109,7 @@ fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
     let current = env!("CARGO_PKG_VERSION");
     let latest = net::github_latest_tag(&repo, stop).filter(|tag| is_lsu_release(tag));
     let Some(latest) = latest else {
-        bail!("Unable to find the newest release of {repo}.");
+        bail!("Cannot find the latest release of {repo}.");
     };
 
     if !is_newer(&latest, current) {
@@ -128,7 +128,9 @@ fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
     if let Some(reason) = refusal(&exe) {
         bail!(reason);
     }
-    let dir = exe.parent().context("the executable has no folder")?;
+    let dir = exe
+        .parent()
+        .context("the executable has no parent directory")?;
 
     ui.message(Level::Info, &format!("Updating lsu to {latest}..."));
     let base = format!("https://github.com/{repo}/releases/download/{latest}");
@@ -145,7 +147,7 @@ fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
         if !in_release(asset, &sums) {
             ui.message(
                 Level::Warn,
-                &format!("{latest} has no lsu-gui, which stays at {current}."),
+                &format!("{latest} has no lsu-gui. Keeping lsu-gui {current}."),
             );
             continue;
         }
@@ -155,7 +157,7 @@ fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
         fetched.push((new, installed));
     }
     if fetched.is_empty() {
-        bail!("No lsu program is in {}.", dir.display());
+        bail!("No lsu executable found in {}.", dir.display());
     }
     // Past this check all are replaced, so they stay the same version.
     stop.check()?;
@@ -163,7 +165,7 @@ fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
         replace(new, &sums, installed)?;
     }
 
-    ui.message(Level::Success, &format!("lsu is now {latest}."));
+    ui.message(Level::Success, &format!("Updated lsu to {latest}."));
     Ok(true)
 }
 

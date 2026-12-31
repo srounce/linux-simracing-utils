@@ -42,8 +42,7 @@ struct Args {
     #[arg(long, global = true, env = "TARGET_DIR", value_name = "DIR")]
     target_dir: Option<PathBuf>,
 
-    /// Read the list of published plugins from this file instead of
-    /// fetching it, for working on the list
+    /// Read the plugin list from this file instead of downloading it
     #[arg(long, global = true, env = "LSU_PLUGIN_INDEX", value_name = "FILE")]
     plugin_index: Option<PathBuf>,
     #[command(subcommand)]
@@ -53,17 +52,16 @@ struct Args {
 #[derive(Subcommand)]
 enum Command {
     /// Install or update Wine, the Wine prefix and Winecarte, then update
-    /// the installed plugins. Programs are added with `lsu plugin add`
+    /// the installed plugins. Programs are added with `lsu plugin add`.
     Install,
 
-    /// Add, update, remove and list plugins, each of which installs a program
+    /// Manage plugins. Each plugin installs one program.
     Plugin {
         #[command(subcommand)]
         command: Plugin,
     },
 
-    /// Run one action of an installed plugin, or list its actions when none
-    /// is named
+    /// Run a plugin action, or list the plugin's actions if none is given
     Do {
         /// The plugin's id, e.g. simhub
         plugin: String,
@@ -71,20 +69,20 @@ enum Command {
         /// status, fixup, or an action the plugin declares
         action: Option<String>,
 
-        /// Passed on to the action
+        /// Arguments for the action
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
 
-    /// Start a program in the Wine prefix with winehub running alongside it.
-    /// This is what desktop launchers call
+    /// Run a Windows program in the Wine prefix with winehub. Used by
+    /// desktop launchers.
     Run {
         /// A Windows program or shortcut and its arguments, as for wine
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
 
-    /// List and start the programs that have a shortcut in the prefix
+    /// List and start apps, the programs that have a shortcut in the Wine prefix
     App {
         #[command(subcommand)]
         command: App,
@@ -119,15 +117,15 @@ enum Command {
         command: Fix,
     },
 
-    /// Make Wine expose a USB device through hidraw instead of SDL. The
-    /// change applies when the wineserver next starts. NO_RESTART=1 never
-    /// restarts a running one
+    /// Make Wine use hidraw instead of SDL for a USB device. The change
+    /// applies when wineserver next starts. NO_RESTART=1 leaves a running
+    /// wineserver alone.
     Hidraw {
         #[command(subcommand)]
         command: Hidraw,
     },
 
-    /// Replace this lsu with the newest release
+    /// Update lsu to the latest release
     SelfUpdate {
         /// Only report whether a newer release exists
         #[arg(long)]
@@ -137,7 +135,7 @@ enum Command {
     #[command(hide = true)]
     WinehubManager,
 
-    /// What plugins use while they run
+    /// Helper commands for plugins
     Helper {
         #[command(subcommand)]
         helper: Helper,
@@ -146,35 +144,35 @@ enum Command {
 
 #[derive(Subcommand)]
 enum Plugin {
-    /// Show the published plugins and the installed ones
+    /// List available and installed plugins
     List,
 
     /// Fetch a plugin and run its install step
     Add {
         /// An id from `lsu plugin list`, or a source that is not in the
-        /// list: a git URL (with #branch-or-tag if wanted), the URL or path
-        /// of a .tar.gz, .tar.xz or .zip, or the path of a folder
+        /// plugin list: a git URL (optionally with #branch-or-tag), the URL
+        /// or path of a .tar.gz, .tar.xz or .zip, or the path of a directory
         plugin: String,
 
-        /// Link a folder instead of copying it, so edits to it take effect
-        /// without an update
+        /// Symlink a directory instead of copying it, so edits to it take
+        /// effect without an update
         #[arg(long)]
         link: bool,
 
-        /// Add a source that is not in the list without being asked
+        /// Add a source that is not in the plugin list without confirmation
         #[arg(long, short)]
         yes: bool,
     },
 
-    /// Fetch installed plugins again and rerun their install step
+    /// Update installed plugins: download them again and rerun their install step
     Update {
-        /// Ids of the plugins to update, all of them when none is given.
-        /// id#ref moves a plugin from a git repository to that branch or tag
+        /// Ids of the plugins to update, all of them if none is given.
+        /// id#ref switches a plugin from a git repository to that branch or tag.
         plugins: Vec<String>,
     },
 
     /// Run a plugin's remove step, then delete the plugin. The plugins that
-    /// depend on it are removed first
+    /// depend on it are removed first.
     Remove {
         /// The plugin's id
         plugin: String,
@@ -183,7 +181,7 @@ enum Plugin {
         #[arg(long)]
         force: bool,
 
-        /// Remove the plugins that depend on it too without being asked
+        /// Remove the plugins that depend on it too without confirmation
         #[arg(long, short)]
         yes: bool,
     },
@@ -196,10 +194,10 @@ enum App {
 
     /// Start an app as `lsu run` would, with winehub
     Run {
-        /// A name from `lsu app list`, or the start of one. Case is ignored
+        /// A name from `lsu app list`, or the start of one. Case is ignored.
         name: String,
 
-        /// Given to the app after the arguments its shortcut stores
+        /// Extra arguments, added after the ones its shortcut stores
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
@@ -215,20 +213,25 @@ enum Hidraw {
         pid: String,
     },
     /// Remove a device
-    Remove { vid: String, pid: String },
+    Remove {
+        /// Vendor ID, 4 hex digits with or without 0x (see lsusb)
+        vid: String,
+        /// Product ID
+        pid: String,
+    },
 }
 
 #[derive(Subcommand)]
 enum Helper {
-    /// Print the install's paths as shell assignments, for a plugin run by hand
+    /// Print the install's paths as shell assignments, for running a plugin manually
     Env,
-    /// Print the folder of a plugin the calling plugin depends on, in the
-    /// version its plugin.toml names
+    /// Print the directory of a plugin the calling plugin depends on, at the
+    /// version given in its plugin.toml
     Dep {
         /// The dependency's id
         id: String,
-        /// A path inside the plugin that is asking, for a library that
-        /// another plugin loaded, or to ask by hand
+        /// A path inside the calling plugin. For a library that another
+        /// plugin loaded, or when running manually.
         #[arg(long, value_name = "PATH")]
         from: Option<PathBuf>,
     },
@@ -244,8 +247,8 @@ enum Fix {
         new: bool,
     },
 
-    /// Move the install in ~/linux-simracing-utils, or the one --target-dir
-    /// names, into the XDG directories
+    /// Move the install in ~/linux-simracing-utils, or the one given by
+    /// --target-dir, into the XDG directories
     Migrate,
 }
 
