@@ -331,10 +331,11 @@ pub fn apps(env: &Env) -> Vec<String> {
         .collect()
 }
 
-fn version_file(path: &Path) -> String {
+/// `None` when there is no such file, which means not installed.
+fn version_file(path: &Path) -> Option<String> {
     std::fs::read_to_string(path)
+        .ok()
         .map(|text| text.trim().to_owned())
-        .unwrap_or_else(|_| "not installed".to_owned())
 }
 
 /// What the menus show about the install as it is now.
@@ -351,6 +352,7 @@ pub fn facts(env: &Env) -> Facts {
     let wine = version_file(&layout.wine_dir().join(".wine-version"));
     let winecarte = version_file(&layout.bin.join(".winecarte-version"));
     let on_path = lsu.is_some() && layout::on_path();
+    let shown = |version: &Option<String>| version.clone().unwrap_or("not installed".to_owned());
 
     let mut details = vec![
         (
@@ -370,8 +372,8 @@ pub fn facts(env: &Env) -> Facts {
             .to_owned(),
         ),
         ("Settings".to_owned(), layout.conf().display().to_string()),
-        ("Wine".to_owned(), wine.clone()),
-        ("Winecarte".to_owned(), winecarte.clone()),
+        ("Wine".to_owned(), shown(&wine)),
+        ("Winecarte".to_owned(), shown(&winecarte)),
         (
             "lsu".to_owned(),
             match &lsu {
@@ -396,8 +398,8 @@ pub fn facts(env: &Env) -> Facts {
             Kind::Portable => "Portable",
         }
         .to_owned(),
-        wine,
-        winecarte,
+        wine: wine.unwrap_or_default(),
+        winecarte: winecarte.unwrap_or_default(),
         details,
     }
 }

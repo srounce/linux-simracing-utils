@@ -43,6 +43,26 @@ fn read_reply(mut read: impl FnMut(&mut [u8]) -> io::Result<usize>, terminal: bo
 
 extern "C" fn interrupted(_signal: libc::c_int) {}
 
+/// The replies a language takes for yes and no, besides y and n.
+#[derive(Debug, Clone, Copy, Default)]
+struct Letters {
+    yes: &'static [&'static str],
+    no: &'static [&'static str],
+}
+
+/// What a typed reply answers. Case is ignored, and y and n always count.
+fn yes_no(reply: &str, letters: Letters) -> Option<bool> {
+    let reply = reply.to_lowercase();
+    let among = |known: &[&str]| known.iter().any(|k| k.to_lowercase() == reply);
+    if reply == "y" || among(letters.yes) {
+        Some(true)
+    } else if reply == "n" || among(letters.no) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// Reads a reply from stdin. While it waits, Ctrl-C ends the read instead of
 /// lsu, so that a cancel can be cleaned up after.
 fn stdin_reply() -> Reply {
@@ -132,11 +152,12 @@ impl Frontend for Cli {
             let Some(reply) = self.ask(&format!("{} {hint} ", question.text))? else {
                 return Ok(default);
             };
-            match reply.to_ascii_lowercase().as_str() {
-                "" => return Ok(default),
-                "y" => return Ok(true),
-                "n" => return Ok(false),
-                _ => println!("Enter y or n."),
+            if reply.is_empty() {
+                return Ok(default);
+            }
+            match yes_no(&reply, Letters::default()) {
+                Some(answer) => return Ok(answer),
+                None => println!("Enter y or n."),
             }
         }
     }
@@ -286,6 +307,32 @@ mod tests {
             read_reply(reader(b"abc", None), true),
             Reply::Line("abc".to_owned())
         );
+    }
+
+    #[test]
+    fn y_and_n_answer_in_any_case_and_nothing_else_does() {
+        let plain = Letters::default();
+        assert_eq!(yes_no("y", plain), Some(true));
+        assert_eq!(yes_no("Y", plain), Some(true));
+        assert_eq!(yes_no("n", plain), Some(false));
+        assert_eq!(yes_no("N", plain), Some(false));
+        for other in ["", "yes", "no", "j", "1", "yn", " y"] {
+            assert_eq!(yes_no(other, plain), None, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_language_adds_letters_without_losing_y_and_n() {
+        let german = Letters {
+            yes: &["j", "ja"],
+            no: &["nein"],
+        };
+        assert_eq!(yes_no("J", german), Some(true));
+        assert_eq!(yes_no("ja", german), Some(true));
+        assert_eq!(yes_no("Nein", german), Some(false));
+        assert_eq!(yes_no("y", german), Some(true));
+        assert_eq!(yes_no("n", german), Some(false));
+        assert_eq!(yes_no("o", german), None);
     }
 
     #[test]

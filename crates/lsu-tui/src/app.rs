@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use lsu_core::plugins::Row;
+use lsu_core::plugins::{Row, Status as PluginStatus};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::text::{Line, Span};
@@ -292,7 +292,7 @@ fn tools() -> Vec<(Entry, Action)> {
 
 fn plugin_items(row: &Row) -> Vec<(Entry, PluginItem)> {
     let mut items = Vec::new();
-    if !row.installed {
+    if !row.installed() {
         items.push((
             Entry::new("Add", "Download the plugin and run the install step."),
             PluginItem::Add,
@@ -309,7 +309,7 @@ fn plugin_items(row: &Row) -> Vec<(Entry, PluginItem)> {
         ),
         PluginItem::Update,
     ));
-    if !row.library {
+    if !row.library() {
         items.push((
             Entry::new(
                 "Switch branch or tag...",
@@ -590,17 +590,17 @@ impl App {
         }
         let row = self.rows().get(self.list)?.clone();
         let item = match key.code {
-            KeyCode::Enter if row.installed => {
+            KeyCode::Enter if row.installed() => {
                 self.item = 0;
                 self.stack.push(Screen::Plugin(row));
                 return None;
             }
-            KeyCode::Enter | KeyCode::Char('a') if !row.installed => PluginItem::Add,
+            KeyCode::Enter | KeyCode::Char('a') if !row.installed() => PluginItem::Add,
             KeyCode::Char('a') => {
                 self.set_notice(&format!("{} is already installed.", row.id));
                 return None;
             }
-            KeyCode::Char('u' | 'r') if !row.installed => {
+            KeyCode::Char('u' | 'r') if !row.installed() => {
                 self.set_notice(&format!("{} is not installed. Press a to add it.", row.id));
                 return None;
             }
@@ -721,7 +721,7 @@ impl App {
         match self.screen() {
             Screen::Home => one("Overview"),
             Screen::Plugins => one("Plugins"),
-            Screen::Plugin(row) if row.library => {
+            Screen::Plugin(row) if row.library() => {
                 vec!["Plugins".to_owned(), format!("{} {}", row.id, row.label)]
             }
             Screen::Plugin(row) => vec!["Plugins".to_owned(), row.label.clone()],
@@ -820,19 +820,18 @@ impl App {
     }
 
     /// The mark that sums up a plugin's state.
-    fn row_dot(row: &Row) -> Span<'static> {
-        let state = row.state.to_lowercase();
-        theme::status(if !row.installed {
-            Status::Off
-        } else if row.library {
-            Status::Library
-        } else if state.contains("fail") || state.contains("missing") {
-            Status::Failed
-        } else if state.contains("available") {
-            Status::Attention
-        } else {
-            Status::Good
-        })
+    fn row_mark(status: &PluginStatus) -> Status {
+        match status {
+            PluginStatus::NotInstalled => Status::Off,
+            PluginStatus::LibraryInUse { .. } | PluginStatus::LibraryUnused { .. } => {
+                Status::Library
+            }
+            PluginStatus::FilesMissing => Status::Failed,
+            PluginStatus::UpdateAvailable { .. } => Status::Attention,
+            PluginStatus::Installed { .. }
+            | PluginStatus::UpToDate { .. }
+            | PluginStatus::NothingInstalled => Status::Good,
+        }
     }
 
     fn draw_plugins(&self, frame: &mut Frame, area: Rect) {
@@ -875,22 +874,26 @@ impl App {
         // Screen lines, each with the row it shows, if any.
         let mut lines: Vec<(Option<usize>, Line)> = Vec::new();
         for (i, row) in rows.iter().enumerate() {
-            let first_library = row.library && !rows[..i].iter().any(|r| r.library);
+            let first_library = row.library() && !rows[..i].iter().any(|r| r.library());
             if i == 0 || first_library {
                 if i > 0 {
                     lines.push((None, Line::default()));
                 }
-                let title = if row.library { "Libraries" } else { "Programs" };
+                let title = if row.library() {
+                    "Libraries"
+                } else {
+                    "Programs"
+                };
                 lines.push((None, theme::section(title, width)));
                 lines.push((None, Line::default()));
             }
             let on = i == self.list;
-            let name = match (on, row.installed) {
+            let name = match (on, row.installed()) {
                 (true, _) => theme::selected(),
                 (false, true) => theme::fg(Role::Text),
                 (false, false) => theme::fg(Role::Muted),
             };
-            let state = if row.installed && !row.library {
+            let state = if row.installed() && !row.library() {
                 theme::fg(Role::Soft)
             } else {
                 theme::fg(Role::Muted)
@@ -904,13 +907,13 @@ impl App {
                 Some(i),
                 Line::from(vec![
                     theme::cursor(on),
-                    Self::row_dot(row),
+                    theme::status(Self::row_mark(&row.status)),
                     Span::raw(" "),
                     Span::styled(pad(&row.id, id_width), name),
                     Span::raw("  "),
                     Span::styled(pad(&row.label, label_width), name),
                     Span::raw("  "),
-                    Span::styled(theme::ellipsis(&clean(&row.state), state_width), state),
+                    Span::styled(theme::ellipsis(&clean(&row.state()), state_width), state),
                 ]),
             ));
         }
@@ -998,7 +1001,7 @@ impl App {
             ])
         };
         let version = |value: &str| -> (String, Role) {
-            if value.is_empty() || value == "not installed" {
+            if value.is_empty() {
                 ("not installed".to_owned(), Role::Faint)
             } else {
                 (value.to_owned(), Role::Text)
@@ -1048,8 +1051,8 @@ impl App {
         ]));
 
         if let Plugins::Loaded(rows) = &self.plugins {
-            let programs = rows.iter().filter(|row| !row.library);
-            let installed = programs.clone().filter(|row| row.installed).count();
+            let programs = rows.iter().filter(|row| !row.library());
+            let installed = programs.clone().filter(|row| row.installed()).count();
             lines.push(Line::default());
             lines.push(theme::section("Plugins", width));
             lines.push(Line::default());
@@ -1074,7 +1077,7 @@ impl App {
             Screen::Plugins => self
                 .rows()
                 .get(self.list)
-                .map(|row| format!("{}: {}", row.name, row.state))
+                .map(|row| format!("{}: {}", row.name, row.state()))
                 .unwrap_or_default(),
             Screen::Plugin(row) => plugin_items(row)
                 .into_iter()
@@ -1138,7 +1141,7 @@ impl App {
             }
             Screen::Plugin(row) => {
                 let entries: Vec<Entry> = plugin_items(row).into_iter().map(|(e, _)| e).collect();
-                let title = if row.library {
+                let title = if row.library() {
                     format!("{} {}", row.id, row.label)
                 } else {
                     format!("{} ({})", row.label, row.id)
@@ -1272,16 +1275,20 @@ mod tests {
         Row {
             id: id.to_owned(),
             label: if library { "v1" } else { "Name" }.to_owned(),
-            state: if installed {
-                "1.0, up to date"
-            } else {
-                "not installed"
-            }
-            .to_owned(),
+            status: match (installed, library) {
+                (false, _) => PluginStatus::NotInstalled,
+                (true, false) => PluginStatus::UpToDate {
+                    version: "1.0".to_owned(),
+                },
+                (true, true) => PluginStatus::LibraryInUse {
+                    plugins: vec!["pithouse".to_owned()],
+                    by_user: false,
+                    origin: "example.org/lib".to_owned(),
+                },
+            },
+            tags: Vec::new(),
             name: id.to_owned(),
             base: id.to_owned(),
-            installed,
-            library,
             actions: if installed && !library {
                 vec![
                     ("status".to_owned(), "Show versions".to_owned()),
@@ -1476,11 +1483,50 @@ mod tests {
     }
 
     #[test]
+    fn the_status_decides_the_mark() {
+        let s = |text: &str| text.to_owned();
+        let cases = [
+            (PluginStatus::NotInstalled, Status::Off),
+            (PluginStatus::Installed { version: s("1") }, Status::Good),
+            (PluginStatus::UpToDate { version: s("1") }, Status::Good),
+            (
+                PluginStatus::UpdateAvailable {
+                    installed: s("1"),
+                    available: s("2"),
+                },
+                Status::Attention,
+            ),
+            (PluginStatus::NothingInstalled, Status::Good),
+            (PluginStatus::FilesMissing, Status::Failed),
+            (
+                PluginStatus::LibraryInUse {
+                    plugins: vec![s("a")],
+                    by_user: false,
+                    origin: s("example.org/lib"),
+                },
+                Status::Library,
+            ),
+            (
+                PluginStatus::LibraryUnused {
+                    origin: s("example.org/lib"),
+                },
+                Status::Library,
+            ),
+        ];
+        for (status, mark) in cases {
+            assert_eq!(App::row_mark(&status), mark, "{}", status.text());
+        }
+    }
+
+    #[test]
     fn a_long_state_is_cut_with_an_ellipsis() {
         let mut app = with_plugins();
         let mut library = row("lsu-bash", true, true);
-        library.state =
-            "for pithouse (from github.com/SimRacingOnLinux/lsu-lib-bash and more)".to_owned();
+        library.status = PluginStatus::LibraryInUse {
+            plugins: vec!["pithouse".to_owned()],
+            by_user: false,
+            origin: "github.com/SimRacingOnLinux/lsu-lib-bash and more".to_owned(),
+        };
         app.plugins = Plugins::Loaded(vec![row("simhub", true, false), library]);
         let rows = screen(&app, 80, 24);
         let line = find(&rows, &["lsu-bash", "for pithouse"]).unwrap();

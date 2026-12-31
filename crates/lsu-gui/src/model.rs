@@ -2,7 +2,7 @@
 //! so it can be tested without a window.
 
 use lsu_core::frontend::Level;
-use lsu_core::plugins::Row;
+use lsu_core::plugins::{Row, Status};
 
 /// How a plugin's state is coloured. The numbers are the ones app.slint uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,19 +13,15 @@ pub enum Tone {
     Problem = 3,
 }
 
-/// The core gives a plugin's state as text only, so the colour is read off
-/// the wording `Plugins::rows` uses.
-pub fn tone(row: &Row) -> Tone {
-    if !row.installed {
-        Tone::Muted
-    } else if row.state.contains("missing") {
-        Tone::Problem
-    } else if row.state.contains("available") {
-        Tone::Attention
-    } else if row.library || row.state.contains("nothing installed") {
-        Tone::Muted
-    } else {
-        Tone::Good
+pub fn tone(status: &Status) -> Tone {
+    match status {
+        Status::NotInstalled
+        | Status::NothingInstalled
+        | Status::LibraryInUse { .. }
+        | Status::LibraryUnused { .. } => Tone::Muted,
+        Status::FilesMissing => Tone::Problem,
+        Status::UpdateAvailable { .. } => Tone::Attention,
+        Status::Installed { .. } | Status::UpToDate { .. } => Tone::Good,
     }
 }
 
@@ -49,25 +45,30 @@ pub fn shown(rows: &[Row]) -> Vec<Shown> {
     };
     let line = |(index, row): (usize, &Row)| Shown {
         row: Some(index),
-        label: if row.library {
+        label: if row.library() {
             format!("{} {}", row.id, row.label)
         } else {
             row.label.clone()
         },
-        state: row.state.clone(),
-        tone: tone(row),
+        state: row.state(),
+        tone: tone(&row.status),
     };
 
     let mut list = vec![heading("Programs")];
     list.extend(
         rows.iter()
             .enumerate()
-            .filter(|(_, r)| !r.library)
+            .filter(|(_, r)| !r.library())
             .map(line),
     );
-    if rows.iter().any(|r| r.library) {
+    if rows.iter().any(|r| r.library()) {
         list.push(heading("Libraries"));
-        list.extend(rows.iter().enumerate().filter(|(_, r)| r.library).map(line));
+        list.extend(
+            rows.iter()
+                .enumerate()
+                .filter(|(_, r)| r.library())
+                .map(line),
+        );
     }
     list
 }
@@ -171,40 +172,69 @@ pub fn clean(text: &str) -> String {
 mod tests {
     use super::*;
 
-    fn row(id: &str, state: &str, installed: bool, library: bool) -> Row {
+    fn library(plugins: &[&str]) -> Status {
+        Status::LibraryInUse {
+            plugins: plugins.iter().map(|p| (*p).to_owned()).collect(),
+            by_user: false,
+            origin: "example.org/lib".to_owned(),
+        }
+    }
+
+    fn row(id: &str, status: Status) -> Row {
+        let library = matches!(status, Status::LibraryInUse { .. });
         Row {
             id: id.to_owned(),
             label: if library { "v1" } else { "Name" }.to_owned(),
-            state: state.to_owned(),
+            status,
+            tags: Vec::new(),
             name: id.to_owned(),
             base: id.to_owned(),
-            installed,
-            library,
             actions: Vec::new(),
         }
     }
 
     #[test]
-    fn state_text_decides_the_colour() {
-        let tone_of = |state, installed| tone(&row("x", state, installed, false));
-        assert_eq!(tone_of("not installed", false), Tone::Muted);
-        assert_eq!(tone_of("1.2, up to date (at v2)", true), Tone::Good);
-        assert_eq!(tone_of("1.2 installed", true), Tone::Good);
-        assert_eq!(
-            tone_of("1.2 installed, 1.3 available", true),
-            Tone::Attention
-        );
-        assert_eq!(tone_of("its fetched copy is missing", true), Tone::Problem);
-        assert_eq!(tone_of("added, nothing installed", true), Tone::Muted);
-        assert_eq!(tone(&row("lib", "for x", true, true)), Tone::Muted);
+    fn the_status_decides_the_colour() {
+        let cases = [
+            (Status::of(None, None), "not installed", Tone::Muted),
+            (Status::of(Some("1.2"), None), "1.2 installed", Tone::Good),
+            (
+                Status::of(Some("1.2"), Some("1.2")),
+                "1.2, up to date",
+                Tone::Good,
+            ),
+            (
+                Status::of(Some("1.2"), Some("1.3")),
+                "1.2 installed, 1.3 available",
+                Tone::Attention,
+            ),
+            (Status::FilesMissing, "plugin files missing", Tone::Problem),
+            (
+                Status::NothingInstalled,
+                "added, nothing installed",
+                Tone::Muted,
+            ),
+            (library(&["x"]), "for x (from example.org/lib)", Tone::Muted),
+            (
+                Status::LibraryUnused {
+                    origin: "example.org/lib".to_owned(),
+                },
+                "unused (from example.org/lib)",
+                Tone::Muted,
+            ),
+        ];
+        for (status, text, expected) in cases {
+            assert_eq!(status.text(), text);
+            assert_eq!(tone(&status), expected, "{text}");
+        }
     }
 
     #[test]
     fn libraries_get_their_own_heading() {
         let rows = [
-            row("simhub", "not installed", false, false),
-            row("lsu-bash", "for pithouse", true, true),
-            row("pithouse", "1.4, up to date", true, false),
+            row("simhub", Status::NotInstalled),
+            row("lsu-bash", library(&["pithouse"])),
+            row("pithouse", Status::of(Some("1.4"), Some("1.4"))),
         ];
         let list = shown(&rows);
         let labels: Vec<_> = list.iter().map(|s| (s.label.as_str(), s.row)).collect();

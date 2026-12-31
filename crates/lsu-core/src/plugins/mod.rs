@@ -11,6 +11,7 @@ pub mod record;
 pub mod registry;
 pub mod runner;
 pub mod source;
+pub mod status;
 
 use std::collections::HashMap;
 use std::fs;
@@ -24,6 +25,8 @@ use self::registry::Registry;
 pub use self::registry::Source;
 use self::runner::{Outcome, Program, EXIT_SKIP, EXIT_UNMET, EXIT_UNSUPPORTED};
 use self::source::{Identity, Location, PluginSource};
+use self::status::Note;
+pub use self::status::{Status, Tag};
 use crate::context::Ctx;
 use crate::frontend::{is_cancel, Cancelled, Level, Question, SummaryRow};
 use crate::layout::Layout;
@@ -52,16 +55,39 @@ pub struct Row {
     pub id: String,
     /// The plugin's name, or for a library its branch or tag.
     pub label: String,
-    pub state: String,
+    pub status: Status,
+    /// Shown in brackets after the status.
+    pub tags: Vec<Tag>,
     /// What names it in a command: the short id for a published plugin,
     /// else its full identity.
     pub name: String,
     /// `name` without a branch or tag.
     pub base: String,
-    pub installed: bool,
-    pub library: bool,
     /// What `lsu do` runs for it, each with what it does.
     pub actions: Vec<(String, String)>,
+}
+
+impl Row {
+    /// The status and tags as the plugin list words them.
+    pub fn state(&self) -> String {
+        let status = self.status.text();
+        if self.tags.is_empty() {
+            return status;
+        }
+        let tags: Vec<String> = self.tags.iter().map(Tag::text).collect();
+        format!("{status} ({})", tags.join(", "))
+    }
+
+    pub fn installed(&self) -> bool {
+        self.status != Status::NotInstalled
+    }
+
+    pub fn library(&self) -> bool {
+        matches!(
+            self.status,
+            Status::LibraryInUse { .. } | Status::LibraryUnused { .. }
+        )
+    }
 }
 
 /// A remove that failed where `lsu plugin remove --force` would go through.
@@ -98,7 +124,7 @@ pub struct Plugins<'a> {
     registry: Registry,
     record: Record,
     /// What happened to each plugin this run, for the summary.
-    results: Vec<(String, String)>,
+    results: Vec<(String, Note)>,
     /// Plugins fetched to see what they need, by source, before the user
     /// was asked about them.
     prefetched: HashMap<String, (tempfile::TempDir, Program)>,
@@ -117,15 +143,6 @@ struct Request {
     replaces: Option<Identity>,
     /// Run the install step even when the plugin reports itself current.
     force_install: bool,
-}
-
-fn status_text(installed: Option<&str>, available: Option<&str>) -> String {
-    match (installed, available) {
-        (None, _) => "not installed".to_owned(),
-        (Some(i), None) => format!("{i} installed"),
-        (Some(i), Some(a)) if i == a => format!("{i}, up to date"),
-        (Some(i), Some(a)) => format!("{i} installed, {a} available"),
-    }
 }
 
 /// What a source is called on the stack of plugins being installed, which
@@ -291,8 +308,8 @@ impl<'a> Plugins<'a> {
         );
     }
 
-    fn note(&mut self, name: &str, text: impl Into<String>) {
-        self.results.push((name.to_owned(), text.into()));
+    fn note(&mut self, name: &str, note: Note) {
+        self.results.push((name.to_owned(), note));
     }
 
     /// Fetches `request.source` into a scratch folder and reads its manifest.
@@ -644,7 +661,7 @@ impl<'a> Plugins<'a> {
 
         if library {
             if previous.is_none() && request.requested == Requested::User {
-                self.note(&name, "library added");
+                self.note(&name, Note::LibraryAdded);
             }
             return Ok(identity);
         }
@@ -656,17 +673,17 @@ impl<'a> Plugins<'a> {
 
         // A status step cut short by a stop reports nothing, like a cancel.
         let mut cancelled = ctx.stopped();
-        let (kept, text) = if cancelled {
-            (before.is_some(), "cancelled".to_owned())
+        let (kept, note) = if cancelled {
+            (before.is_some(), Note::Cancelled)
         } else if current && !request.force_install {
-            (true, status_text(before.as_deref(), available.as_deref()))
+            (true, Note::UpToDate(before.clone().unwrap_or_default()))
         } else {
             ctx.ui.message(Level::Heading, &name);
             match runner::run(ctx, &program, &identity, "install", &[]) {
                 Ok(outcome) => self.install_result(&outcome, before.as_deref()),
                 Err(Cancelled) => {
                     cancelled = true;
-                    (before.is_some(), "cancelled".to_owned())
+                    (before.is_some(), Note::Cancelled)
                 }
             }
         };
@@ -682,49 +699,41 @@ impl<'a> Plugins<'a> {
             return Err(Cancelled.into());
         }
         if !kept && previous.is_none() {
-            self.note(&name, text.clone());
+            let text = note.text();
+            self.note(&name, note);
             bail!("{name} was not installed: {text}");
         }
-        self.note(&name, text);
+        self.note(&name, note);
         Ok(identity)
     }
 
     /// Whether the plugin counts as installed after its install step, and
     /// what to say about it.
-    fn install_result(&mut self, outcome: &Outcome, before: Option<&str>) -> (bool, String) {
+    fn install_result(&mut self, outcome: &Outcome, before: Option<&str>) -> (bool, Note) {
         let version = outcome.get("version");
         let message = outcome.get("message");
         match outcome.code {
             0 => (
                 true,
-                match (before, &version) {
-                    (None, v) => format!("installed {}", v.as_deref().unwrap_or_default()),
-                    (Some(b), Some(v)) if b != v => format!("updated {b} to {v}"),
-                    (Some(b), v) => format!("reinstalled {}", v.as_deref().unwrap_or(b)),
+                match (before, version) {
+                    (None, v) => Note::Installed(v),
+                    (Some(b), Some(v)) if b != v => Note::Updated {
+                        from: b.to_owned(),
+                        to: v,
+                    },
+                    (Some(b), v) => Note::Reinstalled(v.unwrap_or_else(|| b.to_owned())),
                 },
             ),
             EXIT_SKIP => match before {
-                Some(before) => (true, format!("skipped ({before} installed)")),
-                None => (false, "skipped".to_owned()),
+                Some(before) => (true, Note::SkippedInstalled(before.to_owned())),
+                None => (false, Note::Skipped),
             },
             // A plugin need not install anything to be worth having.
-            EXIT_UNSUPPORTED => (true, "added (no install step)".to_owned()),
-            EXIT_UNMET => (
-                before.is_some(),
-                format!(
-                    "skipped ({})",
-                    message.as_deref().unwrap_or("requirement not met")
-                ),
-            ),
+            EXIT_UNSUPPORTED => (true, Note::NoInstallStep),
+            EXIT_UNMET => (before.is_some(), Note::Unmet(message)),
             _ => {
                 self.failed = true;
-                (
-                    before.is_some(),
-                    match message {
-                        Some(message) => format!("failed ({message})"),
-                        None => "failed".to_owned(),
-                    },
-                )
+                (before.is_some(), Note::Failed(message))
             }
         }
     }
@@ -908,7 +917,7 @@ impl<'a> Plugins<'a> {
             Err(err) => {
                 self.failed = true;
                 self.ctx.ui.message(Level::Error, &format!("{err:#}"));
-                self.note(&identity.id, format!("failed ({err:#})"));
+                self.note(&identity.id, Note::Failed(Some(format!("{err:#}"))));
             }
             Ok(_) => {}
         }
@@ -1107,13 +1116,13 @@ impl<'a> Plugins<'a> {
                     Err(err) => {
                         self.failed = true;
                         ctx.ui.message(Level::Error, &format!("{err:#}"));
-                        self.note(&identity.id, "failed (not removed)");
+                        self.note(&identity.id, Note::NotRemoved);
                         false
                     }
                 }
             };
             if removed {
-                self.note(&identity.id, "removed (unused)");
+                self.note(&identity.id, Note::RemovedUnused);
             } else {
                 kept.push(identity);
             }
@@ -1332,39 +1341,36 @@ impl<'a> Plugins<'a> {
 
         let mut rows = Vec::new();
         let mut shown = vec![false; self.record.plugins.len()];
-        let describe = |installed: &Installed, listed: bool| -> (String, Vec<(String, String)>) {
+        type Described = (Status, Vec<Tag>, Vec<(String, String)>);
+        let describe = |installed: &Installed, listed: bool| -> Described {
             let identity = installed.identity();
             let (status, actions) = match self.program(&identity) {
                 Ok(program) => {
                     let status = runner::report(ctx, &program, &identity, "status");
-                    let text = match status.get("installed") {
+                    let status = match status.get("installed") {
                         Some(version) => {
-                            status_text(Some(&version), status.get("available").as_deref())
+                            Status::of(Some(&version), status.get("available").as_deref())
                         }
-                        None => "added, nothing installed".to_owned(),
+                        None => Status::NothingInstalled,
                     };
-                    (text, Self::actions(&program))
+                    (status, Self::actions(&program))
                 }
-                Err(_) => ("plugin files missing".to_owned(), Vec::new()),
+                Err(_) => (Status::FilesMissing, Vec::new()),
             };
-            let mut notes = Vec::new();
+            let mut tags = Vec::new();
             if !installed.reference.is_empty() {
-                notes.push(format!("at {}", installed.reference));
+                tags.push(Tag::At(installed.reference.clone()));
             }
             if !listed {
-                notes.push(format!("from {}", installed.origin));
+                tags.push(Tag::From(installed.origin.clone()));
             }
             if installed.linked {
-                notes.push("linked".to_owned());
+                tags.push(Tag::Linked);
             }
             if installed.requested == Requested::Dependency {
-                notes.push("dependency".to_owned());
+                tags.push(Tag::Dependency);
             }
-            if notes.is_empty() {
-                (status, actions)
-            } else {
-                (format!("{status} ({})", notes.join(", ")), actions)
-            }
+            (status, tags, actions)
         };
 
         for (i, installed) in self.record.plugins.iter().enumerate() {
@@ -1376,21 +1382,20 @@ impl<'a> Plugins<'a> {
                 self.record.plugins.iter().position(|p| {
                     p.id == entry.id && p.origin == origin && p.kind == Kind::Program
                 });
-            let (state, actions) = match installed {
+            let (status, tags, actions) = match installed {
                 Some(i) => {
                     shown[i] = true;
                     describe(&self.record.plugins[i], true)
                 }
-                None => ("not installed".to_owned(), Vec::new()),
+                None => (Status::NotInstalled, Vec::new(), Vec::new()),
             };
             rows.push(Row {
                 id: entry.id.clone(),
                 label: entry.name.clone(),
-                state,
+                status,
+                tags,
                 name: entry.id.clone(),
                 base: entry.id.clone(),
-                installed: installed.is_some(),
-                library: false,
                 actions,
             });
         }
@@ -1402,15 +1407,14 @@ impl<'a> Plugins<'a> {
             let label = self
                 .program(&installed.identity())
                 .map_or_else(|_| installed.id.clone(), |program| program.manifest.name);
-            let (state, actions) = describe(installed, false);
+            let (status, tags, actions) = describe(installed, false);
             rows.push(Row {
                 id: installed.id.clone(),
                 label,
-                state,
+                status,
+                tags,
                 name: installed.identity().to_string(),
                 base: format!("{}@{}", installed.id, installed.origin),
-                installed: true,
-                library: false,
                 actions,
             });
         }
@@ -1421,15 +1425,14 @@ impl<'a> Plugins<'a> {
             .iter()
             .filter(|p| p.kind == Kind::Library)
         {
-            let mut needed_by: Vec<&str> = self
+            let plugins: Vec<String> = self
                 .record
                 .dependents(&library.identity())
                 .iter()
-                .map(|p| p.id.as_str())
+                .map(|p| p.id.clone())
                 .collect();
-            if library.requested == Requested::User {
-                needed_by.push("you");
-            }
+            let by_user = library.requested == Requested::User;
+            let origin = library.origin.clone();
             let reference = if library.reference.is_empty() {
                 "-"
             } else {
@@ -1438,15 +1441,18 @@ impl<'a> Plugins<'a> {
             rows.push(Row {
                 id: library.id.clone(),
                 label: reference.to_owned(),
-                state: if needed_by.is_empty() {
-                    format!("unused (from {})", library.origin)
+                status: if plugins.is_empty() && !by_user {
+                    Status::LibraryUnused { origin }
                 } else {
-                    format!("for {} (from {})", needed_by.join(", "), library.origin)
+                    Status::LibraryInUse {
+                        plugins,
+                        by_user,
+                        origin,
+                    }
                 },
+                tags: Vec::new(),
                 name: library.identity().to_string(),
                 base: format!("{}@{}", library.id, library.origin),
-                installed: true,
-                library: true,
                 actions: Vec::new(),
             });
         }
@@ -1456,12 +1462,12 @@ impl<'a> Plugins<'a> {
     /// `lsu plugin list`.
     pub fn list(&self) -> Result<()> {
         let rows = self.rows();
-        let line = |row: &Row| format!("  {:<12} {:<26} {}", row.id, row.label, row.state);
+        let line = |row: &Row| format!("  {:<12} {:<26} {}", row.id, row.label, row.state());
 
-        let mut lines: Vec<String> = rows.iter().filter(|r| !r.library).map(line).collect();
-        if rows.iter().any(|r| r.library) {
+        let mut lines: Vec<String> = rows.iter().filter(|r| !r.library()).map(line).collect();
+        if rows.iter().any(Row::library) {
             lines.push(format!("\n{LIBRARIES_HEADING}"));
-            lines.extend(rows.iter().filter(|r| r.library).map(line));
+            lines.extend(rows.iter().filter(|r| r.library()).map(line));
         }
 
         self.ctx.ui.message(
@@ -1554,19 +1560,10 @@ impl<'a> Plugins<'a> {
     pub fn summary(&self) -> Vec<SummaryRow> {
         self.results
             .iter()
-            .map(|(name, text)| {
-                let level = if text.starts_with("failed") {
-                    Level::Error
-                } else if text.starts_with("skipped") {
-                    Level::Warn
-                } else {
-                    Level::Success
-                };
-                SummaryRow {
-                    name: name.clone(),
-                    text: text.clone(),
-                    level,
-                }
+            .map(|(name, note)| SummaryRow {
+                name: name.clone(),
+                text: note.text(),
+                level: note.level(),
             })
             .collect()
     }
@@ -1776,13 +1773,36 @@ mod tests {
     }
 
     #[test]
-    fn status_wording() {
-        assert_eq!(status_text(None, Some("2")), "not installed");
-        assert_eq!(status_text(Some("1"), None), "1 installed");
-        assert_eq!(status_text(Some("1"), Some("1")), "1, up to date");
+    fn a_row_words_its_status_and_tags() {
+        let mut row = Row {
+            id: "app".to_owned(),
+            label: "App".to_owned(),
+            status: Status::of(Some("1.2"), Some("1.2")),
+            tags: Vec::new(),
+            name: "app".to_owned(),
+            base: "app".to_owned(),
+            actions: Vec::new(),
+        };
+        assert_eq!(row.state(), "1.2, up to date");
+        assert!(row.installed() && !row.library());
+
+        row.tags = vec![
+            Tag::At("v2".to_owned()),
+            Tag::From("example.org/app".to_owned()),
+            Tag::Linked,
+            Tag::Dependency,
+        ];
         assert_eq!(
-            status_text(Some("1"), Some("2")),
-            "1 installed, 2 available"
+            row.state(),
+            "1.2, up to date (at v2, from example.org/app, linked, dependency)"
         );
+
+        row.tags.clear();
+        row.status = Status::NotInstalled;
+        assert!(!row.installed() && !row.library());
+        row.status = Status::LibraryUnused {
+            origin: "example.org/lib".to_owned(),
+        };
+        assert!(row.installed() && row.library());
     }
 }

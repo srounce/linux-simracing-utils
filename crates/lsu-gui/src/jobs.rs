@@ -342,8 +342,15 @@ fn remove(ui: &impl Ask, label: &str, run: impl Fn(bool) -> Result<bool>) -> Out
     let Some(needs) = err.downcast_ref::<NeedsForce>() else {
         return Err(err);
     };
-    // Without the advice to pass a command line flag.
-    let text = format!("{err:#}").replace(&needs.to_string(), &needs.why);
+    // The error with its context, without the advice to pass a flag.
+    let causes: Vec<String> = err
+        .chain()
+        .map(|cause| match cause.downcast_ref::<NeedsForce>() {
+            Some(needs) => needs.why.clone(),
+            None => cause.to_string(),
+        })
+        .collect();
+    let text = causes.join(": ");
     ui.message(Level::Error, &text);
     let question = format!("Remove {label} anyway?");
     let detail = format!("{}\nInstalled files require manual removal.", needs.why);

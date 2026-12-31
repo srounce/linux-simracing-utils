@@ -462,8 +462,8 @@ impl App {
                     label: line.label.as_str().into(),
                     state: line.state.as_str().into(),
                     id: row.map(|r| r.name.as_str()).unwrap_or_default().into(),
-                    installed: row.is_some_and(|r| r.installed),
-                    library: row.is_some_and(|r| r.library),
+                    installed: row.is_some_and(|r| r.installed()),
+                    library: row.is_some_and(|r| r.library()),
                     header: row.is_none(),
                     tone: line.tone as i32,
                     actions: ModelRc::new(VecModel::from(actions)),
@@ -654,7 +654,7 @@ fn connect(ui: &AppWindow) {
     ui.on_plugin_remove(|index| {
         for_row(index, |row| Action::PluginRemove {
             name: row.name.clone(),
-            label: if row.library {
+            label: if row.library() {
                 format!("{} {}", row.id, row.label)
             } else {
                 row.label.clone()
