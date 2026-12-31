@@ -141,13 +141,13 @@ When `lsu` is on `PATH`:
 
 `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` are honoured.
 
-When `lsu` is not on `PATH`, or with `--target-dir` or `TARGET_DIR`, the install is portable: one folder holding `bin/`, `var/` (with `lsu.conf`), `pfx/`, `plugins/` and `log/`. The default folder is `~/linux-simracing-utils`, and `lsu install` asks for it. Launchers then name the folder, and `lsu` by absolute path when it is not on `PATH`.
+With `--target-dir DIR` or `TARGET_DIR`, the install is portable: one directory holding `bin/`, `var/` (with `lsu.conf`), `pfx/`, `plugins/` and `log/`. Launchers then name the directory. Launchers of any install name `lsu` by absolute path when it is not on `PATH`.
 
 ### Coming from install.sh
 
-An install made by the old `install.sh` is a portable install in `~/linux-simracing-utils`, and `lsu` keeps using it in place. The first `lsu install` finds the programs already in the prefix and records their plugins, repoints the launchers at `lsu run` and removes the old helper scripts.
+An install made by the old `install.sh` is a portable install in `~/linux-simracing-utils`, and `lsu` keeps using it in place while the XDG directories hold no install. The first `lsu install` finds the programs already in the prefix and records their plugins, repoints the launchers at `lsu run` and removes the old helper scripts.
 
-With `lsu` on `PATH`, `lsu install` offers once to move that install into the XDG directories. `lsu fix migrate` does it later, and `lsu --target-dir DIR fix migrate` moves any portable install. It refuses while programs are running in the prefix.
+`lsu install` offers once to move that install into the XDG directories. `lsu fix migrate` does it later, and `lsu --target-dir DIR fix migrate` moves any portable install. It refuses while programs are running in the prefix.
 
 ## Settings
 

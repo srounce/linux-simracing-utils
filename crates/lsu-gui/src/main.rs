@@ -41,8 +41,8 @@ const CONTEXT_LINES: usize = 4;
     about = "Graphical interface to lsu, the sim racing utilities for Linux"
 )]
 struct Args {
-    /// Work on the portable install in this folder. The default is the XDG
-    /// directories when lsu is on PATH, else ~/linux-simracing-utils
+    /// Use the portable install in DIR. Default: the XDG directories, or
+    /// ~/linux-simracing-utils if only that holds an install.
     #[arg(long, env = "TARGET_DIR", value_name = "DIR")]
     target_dir: Option<PathBuf>,
 
@@ -342,7 +342,7 @@ impl App {
         if ui.get_busy() || (action.needs_lsu() && !ui.get_has_lsu()) {
             return;
         }
-        match jobs::question(&action, &self.env) {
+        match jobs::question(&action) {
             Some(prompt) => {
                 self.local = Some(Local::Before(action));
                 self.prompt(ui, prompt, "");
@@ -623,7 +623,7 @@ fn connect(ui: &AppWindow) {
         });
     }
 
-    ui.on_install(|| with_app(|app, ui| app.start(ui, Action::Install { dir: None })));
+    ui.on_install(|| with_app(|app, ui| app.start(ui, Action::Install)));
     ui.on_reload_plugins(|| with_app(|app, ui| app.load_plugins(ui)));
     ui.on_plugin_add(|index| {
         for_row(index, |row| Action::PluginAdd {

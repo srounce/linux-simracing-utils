@@ -274,7 +274,7 @@ fn tools() -> Vec<(Entry, Action)> {
         ),
         tool(
             "Move the install into the XDG directories",
-            "For a portable install, when lsu is on PATH.",
+            "For a portable install.",
             Action::Migrate,
         ),
         tool(

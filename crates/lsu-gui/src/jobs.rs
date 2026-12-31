@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use lsu_core::frontend::{Frontend, Level, Question};
-use lsu_core::layout::{self, Choice, Kind};
+use lsu_core::layout::{self, Kind};
 use lsu_core::plugins::{NeedsForce, Plugins, Refresh, Row, Source};
 use lsu_core::{action, apps, hidraw, install, migrate, run, self_update, session};
 
@@ -19,10 +19,7 @@ use crate::bridge::{self, lock, Answer, Ask, Prompt, Quiet};
 /// the job starts, see `question`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    /// `dir` is the folder to install in, when that is the user's to pick.
-    Install {
-        dir: Option<String>,
-    },
+    Install,
     PluginAdd {
         name: String,
     },
@@ -78,7 +75,7 @@ impl Action {
         // A full identity is too long for a heading, its id says enough.
         let id = |name: &str| name.split('@').next().unwrap_or(name).to_owned();
         match self {
-            Action::Install { .. } => "Install or update".to_owned(),
+            Action::Install => "Install or update".to_owned(),
             Action::PluginAdd { name } => format!("Add {}", id(name)),
             Action::PluginAddSource { .. } => "Add a plugin from a source".to_owned(),
             Action::PluginUpdate { name: Some(name) } => format!("Update {}", id(name)),
@@ -106,7 +103,7 @@ impl Action {
     pub fn changes_plugins(&self) -> bool {
         matches!(
             self,
-            Action::Install { .. }
+            Action::Install
                 | Action::PluginAdd { .. }
                 | Action::PluginAddSource { .. }
                 | Action::PluginUpdate { .. }
@@ -190,7 +187,7 @@ pub fn words(text: &str) -> Vec<String> {
 
 /// What to ask before `action` can start, if anything is still open. The
 /// window asks it over the page the button is on, and no job runs meanwhile.
-pub fn question(action: &Action, env: &Env) -> Option<Prompt> {
+pub fn question(action: &Action) -> Option<Prompt> {
     let input = |text: &str, detail: &str, default: &str| {
         let default = default.to_owned();
         Prompt::new(
@@ -199,14 +196,6 @@ pub fn question(action: &Action, env: &Env) -> Option<Prompt> {
         )
     };
     Some(match action {
-        // Without lsu on PATH the folder of a first install is the user's to pick.
-        Action::Install { dir: None } => {
-            let (layout, choice) = layout::resolve(env.target().as_deref()).ok()?;
-            if choice != Choice::DefaultPortable || layout.is_install() || env.unattended {
-                return None;
-            }
-            input("Install directory", "", &layout.target.display().to_string())
-        }
         Action::PluginAddSource { source: None, .. } => input(
             "Plugin source",
             "A git URL (with #branch-or-tag if wanted), the URL or path of a .tar.gz, .tar.xz or .zip, or the path of a folder.",
@@ -261,7 +250,6 @@ pub fn answered(action: Action, answer: Answer) -> Option<Action> {
         _ => None,
     };
     Some(match (action, answer) {
-        (Action::Install { dir: None }, Answer::Text(dir)) => Action::Install { dir: Some(dir) },
         (Action::PluginAddSource { source: None, .. }, _) => {
             let source = typed?;
             let folder = source.strip_prefix("file://").unwrap_or(&source);
@@ -329,14 +317,7 @@ pub fn answered(action: Action, answer: Answer) -> Option<Action> {
     })
 }
 
-fn install(env: &Env, ui: &dyn Frontend, dir: Option<String>) -> Outcome {
-    let (layout, choice) = layout::resolve(env.target().as_deref())?;
-    if choice == Choice::DefaultPortable {
-        let dir = dir
-            .filter(|dir| !dir.trim().is_empty())
-            .unwrap_or_else(|| layout.target.display().to_string());
-        *lock(&env.target) = Some(layout::normalise_target(Path::new(&dir))?);
-    }
+fn install(env: &Env, ui: &dyn Frontend) -> Outcome {
     let ok = install::run(
         install::Options {
             target_dir: env.target(),
@@ -449,7 +430,7 @@ fn hidraw_job(env: &Env, ui: &impl Ask, action: Action) -> Outcome {
 pub fn run_action(action: Action, env: &Env, ui: &impl Ask) -> Outcome {
     let plugins = |command| action::run(env.options(), command, ui).map(Some);
     match action {
-        Action::Install { dir } => install(env, ui, dir),
+        Action::Install => install(env, ui),
         Action::PluginAdd { name } => plugins(action::Command::Add {
             plugin: name,
             link: false,
@@ -641,7 +622,7 @@ mod tests {
 
     #[test]
     fn work_that_calls_lsu_is_marked() {
-        assert!(Action::Install { dir: None }.needs_lsu());
+        assert!(Action::Install.needs_lsu());
         assert!(Action::FixLaunchers.needs_lsu());
         assert!(Action::PluginDo {
             name: "x".into(),
@@ -804,10 +785,10 @@ mod tests {
 
     /// Answers the questions of `action` in turn. Gives each question's text
     /// and what is left to start.
-    fn asking(mut action: Action, env: &Env, answers: &[Answer]) -> (Vec<String>, Option<Action>) {
+    fn asking(mut action: Action, answers: &[Answer]) -> (Vec<String>, Option<Action>) {
         let mut asked = Vec::new();
         let mut answers = answers.iter().cloned();
-        while let Some(prompt) = question(&action, env) {
+        while let Some(prompt) = question(&action) {
             asked.push(prompt.text);
             match answered(action, answers.next().unwrap()) {
                 Some(next) => action = next,
@@ -828,7 +809,7 @@ mod tests {
             label: "Demo".into(),
             confirmed: false,
         };
-        let (asked, start) = asking(remove.clone(), &env, &[Answer::Bool(true)]);
+        let (asked, start) = asking(remove.clone(), &[Answer::Bool(true)]);
         assert_eq!(asked, ["Remove Demo?"]);
         assert!(matches!(
             start,
@@ -837,7 +818,7 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(asking(remove.clone(), &env, &[Answer::Cancelled]).1, None);
+        assert_eq!(asking(remove.clone(), &[Answer::Cancelled]).1, None);
         // An unconfirmed remove that reaches a job removes nothing.
         let outcome = run_action(remove, &env, &Quiet::default());
         assert_eq!(outcome.unwrap(), None);
@@ -848,7 +829,7 @@ mod tests {
             link: None,
         };
         let folder = dir.path().display().to_string();
-        let (asked, start) = asking(add.clone(), &env, &[text(&folder), Answer::Bool(true)]);
+        let (asked, start) = asking(add.clone(), &[text(&folder), Answer::Bool(true)]);
         assert_eq!(asked.len(), 2);
         assert_eq!(
             start,
@@ -857,7 +838,7 @@ mod tests {
                 link: Some(true)
             })
         );
-        let (asked, start) = asking(add.clone(), &env, &[text(" https://example.org/p ")]);
+        let (asked, start) = asking(add.clone(), &[text(" https://example.org/p ")]);
         assert_eq!(asked, ["Plugin source"]);
         assert_eq!(
             start,
@@ -867,16 +848,16 @@ mod tests {
             })
         );
         assert_eq!(
-            asking(add.clone(), &env, &[text(&folder), Answer::Cancelled]).1,
+            asking(add.clone(), &[text(&folder), Answer::Cancelled]).1,
             None
         );
-        assert_eq!(asking(add, &env, &[text("  ")]).1, None);
+        assert_eq!(asking(add, &[text("  ")]).1, None);
 
         let add = Action::HidrawAdd {
             vid: None,
             pid: None,
         };
-        let (asked, start) = asking(add.clone(), &env, &[text("1209"), text("ffb0")]);
+        let (asked, start) = asking(add.clone(), &[text("1209"), text("ffb0")]);
         assert_eq!(asked, ["Vendor ID", "Product ID"]);
         assert_eq!(
             start,
@@ -885,22 +866,19 @@ mod tests {
                 pid: Some("ffb0".into())
             })
         );
-        assert_eq!(
-            asking(add, &env, &[text("1209"), Answer::Cancelled]).1,
-            None
-        );
+        assert_eq!(asking(add, &[text("1209"), Answer::Cancelled]).1, None);
 
-        let (_, start) = asking(Action::WineCommand, &env, &[text("reg query 'a b'")]);
+        let (_, start) = asking(Action::WineCommand, &[text("reg query 'a b'")]);
         let args = ["reg", "query", "a b"].map(str::to_owned).to_vec();
         assert_eq!(start, Some(Action::WineProgram(args)));
-        assert_eq!(asking(Action::WineCommand, &env, &[text("")]).1, None);
+        assert_eq!(asking(Action::WineCommand, &[text("")]).1, None);
 
         let act = Action::PluginDo {
             name: "demo".into(),
             action: "ask".into(),
             args: None,
         };
-        let (asked, start) = asking(act, &env, &[text("")]);
+        let (asked, start) = asking(act, &[text("")]);
         assert_eq!(asked, ["Arguments for ask"]);
         assert!(
             matches!(start, Some(Action::PluginDo { args: Some(args), .. }) if args.is_empty())
@@ -908,15 +886,14 @@ mod tests {
 
         let stop = Action::StopWineserver { confirmed: false };
         assert_eq!(
-            asking(stop.clone(), &env, &[Answer::Bool(true)]).1,
+            asking(stop.clone(), &[Answer::Bool(true)]).1,
             Some(Action::StopWineserver { confirmed: true })
         );
-        assert_eq!(asking(stop, &env, &[Answer::Cancelled]).1, None);
+        assert_eq!(asking(stop, &[Answer::Cancelled]).1, None);
 
-        // A folder that was named is not asked for, and neither is anything
-        // of a button that needs no answer.
-        assert_eq!(question(&Action::Install { dir: None }, &env), None);
-        assert_eq!(question(&Action::HidrawRemove, &env), None);
+        // Nothing is asked for a button that needs no answer.
+        assert_eq!(question(&Action::Install), None);
+        assert_eq!(question(&Action::HidrawRemove), None);
     }
 
     #[test]

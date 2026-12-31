@@ -44,8 +44,8 @@ const SPIN: Duration = Duration::from_millis(100);
     about = "Full-screen interface to lsu, the sim racing utilities for Linux"
 )]
 struct Args {
-    /// Work on the portable install in this folder. The default is the XDG
-    /// directories when lsu is on PATH, else ~/linux-simracing-utils
+    /// Use the portable install in DIR. Default: the XDG directories, or
+    /// ~/linux-simracing-utils if only that holds an install.
     #[arg(long, env = "TARGET_DIR", value_name = "DIR")]
     target_dir: Option<PathBuf>,
 
