@@ -122,7 +122,7 @@ impl<'a> Wine<'a> {
         let url = format!("{}/wine-{tag}-amd64.tar.xz", self.release_url(tag));
         if net::head_status(&url, &self.ctx.stop) == Some(404) {
             bail!(
-                "Wine release {tag} was not found in {}. Check LSU_WINE_VERSION, or set it to \"latest\" to follow the latest release.",
+                "Wine release {tag} was not found in {}. Check LSU_WINE_VERSION, or set it to \"latest\".",
                 self.settings.wine_repo
             );
         }
@@ -187,7 +187,7 @@ impl<'a> Wine<'a> {
         if let (Some(installed), Some(target)) = (&installed, &target) {
             if version::compare(installed, target) == Some(Ordering::Greater) {
                 let why = format!(
-                    "Wine {installed} is installed, which is newer than {target}. Downgrading can break programs in a Wine prefix that the newer Wine has already upgraded."
+                    "Wine {installed} is installed and is newer than {target}. Downgrading can break programs in a Wine prefix that the newer Wine has already upgraded."
                 );
                 let downgrade = if ctx.unattended {
                     ctx.warn(why);
@@ -198,7 +198,7 @@ impl<'a> Wine<'a> {
                         .confirm(Question::new(&question).warning(&why), false)?
                 };
                 if !downgrade {
-                    ctx.warn(format!("Keeping Wine {installed}."));
+                    ctx.warn(format!("Wine {installed} was not downgraded."));
                     return self.install_bin_entries();
                 }
             }
@@ -215,7 +215,7 @@ impl<'a> Wine<'a> {
         let Some(target) = target else {
             if let Some(installed) = installed {
                 ctx.warn(format!(
-                    "Could not find a Wine release to install, keeping {installed}."
+                    "Could not find a Wine release to install. Wine {installed} was not updated."
                 ));
                 return Ok(());
             }
@@ -252,14 +252,11 @@ impl<'a> Wine<'a> {
 
         fs::write(wine_dir.join(".wine-version"), format!("{target}\n"))?;
 
-        ctx.success(format!(
-            "Wine {target} {}.",
-            if installed.is_some() {
-                "updated"
-            } else {
-                "installed"
-            }
-        ));
+        ctx.success(if installed.is_some() {
+            format!("Updated Wine to {target}.")
+        } else {
+            format!("Installed Wine {target}.")
+        });
         Ok(())
     }
 

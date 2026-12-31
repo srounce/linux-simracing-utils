@@ -382,7 +382,7 @@ fn run_plugin(
     if status.code().is_none() {
         ctx.ui.message(
             Level::Error,
-            &format!("{} was stopped by a signal.", manifest.name),
+            &format!("{} was terminated by a signal.", manifest.name),
         );
     }
 

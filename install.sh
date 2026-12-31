@@ -9,7 +9,7 @@ base="${LSU_RELEASE_URL:-https://github.com/${repo}/releases/latest/download}"
 bindir="${HOME}/.local/bin"
 
 if [[ "$(uname -m)" != "x86_64" ]]; then
-  echo "lsu only runs on x86_64." >&2
+  echo "lsu requires an x86_64 system." >&2
   exit 1
 fi
 
@@ -17,7 +17,7 @@ fi
 if [[ -z "${LSU_RELEASE_URL:-}" ]]; then
   latest="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${repo}/releases/latest")"
   if [[ "${latest##*/}" != v[0-9]* ]]; then
-    echo "No lsu release has been published in ${repo} yet." >&2
+    echo "No lsu release found in ${repo}." >&2
     exit 1
   fi
 fi
@@ -38,7 +38,7 @@ for program in "${programs[@]}"; do
   curl -fsSL -o "${tmp}/${program}-x86_64-linux" "${base}/${program}-x86_64-linux"
   # A file the list does not name would pass the check below unverified.
   listed "$program" || {
-    echo "The release has no checksum for ${program}." >&2
+    echo "No checksum listed for ${program} in SHA256SUMS." >&2
     exit 1
   }
 done
@@ -50,7 +50,7 @@ for program in "${programs[@]}"; do
   if [[ "$program" == lsu-gui ]] && ! reason="$("${bindir}/lsu-gui" --version 2>&1 > /dev/null)"; then
     rm -f "${bindir}/lsu-gui"
     reason="${reason%%$'\n'*}"
-    echo "lsu-gui cannot start on this system and was not installed: ${reason#"${bindir}/lsu-gui: "}" >&2
+    echo "lsu-gui was not installed because it cannot start on this system: ${reason#"${bindir}/lsu-gui: "}" >&2
     continue
   fi
   echo "Installed ${bindir}/${program}."
@@ -58,7 +58,7 @@ done
 
 case ":${PATH}:" in
   *":${bindir}:"*) ;;
-  *) echo "${bindir} is not on your PATH. Add it to run lsu by name." >&2 ;;
+  *) echo "${bindir} is not on PATH. Add it to run lsu by name." >&2 ;;
 esac
 
 # Piped from curl, stdin is the script, so questions are read from the terminal.

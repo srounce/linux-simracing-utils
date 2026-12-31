@@ -135,7 +135,7 @@ fn preflight(from: &Layout, to: &Layout, list: &[(PathBuf, PathBuf)]) -> Result<
         bail!("No install found at {}.", from.target.display());
     }
     if to.is_install() {
-        bail!("There is already an install at {}.", to.target.display());
+        bail!("An install already exists at {}.", to.target.display());
     }
     if let Some((_, dest)) = list
         .iter()
@@ -177,14 +177,14 @@ fn check_copies(list: &[(PathBuf, PathBuf)], ui: &dyn Frontend, unattended: bool
     if let Some(free) = free_bytes(first_dest) {
         if size > free {
             bail!(
-                "Not enough space at the new location: {} free, {} needed.",
+                "Not enough free space at the destination: {} available, {} required.",
                 gib(free),
                 gib(size)
             );
         }
     }
     let why = format!(
-        "The new location is on another filesystem, so {} will be copied. This can take a while.",
+        "The destination is on another filesystem. {} must be copied, which can take a while.",
         gib(size)
     );
     if unattended {
@@ -274,7 +274,7 @@ pub fn run(from: Layout, ui: &dyn Frontend, unattended: bool) -> Result<Layout> 
         ui.message(
             Level::Info,
             &format!(
-                "{} contains other files and was left in place.",
+                "{} was not removed: directory not empty.",
                 from.target.display()
             ),
         );
@@ -283,12 +283,12 @@ pub fn run(from: Layout, ui: &dyn Frontend, unattended: bool) -> Result<Layout> 
     match rebuild(&to, ui, unattended) {
         Ok(()) => ui.message(
             Level::Success,
-            &format!("The install is now at {}.", to.target.display()),
+            &format!("Moved the install to {}.", to.target.display()),
         ),
         Err(err) => ui.message(
             Level::Warn,
             &format!(
-                "The install was moved to {}, but setting it up there failed ({err:#}). Run `lsu install` to finish.",
+                "Moved the install to {}, but setup failed ({err:#}). Run `lsu install` to finish.",
                 to.target.display()
             ),
         ),
@@ -305,18 +305,18 @@ pub fn offer(from: &Layout, ui: &dyn Frontend, unattended: bool) -> Result<Optio
     }
 
     let why = format!(
-        "Your install is in {}. Installs go in the XDG directories ({}).",
+        "The install is in {}. The default location is the XDG directories ({}).",
         from.target.display(),
         Layout::xdg().target.display()
     );
     if !ui.confirm(
-        Question::new("Move this install there?").detail(&why),
+        Question::new("Move the install to the XDG directories?").detail(&why),
         false,
     )? {
         let _ = conf_set(&conf, OFFER_KEY, "declined");
         ui.message(
             Level::Info,
-            "Not moved. Run `lsu fix migrate` to move it later.",
+            "The install was not moved. Run `lsu fix migrate` to move it later.",
         );
         return Ok(None);
     }
@@ -325,7 +325,7 @@ pub fn offer(from: &Layout, ui: &dyn Frontend, unattended: bool) -> Result<Optio
         Ok(to) => Ok(Some(to)),
         Err(err) if is_cancel(&err) => Err(err),
         Err(err) => {
-            ui.message(Level::Warn, &format!("Not moved: {err:#}"));
+            ui.message(Level::Warn, &format!("The install was not moved: {err:#}"));
             Ok(None)
         }
     }

@@ -24,7 +24,7 @@ pub fn normalise_id(id: &str) -> Result<String> {
     let lower = id.to_ascii_lowercase();
     let digits = lower.strip_prefix("0x").unwrap_or(&lower);
     if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-        bail!("'{id}' is not a 4-digit hex ID");
+        bail!("Invalid ID '{id}': expected 4 hex digits.");
     }
     Ok(digits.to_owned())
 }
@@ -107,7 +107,9 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
         Some(entries) => entries,
         None => {
             if on_disk_before {
-                bail!("{VALUE} exists in system.reg but `wine reg query` failed, not touching it");
+                bail!(
+                    "Cannot read {VALUE}: `wine reg query` failed. The registry was not changed."
+                );
             }
             Vec::new()
         }
@@ -138,10 +140,10 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
         // falls back to its default.
         let (ok, output) = reg(ctx, &["delete", KEY, "/v", VALUE, "/f"])?;
         if !ok {
-            bail!("reg delete failed: {}", last_lines(&output));
+            bail!("Cannot remove {VALUE}: {}", last_lines(&output));
         }
         if read_list(ctx)?.is_some() {
-            bail!("reg delete ran but {VALUE} still exists");
+            bail!("Cannot remove {VALUE}: `reg delete` ran but the value still exists.");
         }
     } else {
         let data = entries.join(r"\0");
@@ -160,15 +162,19 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
             ],
         )?;
         if !ok {
-            bail!("reg add failed: {}", last_lines(&output));
+            bail!("Cannot write {VALUE}: {}", last_lines(&output));
         }
         // The exit status alone is not trusted: the value is read back.
         let Some(written) = read_list(ctx)? else {
-            bail!("reg add ran but {VALUE} is unreadable");
+            bail!("Cannot write {VALUE}: `reg add` ran but the value cannot be read back.");
         };
         match (action, has_entry(&written, &entry)) {
-            (Action::Add, false) => bail!("reg add ran but {entry} is not in {VALUE}"),
-            (Action::Remove, true) => bail!("reg add ran but {entry} is still in {VALUE}"),
+            (Action::Add, false) => {
+                bail!("Cannot add {entry}: `reg add` ran but the entry is not in {VALUE}.")
+            }
+            (Action::Remove, true) => {
+                bail!("Cannot remove {entry}: `reg add` ran but the entry is still in {VALUE}.")
+            }
             _ => {}
         }
     }
@@ -177,7 +183,10 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
         Action::Add => "Added",
         Action::Remove => "Removed",
     };
-    ctx.success(format!("{verb} {entry} ({} in the list).", entries.len()));
+    ctx.success(format!(
+        "{verb} {entry} ({} devices in {VALUE}).",
+        entries.len()
+    ));
 
     // A server started here can be stopped freely. One that was already
     // running has the user's programs in it.
@@ -188,7 +197,7 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
         Ok(false)
     } else {
         let question = format!(
-            "wineserver is running for {}. Restarting it closes every program in that Wine prefix. Restart wineserver?",
+            "wineserver is running for {}. Restarting wineserver terminates all programs in the Wine prefix. Restart wineserver?",
             pfx.display()
         );
         ctx.ui.confirm(Question::new(&question), false)
@@ -197,10 +206,10 @@ fn change(ctx: &Ctx, action: Action, vid: &str, pid: &str) -> Result<()> {
     // The change is already made, so a cancel still says how to apply it.
     if asked == Ok(true) {
         let _ = ctx.status(ctx.wineserver().arg("-k"));
-        ctx.info("wineserver stopped. The change applies when it next starts.");
+        ctx.info("Stopped wineserver. The change applies when wineserver next starts.");
     } else {
         ctx.info(format!(
-            "The change applies once wineserver is restarted:\n  WINEPREFIX=\"{}\" \"{}\" -k",
+            "Restart wineserver to apply the change:\n  WINEPREFIX=\"{}\" \"{}\" -k",
             pfx.display(),
             ctx.layout.bin.join("wineserver").display()
         ));

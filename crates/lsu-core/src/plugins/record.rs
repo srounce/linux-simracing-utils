@@ -164,7 +164,7 @@ impl Record {
                     .map(|&i| self.plugins[i].identity().to_string())
                     .collect();
                 bail!(
-                    "Several installed plugins have the id '{}'. Use the full name of one:\n  {}",
+                    "Plugin id '{}' is ambiguous. Use a full name:\n  {}",
                     name.id,
                     names.join("\n  ")
                 );

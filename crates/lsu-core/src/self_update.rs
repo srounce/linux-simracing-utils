@@ -61,14 +61,14 @@ fn writable(dir: &Path) -> bool {
 fn refusal(exe: &Path) -> Option<String> {
     if exe.starts_with("/nix/store") {
         return Some(format!(
-            "{} is in the nix store. Update lsu the way it was installed.",
+            "Cannot update lsu: {} is in the nix store. Update lsu the way it was installed.",
             exe.display()
         ));
     }
     let dir = exe.parent()?;
     (!writable(dir)).then(|| {
         format!(
-            "{} is not writable. Update lsu the way it was installed.",
+            "Cannot update lsu: {} is not writable. Update lsu the way it was installed.",
             dir.display()
         )
     })
@@ -119,7 +119,7 @@ fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
     if check {
         ui.message(
             Level::Info,
-            &format!("lsu {latest} is available, {current} is installed."),
+            &format!("lsu {current} installed, {latest} available."),
         );
         return Ok(false);
     }
@@ -147,7 +147,7 @@ fn update(ui: &dyn Frontend, check: bool, stop: &Stop) -> Result<bool> {
         if !in_release(asset, &sums) {
             ui.message(
                 Level::Warn,
-                &format!("{latest} has no lsu-gui. Keeping lsu-gui {current}."),
+                &format!("lsu-gui was not updated: release {latest} does not include it."),
             );
             continue;
         }

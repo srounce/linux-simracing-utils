@@ -92,7 +92,7 @@ pub fn load(conf: &Path, env: impl Fn(&str) -> Option<String>) -> Result<Setting
     let wine_channel = match setting("LSU_WINE_CHANNEL", "prerelease").as_str() {
         "release" => Channel::Release,
         "prerelease" => Channel::Prerelease,
-        other => bail!("LSU_WINE_CHANNEL must be release or prerelease (found: {other})."),
+        other => bail!("Invalid LSU_WINE_CHANNEL '{other}': expected release or prerelease."),
     };
 
     Ok(Settings {

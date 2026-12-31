@@ -114,7 +114,7 @@ pub fn spawn_detached(layout: &Layout, args: &[OsString]) -> Result<PathBuf> {
 
 /// The command that starts the winehub manager for this install.
 fn manager(layout: &Layout) -> Result<Command> {
-    let lsu = crate::layout::lsu_exe().context("the lsu executable was not found")?;
+    let lsu = crate::layout::lsu_exe().context("lsu executable not found")?;
     let mut manager = Command::new(lsu);
     if layout.kind == Kind::Portable {
         manager.arg("--target-dir").arg(&layout.target);

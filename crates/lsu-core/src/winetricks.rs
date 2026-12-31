@@ -109,7 +109,7 @@ pub fn require(ctx: &Ctx, verb: &str, marker: Option<&Path>, label: &str) -> Res
         );
     }
 
-    ctx.success(format!("{label} installed."));
+    ctx.success(format!("Installed {label}."));
     Ok(())
 }
 
@@ -131,11 +131,11 @@ mod tests {
         let layout = Layout::portable(dir.path().to_owned());
         fs::create_dir_all(&layout.bin).unwrap();
         let err = bundled(&layout).unwrap_err().to_string();
-        assert!(err.contains("bundled winetricks is missing"), "{err}");
+        assert!(err.contains("bundled winetricks was not found"), "{err}");
 
         fs::write(layout.bin.join("winetricks"), "").unwrap();
         let err = bundled(&layout).unwrap_err().to_string();
-        assert!(err.contains("bundled cabextract is missing"), "{err}");
+        assert!(err.contains("bundled cabextract was not found"), "{err}");
         assert!(err.contains("lsu install"), "{err}");
 
         fs::write(layout.bin.join("cabextract"), "").unwrap();

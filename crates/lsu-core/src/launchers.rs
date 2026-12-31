@@ -313,7 +313,7 @@ fn patch_launcher(ctx: &Ctx, path: &Path) -> bool {
         Some(new) => new != text && fs::write(path, &new).is_ok(),
         None => {
             ctx.warn(format!(
-                "Could not read the Exec line of {}, leaving it unchanged.",
+                "Skipping {}: cannot parse the Exec line.",
                 path.display()
             ));
             false
@@ -515,7 +515,7 @@ fn refresh_desktop_database(ctx: &Ctx) {
         }
     }
     if !any {
-        ctx.warn("No tool found to refresh the desktop launcher cache. Refresh it manually.");
+        ctx.warn("Could not refresh the application menu: update-desktop-database, kbuildsycoca and xdg-desktop-menu not found.");
     }
 }
 

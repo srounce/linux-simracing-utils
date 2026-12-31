@@ -34,7 +34,7 @@ impl Tool {
         let path = self.path(layout);
         if !path.is_file() {
             bail!(
-                "The bundled {} is missing from {}. Run `lsu install` to add it.",
+                "The bundled {} was not found in {}. Run `lsu install` to install it.",
                 self.file,
                 layout.bin.display()
             );
@@ -83,8 +83,8 @@ impl Tool {
 
         ctx.success(match (written, updating) {
             (false, _) => format!("{label} {version} is already installed."),
-            (true, true) => format!("{label} {version} updated."),
-            (true, false) => format!("{label} {version} installed."),
+            (true, true) => format!("Updated {label} to {version}."),
+            (true, false) => format!("Installed {label} {version}."),
         });
         Ok(())
     }

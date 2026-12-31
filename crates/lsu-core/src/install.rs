@@ -84,7 +84,7 @@ fn steps(opts: Options, ui: &dyn Frontend, cabextract_url: &str) -> Result<bool>
 
     for module in scripts::old_local_modules(&ctx.layout) {
         ctx.warn(format!(
-            "{} is a module for install.sh, which lsu does not run. See plugins/example for the plugin format.",
+            "Ignoring {}: install.sh modules are not supported. See plugins/example for the plugin format.",
             module.display()
         ));
     }
@@ -108,7 +108,7 @@ fn steps(opts: Options, ui: &dyn Frontend, cabextract_url: &str) -> Result<bool>
     ctx.info("Patching desktop launchers...");
     launchers::update(&ctx, false);
     ctx.check()?;
-    ctx.info("Desktop launchers patched.");
+    ctx.info("Patched desktop launchers.");
     // Only once no launcher names them any more.
     scripts::remove_retired(&ctx.layout);
     plugins.fixup()?;

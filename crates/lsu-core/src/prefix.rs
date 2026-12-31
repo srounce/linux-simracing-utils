@@ -82,9 +82,7 @@ const SERVICES: Duration = Duration::from_secs(90);
 /// that outlives the wait has the user's programs in it, so the run goes on.
 fn wait_for_wineserver(ctx: &Ctx) {
     if !wait(ctx, SERVICES) && !ctx.stopped() {
-        ctx.warn(
-            "Programs are still running in the Wine prefix. Continuing without waiting for them.",
-        );
+        ctx.warn("Timed out waiting for programs in the Wine prefix to exit. Continuing.");
     }
 }
 
@@ -149,10 +147,7 @@ fn boot(ctx: &Ctx) -> Result<()> {
 
 fn create(ctx: &Ctx) -> Result<()> {
     let pfx = &ctx.layout.pfx;
-    ctx.info(format!(
-        "Setting up the Wine prefix at {}...",
-        pfx.display()
-    ));
+    ctx.info(format!("Creating the Wine prefix at {}...", pfx.display()));
     let new = !pfx.exists();
     fs::create_dir_all(pfx)?;
 
@@ -165,12 +160,12 @@ fn create(ctx: &Ctx) -> Result<()> {
     }
     booted?;
 
-    ctx.success(format!("Wine prefix created at {}.", pfx.display()));
+    ctx.success(format!("Created the Wine prefix at {}.", pfx.display()));
     Ok(())
 }
 
 fn set_registry_entries(ctx: &Ctx) -> Result<()> {
-    ctx.info("Updating registry...");
+    ctx.info("Updating the registry...");
 
     for (key, name, kind, data) in REGISTRY {
         let log = prefix_log(ctx)?;
@@ -182,7 +177,7 @@ fn set_registry_entries(ctx: &Ctx) -> Result<()> {
         )?;
         if !status.success() {
             bail!(
-                "Cannot set {key}\\{name}. See {}.",
+                "Cannot set registry value {key}\\{name}. See {}.",
                 ctx.layout.prefix_log().display()
             );
         }
@@ -194,7 +189,7 @@ fn set_registry_entries(ctx: &Ctx) -> Result<()> {
     wait_for_wineserver(ctx);
     ctx.check()?;
 
-    ctx.info("Registry updated.");
+    ctx.info("Updated the registry.");
     Ok(())
 }
 

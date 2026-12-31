@@ -86,7 +86,7 @@ impl PluginSource {
         if let Some(url) = spec.strip_prefix("git+") {
             let (url, reference) = split_reference(url);
             if url.is_empty() {
-                bail!("'{spec}' has no repository");
+                bail!("invalid source '{spec}': no repository URL");
             }
             return Ok(Self {
                 location: Location::Git {
@@ -126,7 +126,7 @@ impl PluginSource {
         let git =
             remote || ["ssh://", "git://"].iter().any(|s| url.starts_with(s)) || is_scp_form(url);
         if !git {
-            bail!("'{spec}' is not a git URL, an archive or an absolute path");
+            bail!("invalid source '{spec}': expected a git URL, an archive or an absolute path");
         }
         Ok(Self {
             location: Location::Git {
@@ -211,7 +211,7 @@ impl PluginSource {
 
     fn clone_into(&self, ctx: &Ctx, url: &str, dest: &Path) -> Result<()> {
         let Some(git) = which_in("git", &ctx.path_env()) else {
-            bail!("git is needed to fetch {url} but is not installed. Install git and try again.");
+            bail!("Cannot clone {url}: git is not installed. Install git and try again.");
         };
         let mut clone = ctx.cmd(git);
         clone.args(["clone", "--quiet", "--depth", "1"]);
@@ -222,7 +222,7 @@ impl PluginSource {
         if !ctx.run(&mut clone) {
             ctx.check()?;
             bail!(
-                "git clone of {url} failed, see {}",
+                "Cannot clone {url}. See {}.",
                 ctx.layout.install_log().display()
             );
         }
@@ -701,7 +701,7 @@ mod tests {
 
         if which_in("git", &ctx.path_env()).is_none() {
             let err = source.fetch(&ctx, &dest, false).unwrap_err();
-            assert!(err.to_string().contains("but is not installed"), "{err}");
+            assert!(err.to_string().contains("git is not installed"), "{err}");
             return;
         }
 
@@ -734,6 +734,6 @@ mod tests {
 
         let missing = source.at(Some("no-such-tag"));
         let err = missing.fetch(&ctx, &fx.path("none"), false).unwrap_err();
-        assert!(err.to_string().contains("git clone of"), "{err}");
+        assert!(err.to_string().contains("Cannot clone"), "{err}");
     }
 }

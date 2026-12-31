@@ -41,7 +41,7 @@ const LEGACY_PLUGINS: &[&str] = &["simhub", "crewchief", "pithouse", "rsf"];
 /// through `lsu plugin`, which also handles dependencies and launchers.
 const BUILTIN_ACTIONS: &[(&str, &str)] = &[
     ("status", "Show the installed and available versions"),
-    ("fixup", "Repair the install without updating it"),
+    ("fixup", "Repair the installed program without updating it"),
 ];
 
 pub const LIBRARIES_HEADING: &str = "Libraries (shared by plugins):";
@@ -171,7 +171,7 @@ pub fn dependency_dir(
             .find(|p| p.identity().to_string() == identity)
             .with_context(|| format!("'{identity}' is not an installed plugin."))?,
         (None, None) => bail!(
-            "{} is not set. `lsu helper dep` is meant to be called by a plugin. To run it manually, pass --from with a path inside the installed plugin.",
+            "{} is not set. To run `lsu helper dep` manually, pass --from with a path inside the installed plugin.",
             runner::IDENTITY_ENV
         ),
     };
@@ -186,7 +186,7 @@ pub fn dependency_dir(
         None => {
             let ids: Vec<&str> = needs.iter().map(|dep| dep.id.as_str()).collect();
             bail!(
-                "'{}' does not depend on '{id}'. Its dependencies: {}",
+                "'{}' does not depend on '{id}'. Dependencies: {}",
                 asking.id,
                 if ids.is_empty() {
                     "none".to_owned()
@@ -224,9 +224,9 @@ impl<'a> Plugins<'a> {
         };
         if fetch && !source.stage(ctx) {
             ctx.warn(if cached.is_file() {
-                "Could not fetch the plugin list, using the cached copy."
+                "Could not download the plugin list, using the cached copy."
             } else {
-                "Could not fetch the plugin list, so plugins can only be added by their source."
+                "Could not download the plugin list. Plugins can only be added by source."
             });
         }
 
@@ -275,7 +275,7 @@ impl<'a> Plugins<'a> {
         }
         if self.registry.get(&name.id).is_some() {
             bail!(
-                "The '{}' plugin is not installed. Run `lsu plugin add {}` first.",
+                "Plugin '{}' is not installed. Run `lsu plugin add {}` first.",
                 name.id,
                 name.id
             );
@@ -342,13 +342,13 @@ impl<'a> Plugins<'a> {
             // branch or tag has to be fetched.
             (Err(err), Some(dir)) if dir.exists() && !moving => {
                 self.ctx.warn(format!(
-                    "Could not fetch {} ({err:#}), using the cached copy.",
+                    "Could not download {} ({err:#}), using the cached copy.",
                     request.source
                 ));
                 let manifest = Manifest::load(&dir)?;
                 Ok((None, Program { dir, manifest }))
             }
-            (Err(err), _) => Err(err.context(format!("fetching {}", request.source))),
+            (Err(err), _) => Err(err.context(format!("downloading {}", request.source))),
         }
     }
 
@@ -384,7 +384,7 @@ impl<'a> Plugins<'a> {
         let manifest = source
             .fetch(self.ctx, &dir, link)
             .and_then(|()| Manifest::load(&dir))
-            .with_context(|| format!("fetching {source}"))?;
+            .with_context(|| format!("downloading {source}"))?;
         let dependencies = manifest.dependencies();
         self.prefetched
             .insert(key, (scratch, Program { dir, manifest }));
@@ -415,7 +415,7 @@ impl<'a> Plugins<'a> {
             (Some(program), _) => Ok(Some(program.identity())),
             (None, []) => Ok(None),
             (None, [only]) => Ok(Some(only.identity())),
-            (None, _) => bail!("Several installed plugins have the id '{id}'."),
+            (None, _) => bail!("Plugin id '{id}' is ambiguous."),
         }
     }
 
@@ -430,7 +430,7 @@ impl<'a> Plugins<'a> {
         stack: &mut Vec<String>,
     ) -> Result<Identity> {
         if stack.contains(&source_key(&source)) {
-            bail!("Circular plugin dependency through '{source}'.");
+            bail!("Dependency cycle detected: '{source}' depends on itself.");
         }
         if let Some(installed) = self.installed_at(&source) {
             return Ok(installed.identity());
@@ -445,7 +445,7 @@ impl<'a> Plugins<'a> {
             .find(|p| p.origin == origin && p.kind == Kind::Program);
         if let Some(other) = other {
             self.ctx.warn(format!(
-                "{needed_by} requires {source}, but '{}' is installed at '{}'. Keeping the installed one. `lsu plugin update {}#{}` switches it.",
+                "{needed_by} requires {source}, but '{}' is installed at '{}'. Run `lsu plugin update {}#{}` to switch.",
                 other.id,
                 other.reference,
                 other.id,
@@ -464,7 +464,7 @@ impl<'a> Plugins<'a> {
             force_install: false,
         };
         self.install(request, stack)
-            .with_context(|| format!("{needed_by} needs {source}"))
+            .with_context(|| format!("installing {source}, required by {needed_by}"))
     }
 
     /// Makes sure everything `manifest` depends on is installed, and returns
@@ -480,14 +480,14 @@ impl<'a> Plugins<'a> {
             let identity = match dependency {
                 Dependency::Id(dep) => {
                     if stack.contains(&dep) {
-                        bail!("Circular plugin dependency through '{dep}'.");
+                        bail!("Dependency cycle detected: '{dep}' depends on itself.");
                     }
                     match self.installed_program(&dep)? {
                         Some(identity) => identity,
                         None => {
                             let Some(entry) = self.registry.get(&dep).cloned() else {
                                 bail!(
-                                    "{} depends on '{dep}', which is not a known plugin.",
+                                    "{} depends on '{dep}', which is not in the plugin list.",
                                     manifest.name
                                 );
                             };
@@ -518,7 +518,7 @@ impl<'a> Plugins<'a> {
         };
         if version::at_least(&installed, min) == Some(false) {
             bail!(
-                "{} needs Wine {min} or newer, but {installed} is installed. Run `lsu install` and choose the prerelease channel, or pin a newer LSU_WINE_VERSION.",
+                "{} requires Wine {min} or newer (found: {installed}). Run `lsu install` and choose the prerelease channel, or set LSU_WINE_VERSION to a newer release.",
                 manifest.name
             );
         }
@@ -536,14 +536,14 @@ impl<'a> Plugins<'a> {
         if let Some(expected) = &request.expect_id {
             if manifest.id != *expected {
                 bail!(
-                    "{} contains the plugin '{}', not '{expected}'.",
+                    "{} contains plugin '{}', expected '{expected}'.",
                     request.source,
                     manifest.id
                 );
             }
         }
         if manifest.api > API {
-            bail!("{name} needs a newer lsu.");
+            bail!("{name} requires a newer lsu.");
         }
         let library = manifest.kind == Kind::Library;
 
@@ -567,7 +567,7 @@ impl<'a> Plugins<'a> {
             }
             if other.origin == identity.origin {
                 bail!(
-                    "{name} is installed from {} at '{}'. Use `lsu plugin update {}#{}` to switch it.",
+                    "{name} is already installed from {} at '{}'. Run `lsu plugin update {}#{}` to switch.",
                     other.origin,
                     other.reference,
                     other.id,
@@ -579,7 +579,7 @@ impl<'a> Plugins<'a> {
                 continue;
             }
             ctx.warn(format!(
-                "Another installed plugin has the id '{}' ({}). Refer to this one as '{identity}'.",
+                "Plugin id '{}' is also used by {}. Full name of this plugin: '{identity}'.",
                 other.id,
                 other.identity()
             ));
@@ -588,7 +588,7 @@ impl<'a> Plugins<'a> {
             if let Some(origin) = self.registry_origin(&identity.id) {
                 if origin != identity.origin {
                     ctx.warn(format!(
-                        "The plugin list has another plugin with the id '{}', from {origin}. Once that one is installed, '{}' alone refers to it.",
+                        "Plugin id '{}' is also in the plugin list, from {origin}. Once both are installed, '{}' resolves to the listed plugin.",
                         identity.id, identity.id
                     ));
                 }
@@ -713,7 +713,7 @@ impl<'a> Plugins<'a> {
                 before.is_some(),
                 format!(
                     "skipped ({})",
-                    message.as_deref().unwrap_or("a requirement is not met")
+                    message.as_deref().unwrap_or("requirement not met")
                 ),
             ),
             _ => {
@@ -744,7 +744,7 @@ impl<'a> Plugins<'a> {
                 );
             };
             if link {
-                bail!("--link only works with a plugin added from a directory.");
+                bail!("--link can only be used with a directory.");
             }
             if let Some(i) = self.find(&name)? {
                 if self.record.plugins[i].origin == entry.source.origin() {
@@ -769,7 +769,7 @@ impl<'a> Plugins<'a> {
         } else {
             let source = PluginSource::parse(spec)?;
             if link && !matches!(source.location, Location::Dir(_)) {
-                bail!("--link only works with a plugin added from a directory.");
+                bail!("--link can only be used with a directory.");
             }
             if !yes {
                 if ctx.unattended {
@@ -784,17 +784,17 @@ impl<'a> Plugins<'a> {
                 let (why, question) = if sources.len() == 1 {
                     (
                         format!(
-                            "{source} is not in the plugin list. A plugin runs its own code as your user."
+                            "{source} is not in the plugin list. Plugin code runs as your user."
                         ),
-                        "Add it?",
+                        "Add this plugin?",
                     )
                 } else {
                     (
                         format!(
-                            "{source} is not in the plugin list. It also needs these, which are fetched with it:\n  {}\nA plugin runs its own code as your user.",
+                            "{source} is not in the plugin list. The following dependencies will also be added:\n  {}\nPlugin code runs as your user.",
                             sources[1..].join("\n  ")
                         ),
-                        "Add them?",
+                        "Add these plugins?",
                     )
                 };
                 if !ctx
@@ -853,7 +853,7 @@ impl<'a> Plugins<'a> {
                 let needed_by = self.record.dependents(&installed.identity());
                 if installed.kind == Kind::Library && !needed_by.is_empty() {
                     bail!(
-                        "'{}' is at '{}' because '{}' requires that version. Each plugin gets the version of a library given in its plugin.toml.",
+                        "Cannot switch '{}' from '{}': '{}' requires that version.",
                         installed.id,
                         installed.reference,
                         needed_by[0].id
@@ -861,7 +861,7 @@ impl<'a> Plugins<'a> {
                 }
                 if !matches!(recorded.location, Location::Git { .. }) {
                     bail!(
-                        "'{}' was not fetched from a git repository, so it has no branch or tag to switch to.",
+                        "Cannot switch '{}': source is not a git repository.",
                         installed.id
                     );
                 }
@@ -975,19 +975,19 @@ impl<'a> Plugins<'a> {
         let mut targets = self.record.dependent_tree(&identity);
         if !targets.is_empty() && !yes {
             let needed_by = format!(
-                "'{}' is needed by these installed plugins:\n{}",
+                "The following installed plugins depend on '{}':\n{}",
                 installed.id,
                 indented(&targets)
             );
             if ctx.unattended {
-                bail!("{needed_by}\nNothing was removed. Pass --yes to remove them too.");
+                bail!("{needed_by}\nNo changes made. Pass --yes to remove them too.");
             }
-            let why = format!("{needed_by}\nRemoving '{}' removes them too.", installed.id);
-            if !ctx
-                .ui
-                .confirm(Question::new("Remove them all?").warning(&why), false)?
-            {
-                ctx.info("Nothing was removed.");
+            let why = format!("{needed_by}\nThey will be removed with '{}'.", installed.id);
+            if !ctx.ui.confirm(
+                Question::new("Remove all listed plugins?").warning(&why),
+                false,
+            )? {
+                ctx.info("No changes made.");
                 return Err(Cancelled.into());
             }
         }
@@ -1049,11 +1049,11 @@ impl<'a> Plugins<'a> {
                         return Ok(false);
                     }
                     code if force => ctx.warn(format!(
-                        "{name}'s remove step failed (exit {code}), removing the plugin anyway."
+                        "{name}'s remove step failed (exit {code}). Installed files require manual removal."
                     )),
                     code => {
                         let why = format!(
-                            "{name}'s remove step failed (exit {code}), see {}. It stays installed.",
+                            "{name} was not removed: remove step failed (exit {code}). See {}.",
                             self.install_log()
                         );
                         return Err(NeedsForce { why }.into());
@@ -1061,7 +1061,7 @@ impl<'a> Plugins<'a> {
                 }
                 if outcome.code == EXIT_UNSUPPORTED {
                     ctx.warn(format!(
-                        "{name} has no remove step. What it installed in the Wine prefix was left in place."
+                        "{name} has no remove step. Installed files require manual removal."
                     ));
                 }
                 name
@@ -1155,7 +1155,7 @@ impl<'a> Plugins<'a> {
             let outcome = runner::run(self.ctx, &program, &identity, "fixup", &[])?;
             if ![0, EXIT_SKIP, EXIT_UNSUPPORTED].contains(&outcome.code) {
                 self.ctx.warn(format!(
-                    "{} could not repair its launchers (exit {}). See {}.",
+                    "Fixup of {} failed (exit {}). See {}.",
                     program.manifest.name,
                     outcome.code,
                     self.install_log()
@@ -1221,7 +1221,7 @@ impl<'a> Plugins<'a> {
             let dir = dir.path();
             if dir.join(manifest::FILE_NAME).is_file() {
                 ctx.warn(format!(
-                    "{} is no longer loaded from plugins/local. Add it with `lsu plugin add file://{}`.",
+                    "Ignoring {}: plugins/local is no longer supported. Run `lsu plugin add file://{}` to add it.",
                     dir.display(),
                     dir.display()
                 ));
@@ -1252,7 +1252,11 @@ impl<'a> Plugins<'a> {
     fn adopt_fetched(&mut self, source: &PluginSource, identity: &Identity) -> Result<bool> {
         let program = self.program(identity)?;
         if program.manifest.id != identity.id {
-            bail!("{source} contains the plugin '{}'", program.manifest.id);
+            bail!(
+                "{source} contains plugin '{}', expected '{}'.",
+                program.manifest.id,
+                identity.id
+            );
         }
         let mut stack = vec![identity.id.clone(), source_key(source)];
         let depends = self.dependencies(&program.manifest, &mut stack)?;
@@ -1296,7 +1300,7 @@ impl<'a> Plugins<'a> {
 
             let name = program.manifest.name;
             let why =
-                format!("{name} needs Wine {min} or newer, but this install would use {target}.");
+                format!("{name} requires Wine {min} or newer. The selected release is {target}.");
 
             let may_switch = !ctx.unattended
                 && !wine.settings.pinned()
@@ -1463,7 +1467,8 @@ impl<'a> Plugins<'a> {
         self.ctx.ui.message(
             Level::Plain,
             &if lines.is_empty() {
-                "No plugins are available. Add one by its source with `lsu plugin add`.".to_owned()
+                "No plugins available. Run `lsu plugin add <source>` to add a plugin by source."
+                    .to_owned()
             } else {
                 lines.join("\n")
             },
@@ -1511,14 +1516,17 @@ impl<'a> Plugins<'a> {
         };
         match action {
             "install" => bail!(
-                "Use `lsu plugin update {}` to install or update {name}.",
+                "Run `lsu plugin update {}` to install or update {name}.",
                 installed.id
             ),
-            "remove" => bail!("Use `lsu plugin remove {}` to remove {name}.", installed.id),
+            "remove" => bail!("Run `lsu plugin remove {}` to remove {name}.", installed.id),
             _ => {}
         }
         if !actions.iter().any(|(name, _)| name == action) {
-            bail!("{name} has no action '{action}'. Available:\n{}", listing());
+            bail!(
+                "Unknown action '{action}' for {name}. Available:\n{}",
+                listing()
+            );
         }
 
         prefix::settle_registry(ctx);
@@ -1538,7 +1546,7 @@ impl<'a> Plugins<'a> {
 
         match outcome.code {
             0 | EXIT_SKIP => Ok(true),
-            EXIT_UNSUPPORTED => Err(anyhow!("{name} does not implement '{action}'.")),
+            EXIT_UNSUPPORTED => Err(anyhow!("{name} does not support '{action}'.")),
             _ => Ok(false),
         }
     }
@@ -1649,9 +1657,9 @@ mod tests {
 
             let asked = ui.asked.borrow();
             assert_eq!(asked.len(), 1);
-            assert_eq!(asked[0].0, "Add it?");
+            assert_eq!(asked[0].0, "Add this plugin?");
             assert!(asked[0].1.contains("is not in the plugin list"));
-            assert!(asked[0].1.contains("runs its own code as you"));
+            assert!(asked[0].1.contains("Plugin code runs as your user"));
             // The reason travels with the question, and is not also printed.
             assert!(ui.said.borrow().is_empty());
             assert!(fetched_copies(&ctx).is_empty());
@@ -1710,12 +1718,12 @@ mod tests {
 
             let asked = ui.asked.borrow();
             assert_eq!(asked.len(), 1);
-            assert_eq!(asked[0].0, "Remove them all?");
+            assert_eq!(asked[0].0, "Remove all listed plugins?");
             assert!(asked[0]
                 .1
-                .starts_with("'base' is needed by these installed plugins:"));
+                .starts_with("The following installed plugins depend on 'base':"));
             assert!(asked[0].1.contains("app@example.org/app"));
-            assert!(asked[0].1.ends_with("Removing 'base' removes them too."));
+            assert!(asked[0].1.ends_with("They will be removed with 'base'."));
             let record = Record::load(&ctx.layout.plugins).unwrap();
             assert_eq!(record.plugins.len(), 2);
         }

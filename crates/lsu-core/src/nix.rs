@@ -112,7 +112,7 @@ fn print(ctx: &Ctx, patchelf: &Path, flag: &str, file: &Path) -> Result<String> 
 /// release at them: loader and rpath for its executables, rpath for the
 /// modules that load system libraries.
 pub fn setup_wine_runtime(ctx: &Ctx) -> Result<()> {
-    let nix = which_in("nix", &ctx.path_env()).context("nix is not on PATH")?;
+    let nix = which_in("nix", &ctx.path_env()).context("nix not found on PATH")?;
     let flakeref = format!("github:NixOS/nixpkgs/{NIXPKGS_REV}");
     let rootdir = ctx.layout.var.join(".wine-libs");
 
@@ -174,10 +174,10 @@ pub fn setup_wine_runtime(ctx: &Ctx) -> Result<()> {
     }
 
     let (Some(loader), Some(patchelf)) = (loader, patchelf) else {
-        bail!("glibc or patchelf missing from the nix build");
+        bail!("glibc or patchelf not found in the nix build output");
     };
     if lib_dirs.is_empty() {
-        bail!("no libraries in the nix build");
+        bail!("no libraries found in the nix build output");
     }
     let rename_pcap = sonames.contains(PCAP);
 

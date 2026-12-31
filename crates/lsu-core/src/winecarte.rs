@@ -44,7 +44,7 @@ pub fn check(ctx: &Ctx) -> Result<()> {
         }
         (Some(installed), None) => {
             ctx.warn(format!(
-                "Could not find the latest Winecarte release, keeping {installed}."
+                "Could not find the latest Winecarte release. Winecarte {installed} was not updated."
             ));
             return Ok(());
         }
@@ -65,7 +65,7 @@ pub fn check(ctx: &Ctx) -> Result<()> {
     let Some(asset_url) = net::github_release_asset_url(REPO, &target, &ctx.stop) else {
         ctx.check()?;
         ctx.warn(format!(
-            "No Winecarte release found for {target}, skipping."
+            "No release asset found for Winecarte {target}, skipping."
         ));
         return Ok(());
     };
@@ -81,9 +81,10 @@ pub fn check(ctx: &Ctx) -> Result<()> {
         format!("{target}\n"),
     )?;
 
-    ctx.success(format!(
-        "Winecarte {target} {}.",
-        if updating { "updated" } else { "installed" }
-    ));
+    ctx.success(if updating {
+        format!("Updated Winecarte to {target}.")
+    } else {
+        format!("Installed Winecarte {target}.")
+    });
     Ok(())
 }

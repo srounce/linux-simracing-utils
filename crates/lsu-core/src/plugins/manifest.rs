@@ -41,7 +41,9 @@ impl Dependency {
         }
         PluginSource::parse(entry)
             .map(Self::Source)
-            .with_context(|| format!("depends entry '{entry}' is neither a plugin id nor a source"))
+            .with_context(|| {
+                format!("invalid depends entry '{entry}': expected a plugin id or a source")
+            })
     }
 }
 
@@ -89,12 +91,12 @@ impl Manifest {
             .all(|c| matches!(c, Component::Normal(_)));
         let needed = manifest.kind == Kind::Program;
         if (manifest.exec.is_empty() && needed) || !inside {
-            bail!("exec must name a file inside the plugin directory");
+            bail!("exec must be a file path inside the plugin directory");
         }
 
         if !is_name(&manifest.id) {
             bail!(
-                "id '{}': ids may contain only lowercase letters, digits, - and _",
+                "invalid id '{}': only lowercase letters, digits, - and _ are allowed",
                 manifest.id
             );
         }
@@ -104,10 +106,12 @@ impl Manifest {
 
         for name in manifest.actions.keys() {
             if !is_name(name) {
-                bail!("action '{name}': names may contain only lowercase letters, digits, - and _");
+                bail!(
+                    "invalid action name '{name}': only lowercase letters, digits, - and _ are allowed"
+                );
             }
             if RESERVED_VERBS.contains(&name.as_str()) {
-                bail!("action '{name}': that name is reserved");
+                bail!("invalid action name '{name}': name is reserved");
             }
         }
         Ok(manifest)
