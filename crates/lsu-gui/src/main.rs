@@ -42,11 +42,11 @@ const CONTEXT_LINES: usize = 4;
 )]
 struct Args {
     /// Use the portable install in DIR. Default: the XDG directories, or
-    /// ~/linux-simracing-utils if only that holds an install.
+    /// ~/linux-simracing-utils if only that contains an install.
     #[arg(long, env = "TARGET_DIR", value_name = "DIR")]
     target_dir: Option<PathBuf>,
 
-    /// Read the plugin index from this file instead of fetching it
+    /// Read the plugin list from this file instead of downloading it
     #[arg(long, env = "LSU_PLUGIN_INDEX", value_name = "FILE")]
     plugin_index: Option<PathBuf>,
 }
@@ -288,11 +288,12 @@ impl App {
         }
         self.local = Some(Local::Stop { quit });
         let prompt = if quit {
-            let question = Question::new("A job is running. Stop it and quit?");
+            let question = Question::new("Stop the running job and quit?");
             Prompt::decide(question, "Stop and quit")
         } else {
             let title = format!("Stop \"{}\"?", ui.get_job_title());
-            let question = Question::new(&title).detail("Changes already made are kept.");
+            let question =
+                Question::new(&title).detail("Changes already made will not be reverted.");
             Prompt::decide(question, "Stop")
         };
         self.prompt(ui, prompt, "");
@@ -329,7 +330,7 @@ impl App {
             if facts.lsu {
                 ""
             } else {
-                "lsu was not found next to lsu-gui or on PATH. Install, plugins and launcher repair need it."
+                "lsu not found next to lsu-gui or on PATH. Install, plugins and launcher repair require lsu."
             }
             .into(),
         );
@@ -507,11 +508,11 @@ impl Finish {
                 Level::Warn,
                 "Finished with errors. See above.".to_owned(),
             ),
-            Ok(Ok(None)) => (5, Level::Info, "Nothing was done.".to_owned()),
+            Ok(Ok(None)) => (5, Level::Info, "No changes made.".to_owned()),
             Ok(Err(err)) if is_cancel(err) && stopped => (7, Level::Info, "Stopped.".to_owned()),
             Ok(Err(err)) if is_cancel(err) => (6, Level::Info, "Cancelled.".to_owned()),
             Ok(Err(err)) => (4, Level::Error, format!("{err:#}")),
-            Err(_) => (4, Level::Error, "The job crashed. See above.".to_owned()),
+            Err(_) => (4, Level::Error, "Job crashed. See above.".to_owned()),
         };
         Self {
             state,
@@ -820,7 +821,7 @@ fn main() -> ExitCode {
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("lsu-gui cannot open a window: {err}. In a terminal, use lsu or lsu-tui.");
+            eprintln!("lsu-gui: cannot open a window: {err}. Use lsu or lsu-tui in a terminal.");
             ExitCode::FAILURE
         }
     }

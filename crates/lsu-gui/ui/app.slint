@@ -393,7 +393,7 @@ export component AppWindow inherits Window {
         : root.job-state == 2 ? "Done"
         : root.job-state == 3 ? "Finished with errors"
         : root.job-state == 4 ? "Failed"
-        : root.job-state == 5 ? "Nothing was done"
+        : root.job-state == 5 ? "No changes made"
         : root.job-state == 6 ? "Cancelled"
         : root.job-state == 7 ? "Stopped"
         : "";
@@ -476,13 +476,13 @@ export component AppWindow inherits Window {
                     alignment: start;
                     spacing: 16px;
                     Text {
-                        text: root.installed ? "Installed" : "Nothing is installed yet";
+                        text: root.installed ? "Installed" : "Not installed";
                         font-size: 22px;
                         font-weight: 600;
                     }
 
                     Text {
-                        text: root.installed ? "Wine, the Wine prefix and Winecarte are installed. Add programs on the Plugins page." : "Installs Wine, the Wine prefix and Winecarte. Add programs afterwards on the Plugins page.";
+                        text: root.installed ? "Wine, the Wine prefix and Winecarte are installed. Add programs on the Plugins page." : "Install Wine, the Wine prefix and Winecarte, then add programs on the Plugins page.";
                         color: Tones.muted;
                         wrap: word-wrap;
                     }
@@ -571,7 +571,7 @@ export component AppWindow inherits Window {
                         }
 
                         if !root.installed: Text {
-                            text: "Nothing is installed yet. Start on the Overview page.";
+                            text: "Not installed. Run Install on the Overview page.";
                             color: Tones.muted;
                             vertical-stretch: 1;
                             vertical-alignment: top;
@@ -666,7 +666,7 @@ export component AppWindow inherits Window {
                         background: Palette.alternate-background;
                         border-radius: 6px;
                         if root.selected < 0: Text {
-                            text: "Select a plugin.";
+                            text: "No plugin selected";
                             color: Tones.muted;
                             wrap: word-wrap;
                             width: parent.width - 32px;
@@ -771,7 +771,7 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 12px;
                         Text {
-                            text: "Programs in the Wine prefix, started through winehub.";
+                            text: "Programs in the Wine prefix, started with winehub.";
                             color: Tones.muted;
                             wrap: word-wrap;
                             horizontal-stretch: 1;
@@ -788,13 +788,13 @@ export component AppWindow inherits Window {
                     }
 
                     if !root.installed: Text {
-                        text: "Nothing is installed yet. Start on the Overview page.";
+                        text: "Not installed. Run Install on the Overview page.";
                         color: Tones.muted;
                         vertical-stretch: 1;
                         vertical-alignment: top;
                     }
                     if root.installed && root.apps.length == 0: Text {
-                        text: "No apps yet. Add a program on the Plugins page.";
+                        text: "No apps found. Add programs on the Plugins page.";
                         color: Tones.muted;
                         vertical-stretch: 1;
                         vertical-alignment: top;
@@ -846,7 +846,7 @@ export component AppWindow inherits Window {
                                 spacing: 12px;
                                 Task {
                                     title: "Wine configuration";
-                                    detail: "Starts winecfg in the prefix.";
+                                    detail: "Run winecfg in the Wine prefix.";
                                     button: "Open";
                                     enabled: root.ready;
                                     run => {
@@ -856,7 +856,7 @@ export component AppWindow inherits Window {
 
                                 Task {
                                     title: "Registry editor";
-                                    detail: "Starts regedit in the prefix.";
+                                    detail: "Run regedit in the Wine prefix.";
                                     button: "Open";
                                     enabled: root.ready;
                                     run => {
@@ -865,8 +865,8 @@ export component AppWindow inherits Window {
                                 }
 
                                 Task {
-                                    title: "Run a Wine program";
-                                    detail: "Runs a command with the bundled Wine.";
+                                    title: "Run Wine command";
+                                    detail: "Run a command with the bundled Wine.";
                                     button: "Run...";
                                     enabled: root.ready;
                                     run => {
@@ -875,8 +875,8 @@ export component AppWindow inherits Window {
                                 }
 
                                 Task {
-                                    title: "Stop the wineserver";
-                                    detail: "Ends every program running in the prefix.";
+                                    title: "Stop wineserver";
+                                    detail: "Terminate all programs running in the Wine prefix.";
                                     button: "Stop...";
                                     enabled: root.ready;
                                     run => {
@@ -892,7 +892,7 @@ export component AppWindow inherits Window {
                                 spacing: 12px;
                                 Task {
                                     title: "List devices";
-                                    detail: "Lists the USB devices Wine reads through hidraw instead of SDL.";
+                                    detail: "List the USB devices Wine uses through hidraw instead of SDL.";
                                     button: "Show";
                                     enabled: root.ready;
                                     run => {
@@ -901,8 +901,8 @@ export component AppWindow inherits Window {
                                 }
 
                                 Task {
-                                    title: "Add a device";
-                                    detail: "Adds a device by vendor and product ID. Takes effect when the wineserver next starts.";
+                                    title: "Add device";
+                                    detail: "Add a device by vendor and product ID. Applies when wineserver next starts.";
                                     button: "Add...";
                                     enabled: root.ready;
                                     run => {
@@ -911,8 +911,8 @@ export component AppWindow inherits Window {
                                 }
 
                                 Task {
-                                    title: "Remove a device";
-                                    detail: "Stops reading a device through hidraw.";
+                                    title: "Remove device";
+                                    detail: "Remove a device from the hidraw list.";
                                     button: "Remove...";
                                     enabled: root.ready;
                                     run => {
@@ -928,7 +928,7 @@ export component AppWindow inherits Window {
                                 spacing: 12px;
                                 Task {
                                     title: "Repair desktop launchers";
-                                    detail: "Creates missing launchers and updates the rest to use this install's Wine.";
+                                    detail: "Create missing launchers and update existing ones to use the bundled Wine.";
                                     button: "Repair";
                                     enabled: root.ready && root.has-lsu;
                                     run => {
@@ -937,8 +937,8 @@ export component AppWindow inherits Window {
                                 }
 
                                 Task {
-                                    title: "Migrate to the XDG directories";
-                                    detail: "For a portable install.";
+                                    title: "Migrate to XDG directories";
+                                    detail: "Move a portable install into the XDG directories.";
                                     button: "Migrate...";
                                     enabled: root.ready && root.has-lsu;
                                     run => {
@@ -948,7 +948,7 @@ export component AppWindow inherits Window {
 
                                 Task {
                                     title: "Check for updates";
-                                    detail: "Compares this version with the latest release.";
+                                    detail: "Compare the installed version with the latest release.";
                                     button: "Check";
                                     enabled: !root.busy;
                                     run => {
@@ -958,7 +958,7 @@ export component AppWindow inherits Window {
 
                                 Task {
                                     title: "Update lsu";
-                                    detail: "Replaces lsu, lsu-tui and lsu-gui with the latest release.";
+                                    detail: "Update lsu, lsu-tui and lsu-gui to the latest release.";
                                     button: "Update";
                                     enabled: !root.busy;
                                     run => {
@@ -1136,7 +1136,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 Text {
-                    text: root.job-state == 0 ? (root.has-lsu ? "Ready" : "The lsu program was not found") : root.job-title + ": " + root.job-result;
+                    text: root.job-state == 0 ? (root.has-lsu ? "Ready" : "lsu not found") : root.job-title + ": " + root.job-result;
                     color: root.job-state == 0 ? Tones.muted : root.job-colour;
                     overflow: elide;
                     horizontal-stretch: 1;

@@ -159,7 +159,7 @@ fn keep_raw() {
 /// output of everything the program starts. On an error nothing has changed.
 pub fn start() -> io::Result<(Screen, File)> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        return Err(io::Error::other("lsu-tui needs a terminal"));
+        return Err(io::Error::other("stdin or stdout is not a terminal"));
     }
     let mut screen = tty()?;
     let capture = redirect()?;

@@ -45,11 +45,11 @@ const SPIN: Duration = Duration::from_millis(100);
 )]
 struct Args {
     /// Use the portable install in DIR. Default: the XDG directories, or
-    /// ~/linux-simracing-utils if only that holds an install.
+    /// ~/linux-simracing-utils if only that contains an install.
     #[arg(long, env = "TARGET_DIR", value_name = "DIR")]
     target_dir: Option<PathBuf>,
 
-    /// Read the plugin index from this file instead of fetching it
+    /// Read the plugin list from this file instead of downloading it
     #[arg(long, env = "LSU_PLUGIN_INDEX", value_name = "FILE")]
     plugin_index: Option<PathBuf>,
 }
@@ -145,10 +145,10 @@ impl Tui {
                     Ok(Ok(Some(false))) => {
                         (Level::Warn, "Finished with errors. See above.".to_owned())
                     }
-                    Ok(Ok(None)) => (Level::Info, "Nothing was done.".to_owned()),
+                    Ok(Ok(None)) => (Level::Info, "No changes made.".to_owned()),
                     Ok(Err(err)) if is_cancel(&err) => (Level::Info, "Cancelled.".to_owned()),
                     Ok(Err(err)) => (Level::Error, format!("{err:#}")),
-                    Err(_) => (Level::Error, "The job crashed. See above.".to_owned()),
+                    Err(_) => (Level::Error, "Job crashed. See above.".to_owned()),
                 };
                 let worked = match level {
                     Level::Success => Some(true),
@@ -267,7 +267,7 @@ fn main() -> ExitCode {
     let (mut screen, capture) = match term::start() {
         Ok(started) => started,
         Err(err) => {
-            eprintln!("lsu-tui needs an interactive terminal: {err}. Use lsu in scripts.");
+            eprintln!("lsu-tui requires an interactive terminal: {err}. Use lsu in scripts.");
             return ExitCode::FAILURE;
         }
     };
@@ -370,11 +370,14 @@ mod tests {
 
         typed(&mut tui, "s");
         let asked = screen(&tui);
-        assert!(asked.contains("Stop this job?"), "{asked}");
-        assert!(asked.contains("Changes already made are kept."), "{asked}");
+        assert!(asked.contains("Stop the running job?"), "{asked}");
+        assert!(
+            asked.contains("Changes already made will not be reverted."),
+            "{asked}"
+        );
 
         typed(&mut tui, "n");
-        assert!(!screen(&tui).contains("Stop this job?"));
+        assert!(!screen(&tui).contains("Stop the running job?"));
         thread::sleep(Duration::from_millis(100));
         assert!(tui.running && !tui.shared.stopped());
         assert!(finished.try_recv().is_err());
@@ -389,7 +392,7 @@ mod tests {
 
         // Nothing is left to stop, and the log closes as after any job.
         typed(&mut tui, "s");
-        assert!(!screen(&tui).contains("Stop this job?"));
+        assert!(!screen(&tui).contains("Stop the running job?"));
         typed(&mut tui, "q");
         assert_ne!(tui.app.screen(), &Screen::Log);
     }
@@ -409,7 +412,7 @@ mod tests {
 
         // At a question `s` is a letter.
         typed(&mut tui, "s");
-        assert!(!screen(&tui).contains("Stop this job?"));
+        assert!(!screen(&tui).contains("Stop the running job?"));
         assert!(!tui.shared.stopped());
 
         tui.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));

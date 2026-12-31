@@ -68,7 +68,7 @@ impl Action {
         match self {
             Action::Install => "Install or update".to_owned(),
             Action::PluginAdd { name } => format!("Add {name}"),
-            Action::PluginAddSource => "Add a plugin from URL or path".to_owned(),
+            Action::PluginAddSource => "Add plugin from URL or path".to_owned(),
             Action::PluginUpdate { name: Some(name) } => format!("Update {}", id(name)),
             Action::PluginUpdate { name: None } => "Update all plugins".to_owned(),
             Action::PluginMove { base } => format!("Switch {} to another branch or tag", id(base)),
@@ -76,13 +76,13 @@ impl Action {
             Action::PluginDo { name, action, .. } => format!("{}: {action}", id(name)),
             Action::AppStart { name } => format!("Start {name}"),
             Action::WineProgram(args) => format!("Start {}", args.join(" ")),
-            Action::WineCommand => "Run a Wine program".to_owned(),
-            Action::StopWineserver => "Stop the wineserver".to_owned(),
+            Action::WineCommand => "Run Wine command".to_owned(),
+            Action::StopWineserver => "Stop wineserver".to_owned(),
             Action::HidrawList => "List hidraw devices".to_owned(),
-            Action::HidrawAdd => "Add a hidraw device".to_owned(),
-            Action::HidrawRemove => "Remove a hidraw device".to_owned(),
+            Action::HidrawAdd => "Add hidraw device".to_owned(),
+            Action::HidrawRemove => "Remove hidraw device".to_owned(),
             Action::FixLaunchers => "Repair desktop launchers".to_owned(),
-            Action::Migrate => "Migrate to the XDG directories".to_owned(),
+            Action::Migrate => "Migrate to XDG directories".to_owned(),
             Action::SelfUpdate { check: true } => "Check for updates".to_owned(),
             Action::SelfUpdate { check: false } => "Update lsu".to_owned(),
         }
@@ -224,67 +224,67 @@ enum PluginItem {
     Remove,
 }
 
-const NO_INSTALL: &str = "Nothing is installed yet. Choose Install on the Overview screen first.";
-const NO_LSU: &str = "lsu was not found next to lsu-tui or on PATH. \
-    Install, plugins and launcher repair need it.";
-const NO_APPS: &str = "No apps yet. Add a program under Plugins on the Overview screen.";
+const NO_INSTALL: &str = "Not installed. Run Install on the Overview screen.";
+const NO_LSU: &str = "lsu not found next to lsu-tui or on PATH. \
+    Install, plugins and launcher repair require lsu.";
+const NO_APPS: &str = "No apps found. Add programs on the Plugins screen.";
 
 fn tools() -> Vec<(Entry, Action)> {
     let tool = |label: &str, detail: &str, action: Action| (Entry::new(label, detail), action);
     vec![
         tool(
             "Wine configuration",
-            "Starts winecfg in the prefix.",
+            "Run winecfg in the Wine prefix.",
             Action::WineProgram(vec!["winecfg".to_owned()]),
         ),
         tool(
             "Registry editor",
-            "Starts regedit in the prefix.",
+            "Run regedit in the Wine prefix.",
             Action::WineProgram(vec!["regedit".to_owned()]),
         ),
         tool(
-            "Run a Wine program...",
-            "Runs a command with the bundled Wine.",
+            "Run Wine command...",
+            "Run a command with the bundled Wine.",
             Action::WineCommand,
         ),
         tool(
-            "Stop the wineserver...",
-            "Ends every program running in the prefix.",
+            "Stop wineserver...",
+            "Terminate all programs running in the Wine prefix.",
             Action::StopWineserver,
         ),
         tool(
             "List hidraw devices",
-            "Lists the USB devices Wine reads through hidraw instead of SDL.",
+            "List the USB devices Wine uses through hidraw instead of SDL.",
             Action::HidrawList,
         ),
         tool(
-            "Add a hidraw device...",
-            "Adds a device by vendor and product ID. Takes effect when the wineserver next starts.",
+            "Add hidraw device...",
+            "Add a device by vendor and product ID. Applies when wineserver next starts.",
             Action::HidrawAdd,
         ),
         tool(
-            "Remove a hidraw device...",
-            "Stops reading a device through hidraw.",
+            "Remove hidraw device...",
+            "Remove a device from the hidraw list.",
             Action::HidrawRemove,
         ),
         tool(
             "Repair desktop launchers",
-            "Creates missing launchers and updates the rest to use this install's Wine.",
+            "Create missing launchers and update existing ones to use the bundled Wine.",
             Action::FixLaunchers,
         ),
         tool(
-            "Migrate to the XDG directories...",
-            "For a portable install.",
+            "Migrate to XDG directories...",
+            "Move a portable install into the XDG directories.",
             Action::Migrate,
         ),
         tool(
             "Check for updates",
-            "Compares this version with the latest release.",
+            "Compare the installed version with the latest release.",
             Action::SelfUpdate { check: true },
         ),
         tool(
             "Update lsu",
-            "Replaces lsu, lsu-tui and lsu-gui with the latest release.",
+            "Update lsu, lsu-tui and lsu-gui to the latest release.",
             Action::SelfUpdate { check: false },
         ),
     ]
@@ -294,7 +294,7 @@ fn plugin_items(row: &Row) -> Vec<(Entry, PluginItem)> {
     let mut items = Vec::new();
     if !row.installed {
         items.push((
-            Entry::new("Add", "Fetches the plugin and runs its install step."),
+            Entry::new("Add", "Download the plugin and run the install step."),
             PluginItem::Add,
         ));
         return items;
@@ -305,7 +305,7 @@ fn plugin_items(row: &Row) -> Vec<(Entry, PluginItem)> {
     items.push((
         Entry::new(
             "Update",
-            "Fetches the plugin again and reruns its install step.",
+            "Download the plugin again and rerun the install step.",
         ),
         PluginItem::Update,
     ));
@@ -313,7 +313,7 @@ fn plugin_items(row: &Row) -> Vec<(Entry, PluginItem)> {
         items.push((
             Entry::new(
                 "Switch branch or tag...",
-                "For a plugin from a git repository.",
+                "Switch to another branch or tag of the plugin's git repository.",
             ),
             PluginItem::Move,
         ));
@@ -321,7 +321,7 @@ fn plugin_items(row: &Row) -> Vec<(Entry, PluginItem)> {
     items.push((
         Entry::new(
             "Remove...",
-            "Runs the plugin's remove step, then removes its files.",
+            "Run the plugin's remove step, then remove the plugin files.",
         ),
         PluginItem::Remove,
     ));
@@ -508,30 +508,30 @@ impl App {
         match item {
             HomeItem::Install if self.facts.installed => Entry::new(
                 "Install or update",
-                "Updates Wine, the Wine prefix and Winecarte, then every installed plugin.",
+                "Update Wine, the Wine prefix and Winecarte, then all installed plugins.",
             ),
             HomeItem::Install => Entry::new(
                 "Install",
-                "Sets up Wine, the Wine prefix and Winecarte. Start here.",
+                "Install Wine, the Wine prefix and Winecarte.",
             ),
             HomeItem::Plugins => needs_install(Entry::new(
                 "Plugins",
-                "Add, update and remove programs such as SimHub, and run their actions.",
+                "Add, update and remove programs such as SimHub, and run plugin actions.",
             )),
             HomeItem::Apps => needs_install(Entry::new(
                 "Apps",
-                "Start the programs in the prefix, with winehub.",
+                "Start programs in the Wine prefix with winehub.",
             )),
             HomeItem::Tools => Entry::new(
                 "Tools",
-                "Wine programs, the wineserver, hidraw devices, launchers, migration, updating lsu.",
+                "Wine tools, wineserver, hidraw devices, desktop launchers, migration and lsu updates.",
             ),
             HomeItem::Details => Entry::new(
                 "Install details",
                 "Install paths, versions and environment.",
             ),
             HomeItem::Log => {
-                let mut entry = Entry::new("Last log", "What the last job printed.");
+                let mut entry = Entry::new("Last log", "Output of the last job.");
                 if !self.has_log {
                     entry.off = Some("No job has run yet.".to_owned());
                 }
@@ -601,7 +601,7 @@ impl App {
                 return None;
             }
             KeyCode::Char('u' | 'r') if !row.installed => {
-                self.set_notice(&format!("{} is not installed. Press a to add it.", row.id));
+                self.set_notice(&format!("{} is not installed. Press a to add.", row.id));
                 return None;
             }
             KeyCode::Char('u') => PluginItem::Update,
@@ -736,7 +736,7 @@ impl App {
     /// shows as many as fit and `?` shows them all.
     fn keys(&self) -> Vec<(&'static str, &'static str)> {
         let mut keys = match self.screen() {
-            Screen::Home | Screen::Tools => vec![("↑/↓", "move"), ("enter", "choose")],
+            Screen::Home | Screen::Tools => vec![("↑/↓", "move"), ("enter", "select")],
             Screen::Plugins => vec![
                 ("↑/↓", "move"),
                 ("enter", "open"),
@@ -847,7 +847,7 @@ impl App {
                 Span::styled(clean(why), theme::fg(Role::Error)),
             ]),
             Plugins::Loaded(rows) if rows.is_empty() => Some(vec![Span::styled(
-                "No plugins found. Press s to add one from a URL or path.",
+                "No plugins found. Press s to add from URL or path.",
                 theme::fg(Role::Muted),
             )]),
             Plugins::Loaded(_) => None,
@@ -1015,10 +1015,10 @@ impl App {
         } else {
             lines.push(Line::from(vec![
                 theme::status(Status::Off),
-                Span::styled(" Nothing installed yet", theme::fg(Role::Text)),
+                Span::styled(" Not installed", theme::fg(Role::Text)),
             ]));
             if !folder.is_empty() {
-                lines.push(Line::styled("Will install to", theme::fg(Role::Muted)));
+                lines.push(Line::styled("Install directory", theme::fg(Role::Muted)));
                 for row in theme::path_rows(&folder, width) {
                     lines.push(Line::styled(row, theme::fg(Role::Muted)));
                 }
@@ -1082,7 +1082,7 @@ impl App {
                 .map(|(entry, _)| of(entry))
                 .unwrap_or_default(),
             Screen::Apps => match self.app_names().get(self.app) {
-                Some(name) => format!("Starts {name} in the prefix, with winehub."),
+                Some(name) => format!("Start {name} in the Wine prefix with winehub."),
                 None if self.apps.is_some() => NO_APPS.to_owned(),
                 None => String::new(),
             },
@@ -1314,7 +1314,7 @@ mod tests {
         });
         let rows = screen(&app, 80, 24);
         assert!(rows[0].contains("lsu-tui ▚▚") && rows[0].ends_with("┄ Overview"));
-        assert!(find(&rows, &["▌ Install", "Start here"]).is_some());
+        assert!(find(&rows, &["▌ Install", "Install Wine, the Wine prefix"]).is_some());
         assert!(rows[23].contains("q/esc quit") && rows[23].contains("? keys"));
 
         assert_eq!(
@@ -1326,7 +1326,7 @@ mod tests {
         assert_eq!(press(&mut app, KeyCode::Enter), None);
         assert_eq!(app.screen(), &Screen::Home);
         let rows = screen(&app, 80, 24);
-        assert!(find(&rows, &["! Nothing is installed yet"]).is_some());
+        assert!(find(&rows, &["! Not installed. Run Install"]).is_some());
     }
 
     #[test]
@@ -1336,7 +1336,7 @@ mod tests {
             ..Facts::default()
         });
         let rows = screen(&app, 80, 24);
-        assert!(find(&rows, &["lsu was not found"]).is_some());
+        assert!(find(&rows, &["lsu not found"]).is_some());
         assert_eq!(press(&mut app, KeyCode::Enter), None);
 
         // Tools that neither write launchers nor run plugins still work.
@@ -1390,7 +1390,7 @@ mod tests {
         assert!(rows[0].contains("┄ Apps"));
         assert!(find(&rows, &["▌ CrewChief"]).is_some());
         assert!(find(&rows, &["  SimHub"]).is_some());
-        assert!(find(&rows, &["Starts CrewChief in the prefix, with winehub."]).is_some());
+        assert!(find(&rows, &["Start CrewChief in the Wine prefix with winehub."]).is_some());
         assert!(rows[23].contains("enter start") && rows[23].contains("g reload"));
 
         press(&mut app, KeyCode::Down);
@@ -1416,7 +1416,11 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         app.set_apps(Vec::new());
         let rows = screen(&app, 80, 24);
-        assert!(find(&rows, &["No apps yet. Add a program under Plugins"]).is_some());
+        assert!(find(
+            &rows,
+            &["No apps found. Add programs on the Plugins screen."]
+        )
+        .is_some());
         assert_eq!(press(&mut app, KeyCode::Enter), None);
         assert_eq!(app.screen(), &Screen::Apps);
     }
@@ -1440,7 +1444,7 @@ mod tests {
         app.set_apps(vec!["SimHub".to_owned()]);
         assert_eq!(press(&mut app, KeyCode::Enter), None);
         let rows = screen(&app, 80, 24);
-        assert!(find(&rows, &["lsu was not found"]).is_some());
+        assert!(find(&rows, &["lsu not found"]).is_some());
     }
 
     #[test]
@@ -1646,8 +1650,8 @@ mod tests {
             ..Facts::default()
         });
         let wide = screen(&none, 110, 30);
-        assert!(find(&wide, &["○ Nothing installed yet"]).is_some());
-        assert!(find(&wide, &["Will install to"]).is_some());
+        assert!(find(&wide, &["○ Not installed"]).is_some());
+        assert!(find(&wide, &["Install directory"]).is_some());
         assert!(find(&wide, &["/opt/new"]).is_some());
         assert!(find(&wide, &["Wine", "not installed"]).is_some());
         assert!(find(&wide, &["✗ not found"]).is_some());

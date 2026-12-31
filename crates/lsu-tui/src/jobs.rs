@@ -104,15 +104,15 @@ fn install(env: &Env, ui: &dyn Frontend) -> Result<Option<bool>> {
 fn add_source(env: &Env, ui: &dyn Frontend) -> Result<Option<bool>> {
     let Some(source) = typed(
         ui,
-        "Plugin source: a git URL (optionally with #branch or #tag), a URL or path to a .tar.gz, .tar.xz or .zip, or a path to a directory",
+        "Plugin source: git URL (optionally with #branch or #tag), URL or path of a .tar.gz, .tar.xz or .zip archive, or path of a directory",
     ) else {
         return Ok(None);
     };
     let folder = source.strip_prefix("file://").unwrap_or(&source);
     let link = if Path::new(folder).is_dir() {
         let asked = ui.confirm(
-            Question::new("Link the directory instead of copying it?")
-                .detail("Edits to a linked directory take effect without an update."),
+            Question::new("Symlink the directory instead of copying?")
+                .detail("Changes to a symlinked directory apply without an update."),
             false,
         );
         let Ok(link) = asked else {
@@ -133,10 +133,12 @@ fn add_source(env: &Env, ui: &dyn Frontend) -> Result<Option<bool>> {
 fn remove(env: &Env, ui: &dyn Frontend, name: String, label: &str) -> Result<Option<bool>> {
     let options = [
         "Cancel".to_owned(),
-        format!("Remove {label}"),
-        format!("Remove {label} even if its remove step fails"),
+        "Remove".to_owned(),
+        "Force remove".to_owned(),
     ];
-    let question = format!("Remove the {label} plugin?");
+    let question = format!(
+        "Remove {label}? Force remove ignores a failed remove step. Installed files require manual removal."
+    );
     let force = match ui.choose(Question::new(&question), &options, 0) {
         Ok(1) => false,
         Ok(2) => true,
@@ -156,7 +158,7 @@ fn start_wine(env: &Env, ui: &dyn Frontend, args: &[String]) -> Result<Option<bo
     let log = run::spawn_detached(&layout, &args)?;
     ui.message(
         Level::Success,
-        &format!("Started. Output goes to {}", log.display()),
+        &format!("Started. Output written to {}", log.display()),
     );
     Ok(Some(true))
 }
@@ -168,7 +170,7 @@ fn start_app(env: &Env, ui: &dyn Frontend, name: &str) -> Result<Option<bool>> {
     let log = apps::start(&layout, app, &[])?;
     ui.message(
         Level::Success,
-        &format!("Started {}. Output goes to {}", app.name, log.display()),
+        &format!("Started {}. Output written to {}", app.name, log.display()),
     );
     Ok(Some(true))
 }
@@ -180,7 +182,7 @@ fn hidraw_job(env: &Env, ui: &dyn Frontend, action: &Action) -> Result<Option<bo
 
     let (change, vid, pid) = match action {
         Action::HidrawAdd => {
-            let Some(vid) = typed(ui, "Vendor ID, 4 hex digits as lsusb shows them, e.g. 1209")
+            let Some(vid) = typed(ui, "Vendor ID, 4 hex digits as shown by lsusb, e.g. 1209")
             else {
                 return Ok(None);
             };
@@ -201,7 +203,7 @@ fn hidraw_job(env: &Env, ui: &dyn Frontend, action: &Action) -> Result<Option<bo
             }
             let mut options = vec!["Cancel".to_owned()];
             options.extend(devices.iter().cloned());
-            let picked = ui.choose("Remove which device?".into(), &options, 0);
+            let picked = ui.choose("Device to remove".into(), &options, 0);
             let Some((vid, pid)) = picked
                 .ok()
                 .and_then(|picked| picked.checked_sub(1))
@@ -261,7 +263,7 @@ pub fn build(action: Action, env: Env) -> Job {
             Action::AppStart { name } => start_app(&env, ui, &name),
             Action::WineProgram(args) => start_wine(&env, ui, &args),
             Action::WineCommand => {
-                let line = typed(ui, "Wine command line, e.g. notepad or control");
+                let line = typed(ui, "Wine command, e.g. notepad or control");
                 match line.map(|line| words(&line)) {
                     Some(args) if !args.is_empty() => start_wine(&env, ui, &args),
                     _ => Ok(None),
@@ -270,14 +272,15 @@ pub fn build(action: Action, env: Env) -> Job {
             Action::StopWineserver => {
                 let layout = session::installed(env.target().as_deref())?;
                 let stop = ui.confirm(
-                    "Stop the wineserver? This ends every program running in the prefix.".into(),
+                    "Stop wineserver? All programs running in the Wine prefix will be terminated."
+                        .into(),
                     false,
                 );
                 if stop != Ok(true) {
                     return Ok(None);
                 }
                 run::stop_wineserver(&layout)?;
-                ui.message(Level::Success, "The wineserver is stopped.");
+                ui.message(Level::Success, "Stopped wineserver.");
                 Ok(Some(true))
             }
             Action::HidrawList | Action::HidrawAdd | Action::HidrawRemove => {
@@ -357,14 +360,14 @@ pub fn facts(env: &Env) -> Facts {
             if installed {
                 folder.clone()
             } else {
-                format!("not installed, will use {folder}")
+                format!("{folder} (not installed)")
             },
         ),
         (
             "Layout".to_owned(),
             match layout.kind {
                 Kind::Xdg => "XDG directories",
-                Kind::Portable => "Portable, everything in one directory",
+                Kind::Portable => "Portable, single directory",
             }
             .to_owned(),
         ),

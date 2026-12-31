@@ -26,8 +26,8 @@ const CONFIRM_HINTS: [(&str, &str); 6] = [
     ("esc", "cancel"),
 ];
 
-const STOP_QUESTION: &str = "Stop this job?";
-const STOP_DETAIL: &str = "Changes already made are kept.";
+const STOP_QUESTION: &str = "Stop the running job?";
+const STOP_DETAIL: &str = "Changes already made will not be reverted.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogLine {
@@ -608,7 +608,7 @@ impl State {
             },
             (Some(_), _) => quiet(
                 Span::styled("?", theme::bold(Role::Hot)),
-                "Waiting for your answer.",
+                "Waiting for input.",
             ),
             (None, None) => quiet(
                 Span::styled(theme::spinner(), theme::fg(Role::Accent)),
@@ -1322,8 +1322,11 @@ mod tests {
         assert_eq!(typed(&mut state, "s"), None);
         let rows = screen(&mut state, 80, 16);
         let shown = text(&rows).join("\n");
-        assert!(shown.contains("Stop this job?"), "{shown}");
-        assert!(shown.contains("Changes already made are kept."), "{shown}");
+        assert!(shown.contains("Stop the running job?"), "{shown}");
+        assert!(
+            shown.contains("Changes already made will not be reverted."),
+            "{shown}"
+        );
         assert_eq!(state.stopping, Some(false));
         assert!(rows[15].contains("y yes") && rows[15].contains("esc cancel"));
         assert!(!rows[15].contains("s stop"));
@@ -1337,7 +1340,7 @@ mod tests {
         assert!(state.prompt.is_none());
         assert_eq!(state.log.len(), 1);
         let shown = text(&screen(&mut state, 80, 16)).join("\n");
-        assert!(!shown.contains("Stop this job?"), "{shown}");
+        assert!(!shown.contains("Stop the running job?"), "{shown}");
 
         assert_eq!(typed(&mut state, "sy"), Some(Outcome::Stop));
         assert_eq!(state.stopping, None);
@@ -1383,7 +1386,7 @@ mod tests {
         typed(&mut state, "s");
         state.finish(Some(true));
         let rows = screen(&mut state, 80, 16);
-        assert!(!text(&rows).join("\n").contains("Stop this job?"));
+        assert!(!text(&rows).join("\n").contains("Stop the running job?"));
         assert!(rows[14].contains("✓ Done."));
         assert_eq!(answer(&mut state, KeyCode::Char('y')), None);
     }
