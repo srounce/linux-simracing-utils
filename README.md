@@ -215,6 +215,10 @@ lsu do <id> status
 
 To publish a plugin, open a pull request that adds a line to [`plugins/index`](plugins/index).
 
+## Translating
+
+[`po/README.md`](po/README.md) says how to translate `lsu` into another language.
+
 ## Troubleshooting
 
 If telemetry stops after an update, run `lsu install` to repair the launchers.
