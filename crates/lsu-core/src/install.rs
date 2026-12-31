@@ -1,13 +1,13 @@
 //! The install and update run, start to finish.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
 
 use crate::context::Ctx;
 use crate::frontend::{Frontend, Level, SummaryRow};
-use crate::layout::{self, normalise_target, Choice, Layout};
+use crate::layout::{self, Choice};
 use crate::plugins::{Plugins, Refresh, Source};
 use crate::wine::Wine;
 use crate::{
@@ -16,7 +16,7 @@ use crate::{
 
 #[derive(Debug, Default)]
 pub struct Options {
-    /// Asked for, or defaulted, when not given.
+    /// The portable install to work on, see `layout::resolve`.
     pub target_dir: Option<PathBuf>,
     /// A local file to read the plugin list from, for working on it.
     pub plugin_index: Option<PathBuf>,
@@ -63,18 +63,10 @@ fn steps(opts: Options, ui: &dyn Frontend, cabextract_url: &str) -> Result<bool>
         }
     }
 
-    // Without lsu on PATH there is one folder to pick, as with install.sh.
-    if choice == Choice::DefaultPortable && !opts.unattended {
-        let default = layout.target.display().to_string();
-        if let Some(reply) = ui.input("Install directory".into(), &default)? {
-            layout = Layout::portable(normalise_target(Path::new(&reply))?);
-        }
-    } else {
-        ui.message(
-            Level::Info,
-            &format!("Install directory: {}", layout.target.display()),
-        );
-    }
+    ui.message(
+        Level::Info,
+        &format!("Install directory: {}", layout.target.display()),
+    );
 
     if let Some(parent) = layout.conf().parent() {
         fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;

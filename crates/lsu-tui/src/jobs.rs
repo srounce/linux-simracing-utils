@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use lsu_core::frontend::{Cancelled, Frontend, Level, Question};
-use lsu_core::layout::{self, Choice, Kind};
+use lsu_core::layout::{self, Kind};
 use lsu_core::plugins::{Plugins, Refresh, Row, Source};
 use lsu_core::{action, apps, hidraw, install, migrate, run, self_update, session};
 
@@ -89,21 +89,6 @@ fn typed(ui: &dyn Frontend, prompt: &str) -> Option<String> {
 }
 
 fn install(env: &Env, ui: &dyn Frontend) -> Result<Option<bool>> {
-    let (layout, choice) = layout::resolve(env.target().as_deref())?;
-    // Without lsu on PATH the folder is the user's to pick, once. The core
-    // asks on every run, which a menu entry should not.
-    if choice == Choice::DefaultPortable {
-        let default = layout.target.display().to_string();
-        let dir = if layout.is_install() || env.unattended {
-            default
-        } else {
-            match ui.input("Install directory".into(), &default) {
-                Ok(reply) => reply.unwrap_or(default),
-                Err(Cancelled) => return Ok(None),
-            }
-        };
-        *lock(&env.target) = Some(layout::normalise_target(Path::new(&dir))?);
-    }
     let ok = install::run(
         install::Options {
             target_dir: env.target(),

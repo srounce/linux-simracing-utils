@@ -134,9 +134,6 @@ fn preflight(from: &Layout, to: &Layout, list: &[(PathBuf, PathBuf)]) -> Result<
     if from.kind != Kind::Portable || !from.is_install() {
         bail!("No install found at {}.", from.target.display());
     }
-    if !layout::on_path() {
-        bail!("lsu is not on PATH, and only an lsu on PATH uses the XDG directories. Put lsu on PATH first.");
-    }
     if to.is_install() {
         bail!("There is already an install at {}.", to.target.display());
     }
@@ -308,7 +305,7 @@ pub fn offer(from: &Layout, ui: &dyn Frontend, unattended: bool) -> Result<Optio
     }
 
     let why = format!(
-        "Your install is in {}. With lsu on PATH, installs go in the XDG directories ({}).",
+        "Your install is in {}. Installs go in the XDG directories ({}).",
         from.target.display(),
         Layout::xdg().target.display()
     );

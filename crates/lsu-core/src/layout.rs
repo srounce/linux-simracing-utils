@@ -98,7 +98,7 @@ pub fn user_conf() -> PathBuf {
         .join("lsu.conf")
 }
 
-/// Where install.sh put installs, and the default portable folder.
+/// Where install.sh put installs.
 pub fn default_portable() -> PathBuf {
     home().join(APP)
 }
@@ -137,37 +137,30 @@ pub enum Choice {
     /// The folder the user named.
     Given,
     Xdg,
-    DefaultPortable,
-    /// An install.sh-era install where the XDG directories would be the
-    /// default, which the user can be offered to move.
+    /// An install.sh-era install, which the user can be offered to move.
     LegacyPortable,
 }
 
-/// Which install a run works on. A folder that was named wins. Otherwise an
-/// lsu that is not on PATH is portable, and one that is uses the XDG
-/// directories unless only the default portable folder holds an install.
-pub fn choose(given: bool, on_path: bool, xdg_installed: bool, legacy_installed: bool) -> Choice {
-    match (given, on_path) {
-        (true, _) => Choice::Given,
-        (false, false) => Choice::DefaultPortable,
-        (false, true) if !xdg_installed && legacy_installed => Choice::LegacyPortable,
-        (false, true) => Choice::Xdg,
+/// Which install a run works on. A folder that was named wins. Otherwise the
+/// XDG directories, unless only ~/linux-simracing-utils holds an install.
+pub fn choose(given: bool, xdg_installed: bool, legacy_installed: bool) -> Choice {
+    if given {
+        Choice::Given
+    } else if !xdg_installed && legacy_installed {
+        Choice::LegacyPortable
+    } else {
+        Choice::Xdg
     }
 }
 
 pub fn resolve(target_dir: Option<&Path>) -> std::io::Result<(Layout, Choice)> {
     let xdg = Layout::xdg();
     let legacy = Layout::portable(default_portable());
-    let choice = choose(
-        target_dir.is_some(),
-        on_path(),
-        xdg.is_install(),
-        legacy.is_install(),
-    );
+    let choice = choose(target_dir.is_some(), xdg.is_install(), legacy.is_install());
     let layout = match (choice, target_dir) {
         (Choice::Given, Some(dir)) => Layout::portable(normalise_target(dir)?),
-        (Choice::Xdg, _) => xdg,
-        _ => legacy,
+        (Choice::LegacyPortable, _) => legacy,
+        _ => xdg,
     };
     Ok((layout, choice))
 }
@@ -204,12 +197,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chooses_the_install_a_run_works_on() {
-        assert_eq!(choose(true, true, true, true), Choice::Given);
-        assert_eq!(choose(false, false, true, true), Choice::DefaultPortable);
-        assert_eq!(choose(false, true, false, false), Choice::Xdg);
-        assert_eq!(choose(false, true, true, true), Choice::Xdg);
-        assert_eq!(choose(false, true, false, true), Choice::LegacyPortable);
+    fn a_fresh_machine_uses_the_xdg_directories() {
+        assert_eq!(choose(false, false, false), Choice::Xdg);
+    }
+
+    #[test]
+    fn an_xdg_install_is_used() {
+        assert_eq!(choose(false, true, false), Choice::Xdg);
+    }
+
+    #[test]
+    fn a_legacy_install_alone_is_used_in_place() {
+        assert_eq!(choose(false, false, true), Choice::LegacyPortable);
+    }
+
+    #[test]
+    fn an_xdg_install_wins_over_a_legacy_one() {
+        assert_eq!(choose(false, true, true), Choice::Xdg);
+    }
+
+    #[test]
+    fn a_named_folder_wins_whatever_is_installed() {
+        for xdg in [false, true] {
+            for legacy in [false, true] {
+                assert_eq!(choose(true, xdg, legacy), Choice::Given);
+            }
+        }
     }
 
     #[test]
