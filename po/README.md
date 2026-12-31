@@ -21,7 +21,7 @@ A user whose locale is `de_AT` gets `de_AT.po` if it exists, otherwise `de.po`.
 
 ## Special entries
 
-- `msgctxt "language name"`, `msgid "English"`: the name of your language in that language, such as `Deutsch`. The programs list the language under this name.
+- `msgctxt "language name"`, `msgid "English"`: the name of your language in that language, such as `Deutsch`. `lsu-tui` and `lsu-gui` list the language under this name.
 - `msgctxt "answer letter"`, `msgid "y"` and `msgid "n"`: the keys that answer yes and no to a question, shown in hints such as `[y/N]`. One lowercase letter each. `y` and `n` always work as well.
 - `msgctxt "select letter"`, `msgid "a"` and `msgid "n"`: the keys that select every item or no item of a list in `lsu`. One lowercase letter each. `a` and `n` always work as well.
 
@@ -45,10 +45,12 @@ The file replaces the compiled-in translation of that language. The two are not 
 
 ## Updating the template
 
-After a change to the messages in the code, run this inside `nix develop` and commit the result:
+After a change to the messages in the code, run this and commit the result:
 
 ```bash
 scripts/update-pot.sh
 ```
+
+The script uses `xtr` from `PATH`. Without it, it builds `xtr` with `nix run .#xtr`.
 
 `nix flake check` fails while `lsu.pot` is out of date. A `//` comment directly above the line of a `tr!` call is copied into the template as a `#.` note, so write those for translators.

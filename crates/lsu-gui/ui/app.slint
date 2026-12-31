@@ -1,4 +1,4 @@
-import { Button, CheckBox, GroupBox, HorizontalBox, LineEdit, ListView, Palette, ProgressIndicator, ScrollView, Spinner, VerticalBox } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, GroupBox, HorizontalBox, LineEdit, ListView, Palette, ProgressIndicator, ScrollView, Spinner, VerticalBox } from "std-widgets.slint";
 
 export struct Fact {
     name: string,
@@ -100,6 +100,8 @@ export struct Texts {
     check: string,
     update-lsu: string,
     update-lsu-detail: string,
+    interface: string,
+    language: string,
     no-job: string,
     stop: string,
     working: string,
@@ -210,6 +212,39 @@ component Task inherits HorizontalLayout {
             min-width: 120px;
             clicked => {
                 root.run();
+            }
+        }
+    }
+}
+
+// A setting, with the list its value is picked from where a task has its button.
+component Setting inherits HorizontalLayout {
+    in property <string> title;
+    in property <[string]> options;
+    in-out property <int> current <=> box.current-index;
+    in property <bool> enabled: true;
+    callback picked(index: int);
+
+    spacing: 12px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        Text {
+            text: root.title;
+            font-weight: 600;
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        box := ComboBox {
+            model: root.options;
+            enabled: root.enabled;
+            // Wide enough that the open list does not cut its entries short.
+            min-width: 200px;
+            horizontal-stretch: 0;
+            selected => {
+                root.picked(self.current-index);
             }
         }
     }
@@ -360,6 +395,10 @@ export component AppWindow inherits Window {
     // How the job stands in words, and the line at the foot of the window.
     in property <string> job-result;
     in property <string> status;
+    // Whether `status` is about the job, and so takes its colour.
+    in property <bool> status-of-job: true;
+    in property <[string]> languages;
+    in-out property <int> language;
     in property <string> progress-text;
     in property <float> progress;
     in property <bool> progress-known;
@@ -408,6 +447,7 @@ export component AppWindow inherits Window {
     callback reload-apps();
     callback app-start(index: int);
     callback tool(id: string);
+    callback language-picked(index: int);
     callback stop();
     callback answer-bool(yes: bool);
     callback answer-index(index: int);
@@ -1040,6 +1080,22 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
+
+                        GroupBox {
+                            title: Tr.t.interface;
+                            VerticalLayout {
+                                spacing: 12px;
+                                Setting {
+                                    title: Tr.t.language;
+                                    options: root.languages;
+                                    current <=> root.language;
+                                    enabled: !root.busy;
+                                    picked(index) => {
+                                        root.language-picked(index);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1210,7 +1266,7 @@ export component AppWindow inherits Window {
                 }
                 Text {
                     text: root.status;
-                    color: root.job-state == 0 ? Tones.muted : root.job-colour;
+                    color: root.job-state == 0 || !root.status-of-job ? Tones.muted : root.job-colour;
                     overflow: elide;
                     horizontal-stretch: 1;
                     vertical-alignment: center;

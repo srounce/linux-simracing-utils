@@ -57,6 +57,19 @@ pub fn conf_get(conf: &Path, key: &str) -> Option<String> {
 }
 
 pub fn conf_set(conf: &Path, key: &str, value: &str) -> Result<()> {
+    conf_write(conf, key, Some(value))
+}
+
+/// Removes `key`. A file that does not have it is left as it is.
+pub fn conf_remove(conf: &Path, key: &str) -> Result<()> {
+    match conf_get(conf, key) {
+        Some(_) => conf_write(conf, key, None),
+        None => Ok(()),
+    }
+}
+
+/// Writes the file with `key` set to `value`, or without it for `None`.
+fn conf_write(conf: &Path, key: &str, value: Option<&str>) -> Result<()> {
     let prefix = format!("{key}=");
     let mut lines: Vec<String> = fs::read_to_string(conf)
         .unwrap_or_default()
@@ -64,13 +77,14 @@ pub fn conf_set(conf: &Path, key: &str, value: &str) -> Result<()> {
         .filter(|line| !line.starts_with(&prefix))
         .map(str::to_owned)
         .collect();
-    lines.push(format!("{key}={value}"));
+    lines.extend(value.map(|value| format!("{key}={value}")));
 
     if let Some(dir) = conf.parent() {
         fs::create_dir_all(dir)?;
     }
     let tmp = conf.with_extension("conf.tmp");
-    fs::write(&tmp, lines.join("\n") + "\n")?;
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    fs::write(&tmp, text)?;
     fs::rename(&tmp, conf).with_context(|| format!("writing {}", conf.display()))
 }
 
@@ -125,6 +139,21 @@ mod tests {
         assert_eq!(conf_get(&conf, "A").as_deref(), Some("2"));
         assert_eq!(conf_get(&conf, "AB").as_deref(), Some("x"));
         assert_eq!(fs::read_to_string(&conf).unwrap(), "AB=x\nA=2\n");
+    }
+
+    #[test]
+    fn remove_takes_the_key_out_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let conf = dir.path().join("lsu.conf");
+
+        conf_remove(&conf, "A").unwrap();
+        assert!(!conf.exists());
+        conf_set(&conf, "A", "1").unwrap();
+        conf_set(&conf, "B", "2").unwrap();
+        conf_remove(&conf, "A").unwrap();
+        assert_eq!(fs::read_to_string(&conf).unwrap(), "B=2\n");
+        conf_remove(&conf, "B").unwrap();
+        assert_eq!(fs::read_to_string(&conf).unwrap(), "");
     }
 
     #[test]

@@ -11,6 +11,8 @@ use std::fmt::{Display, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
+use anyhow::{bail, Result};
+
 pub use po::Catalogue;
 
 use crate::{layout, settings};
@@ -306,6 +308,61 @@ pub struct Language {
     pub name: String,
 }
 
+/// What the entry that names no language is called.
+pub fn system_default() -> &'static str {
+    // The first entry of the list of languages. It leaves the choice to the locale of the system.
+    tr!("value" => "System default")
+}
+
+/// The language setting of the user's lsu.conf, as a list to pick from.
+#[derive(Debug, Clone)]
+pub struct Picker {
+    conf: PathBuf,
+    languages: Vec<Language>,
+}
+
+impl Picker {
+    /// "System default", then each language by its name.
+    pub fn entries(&self) -> Vec<String> {
+        let names = self.languages.iter().map(|language| language.name.clone());
+        std::iter::once(system_default().to_owned())
+            .chain(names)
+            .collect()
+    }
+
+    /// The entry that is saved. A code that no language has counts as none,
+    /// as it does when the language is loaded.
+    pub fn current(&self) -> usize {
+        let saved = settings::conf_get(&self.conf, LANG_KEY).unwrap_or_default();
+        let known = |code: &String| self.languages.iter().position(|l| l.code == *code);
+        fallbacks(&saved)
+            .iter()
+            .find_map(known)
+            .map_or(0, |at| at + 1)
+    }
+
+    /// Saves the entry at `entry` for later runs of every program. Gives the
+    /// line that tells the user of `program`, or `None` when nothing changed.
+    pub fn pick(&self, entry: usize, program: &str) -> Result<Option<String>> {
+        if entry == self.current() || entry > self.languages.len() {
+            return Ok(None);
+        }
+        let language = entry.checked_sub(1).map(|at| &self.languages[at]);
+        let saved = match language {
+            Some(language) => settings::conf_set(&self.conf, LANG_KEY, &language.code),
+            None => settings::conf_remove(&self.conf, LANG_KEY),
+        };
+        if let Err(err) = saved {
+            let (path, err) = (self.conf.display(), err.root_cause());
+            bail!(tr!("Cannot write {path}: {err}", path, err));
+        }
+        let name = language.map_or(system_default(), |language| &language.name);
+        // Shown once a language was picked. {name} is the entry picked and {program} is lsu-tui or lsu-gui.
+        let line = tr!("status" => "Language set to {name}. The change takes effect when {program} is restarted.", name, program);
+        Ok(Some(line))
+    }
+}
+
 /// What [`Sources::load`] settled on.
 #[derive(Debug)]
 pub struct Loaded {
@@ -373,6 +430,14 @@ impl Sources<'_> {
         std::iter::once(english)
             .chain(others.filter(|language| language.code != "en"))
             .collect()
+    }
+
+    /// The setting of `conf` with the languages there are now.
+    pub fn picker(&self) -> Picker {
+        Picker {
+            conf: self.conf.clone(),
+            languages: self.languages(),
+        }
     }
 
     /// Picks the language: `LSU_LANG` in the environment, then in lsu.conf,
@@ -513,4 +578,9 @@ pub fn init() -> String {
 /// The languages built in or found in the override folder.
 pub fn languages() -> Vec<Language> {
     Sources::system().languages()
+}
+
+/// The language setting of the user, for a program to show and change.
+pub fn picker() -> Picker {
+    Sources::system().picker()
 }

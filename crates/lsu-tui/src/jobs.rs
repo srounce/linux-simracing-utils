@@ -8,11 +8,12 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use lsu_core::frontend::{Cancelled, Frontend, Level, Question};
+use lsu_core::i18n::Picker;
 use lsu_core::layout::{self, Kind};
 use lsu_core::plugins::{Plugins, Refresh, Row, Source};
 use lsu_core::{action, apps, hidraw, install, migrate, run, self_update, session, tr};
 
-use crate::app::{install_directory, not_found, not_installed, Action, Facts};
+use crate::app::{install_directory, language, not_found, not_installed, Action, Facts};
 use crate::handle::Quiet;
 use crate::term::lock;
 
@@ -30,6 +31,21 @@ pub struct Env {
     pub plugin_index: Option<PathBuf>,
     pub unattended: bool,
     pub debug: bool,
+    pub language: Picker,
+    /// A line a job leaves for the menu it closes its log to return to.
+    pub notice: Arc<Mutex<Option<String>>>,
+}
+
+/// A language setting kept under `dir`, with the languages found there.
+#[cfg(test)]
+pub fn picker_in(dir: &Path) -> Picker {
+    lsu_core::i18n::Sources {
+        env: &|_| None,
+        conf: dir.join("lsu.conf"),
+        embedded: &[],
+        override_dir: dir.join("po"),
+    }
+    .picker()
 }
 
 impl Env {
@@ -316,6 +332,19 @@ pub fn build(action: Action, env: Env) -> Job {
                 // With `check`, false only says that a newer release exists.
                 let ok = self_update::run(ui, check)?;
                 Ok(Some(ok || check))
+            }
+            Action::Language => {
+                let picker = &env.language;
+                let asked = ui.choose(language().into(), &picker.entries(), picker.current());
+                let Ok(entry) = asked else {
+                    return Ok(None);
+                };
+                let Some(line) = picker.pick(entry, "lsu-tui")? else {
+                    return Ok(None);
+                };
+                ui.message(Level::Success, &line);
+                *lock(&env.notice) = Some(line);
+                Ok(Some(true))
             }
         }
     })

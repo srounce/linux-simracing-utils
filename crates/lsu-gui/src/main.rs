@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use clap::Parser;
 use lsu_core::frontend::{is_cancel, Level, Question};
+use lsu_core::i18n::Picker;
 use lsu_core::plugins::Row;
 use lsu_core::stop::Stop;
 use lsu_core::tr;
@@ -88,6 +89,7 @@ struct App {
     /// The page a job was started from, to return to if it does nothing.
     back_to: i32,
     job: Job,
+    language: Picker,
 }
 
 thread_local! {
@@ -338,7 +340,8 @@ impl App {
         }
     }
 
-    fn run(&mut self, ui: &AppWindow, action: Action) {
+    /// Shows the Log page, emptied, for a job called `title`.
+    fn open_log(&mut self, ui: &AppWindow, title: &str) {
         self.back_to = ui.get_page();
         self.recent.clear();
         self.log.clear();
@@ -348,12 +351,34 @@ impl App {
         ui.set_summary(ModelRc::default());
         ui.set_progress_text("".into());
         ui.set_progress_known(false);
-        ui.set_job_title(action.title().into());
+        ui.set_job_title(title.into());
         ui.set_job_state(1);
         show_status(ui);
         ui.set_busy(true);
         ui.set_follow(true);
         ui.set_page(ACTIVITY_PAGE);
+    }
+
+    /// Saves the language picked in the list. A change is said at the foot
+    /// of the window, and a failure is shown as a failed job is.
+    fn pick_language(&mut self, ui: &AppWindow, index: i32) {
+        let (saved, shown) = picked_language(&self.language, index);
+        ui.set_language(shown);
+        match saved {
+            Ok(Some(line)) => {
+                ui.set_status(line.into());
+                ui.set_status_of_job(false);
+            }
+            Ok(None) => {}
+            Err(err) => {
+                self.open_log(ui, texts::language());
+                self.finished(ui, Finish::of(Ok(Err(err)), false), false);
+            }
+        }
+    }
+
+    fn run(&mut self, ui: &AppWindow, action: Action) {
+        self.open_log(ui, &action.title());
 
         let changes_plugins = action.changes_plugins();
         let (env, replies) = (self.env.clone(), self.replies.clone());
@@ -497,6 +522,17 @@ fn show_status(ui: &AppWindow) {
     ui.set_job_result(texts::job_result(state, stopping).into());
     let status = texts::status(state, stopping, &ui.get_job_title(), ui.get_has_lsu());
     ui.set_status(status.into());
+    ui.set_status_of_job(true);
+}
+
+/// Saves the entry at `index` of the language list. Gives the line to show,
+/// if the setting changed, and the entry that is saved now.
+fn picked_language(picker: &Picker, index: i32) -> (anyhow::Result<Option<String>>, i32) {
+    let saved = match usize::try_from(index) {
+        Ok(entry) => picker.pick(entry, "lsu-gui"),
+        Err(_) => Ok(None),
+    };
+    (saved, picker.current() as i32)
 }
 
 /// How a job ended, as what the window shows for it.
@@ -689,6 +725,7 @@ fn connect(ui: &AppWindow) {
             with_app(|app, ui| app.start(ui, action));
         }
     });
+    ui.on_language_picked(|index| with_app(|app, ui| app.pick_language(ui, index)));
     ui.on_stop(|| with_app(|app, ui| app.ask_to_stop(ui, false)));
 
     ui.on_answer_bool(|yes| with_app(|app, ui| app.answer(ui, Answer::Bool(yes))));
@@ -744,6 +781,10 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     ui.global::<Tr>().set_t(texts::texts());
     connect(&ui);
+    let language = lsu_core::i18n::picker();
+    let languages: Vec<SharedString> = language.entries().iter().map(Into::into).collect();
+    ui.set_languages(ModelRc::new(VecModel::from(languages)));
+    ui.set_language(language.current() as i32);
     let log_timer = slint::Timer::default();
     log_timer.start(
         slint::TimerMode::Repeated,
@@ -768,6 +809,7 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
             recent: Vec::new(),
             back_to: 0,
             job: Job::default(),
+            language,
         });
     });
     with_app(|app, ui| {
@@ -884,6 +926,56 @@ mod tests {
                 "app.slint sends {id}, which does nothing"
             );
         }
+    }
+
+    #[test]
+    fn the_language_list_shows_what_is_saved_and_saves_what_is_picked() {
+        let dir = tempfile::tempdir().unwrap();
+        let conf = dir.path().join("config/lsu.conf");
+        std::fs::create_dir(dir.path().join("po")).unwrap();
+        let named = "msgctxt \"language name\"\nmsgid \"English\"\nmsgstr \"Deutsch\"\n";
+        std::fs::write(dir.path().join("po/de.po"), named).unwrap();
+        let picker = lsu_core::i18n::Sources {
+            env: &|_| None,
+            conf: conf.clone(),
+            embedded: &[],
+            override_dir: dir.path().join("po"),
+        }
+        .picker();
+        assert_eq!(picker.entries(), ["System default", "English", "Deutsch"]);
+        assert_eq!(picker.current(), 0);
+
+        // The entry that is set already, and one the list does not have.
+        for index in [0, -1, 3] {
+            let (saved, shown) = picked_language(&picker, index);
+            assert_eq!((saved.unwrap(), shown), (None, 0));
+        }
+        assert!(!conf.exists());
+
+        let (saved, shown) = picked_language(&picker, 2);
+        assert_eq!(
+            saved.unwrap().unwrap(),
+            "Language set to Deutsch. The change takes effect when lsu-gui is restarted."
+        );
+        assert_eq!(shown, 2);
+        assert_eq!(std::fs::read_to_string(&conf).unwrap(), "LSU_LANG=de\n");
+
+        let (saved, shown) = picked_language(&picker, 0);
+        assert!(saved
+            .unwrap()
+            .unwrap()
+            .starts_with("Language set to System default."));
+        assert_eq!(shown, 0);
+        assert_eq!(std::fs::read_to_string(&conf).unwrap(), "");
+
+        // A setting that cannot be saved leaves the list where it was.
+        std::fs::remove_file(&conf).unwrap();
+        std::fs::create_dir(&conf).unwrap();
+        let (saved, shown) = picked_language(&picker, 1);
+        let finish = Finish::of(Ok(Err(saved.unwrap_err())), false);
+        assert_eq!(finish.state, 4);
+        assert!(finish.text.starts_with("Cannot write "), "{}", finish.text);
+        assert_eq!(shown, 0);
     }
 
     #[test]

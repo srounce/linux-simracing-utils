@@ -11,7 +11,7 @@ use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Frame, Terminal};
 
-use crate::app::{install_directory, App, Facts, Plugins, Screen};
+use crate::app::{install_directory, language, Action, App, Facts, Plugins, Screen};
 use crate::jobs::{self, Env};
 use crate::view::{Answer, Outcome, Prompt, State};
 
@@ -207,14 +207,44 @@ fn the_menus_show_no_text_that_is_not_translated() {
 
         open(&mut app, 3);
         assert_eq!(app.screen(), &Screen::Tools);
-        for _ in 0..11 {
+        for _ in 0..12 {
             assert_translated("tools", &shown(&app));
             app.key(press(KeyCode::Down));
         }
+        let last = shown(&app).join("\n");
+        assert!(last.contains("«Language...»"), "{last}");
+        assert!(
+            last.contains("«Set the language of lsu, lsu-tui and lsu-gui.»"),
+            "{last}"
+        );
 
         open(&mut app, 4);
         assert_eq!(app.screen(), &Screen::Details);
         assert_translated("details", &shown(&app));
+    });
+}
+
+#[test]
+fn the_language_list_and_what_it_says_are_translated() {
+    let dir = tempfile::tempdir().unwrap();
+    let picker = jobs::picker_in(dir.path());
+    pseudo::with(|| {
+        assert_eq!(Action::Language.title(), "«Language»");
+        // A language is listed under its own name in every language.
+        assert_eq!(picker.entries(), ["«System default»", "English"]);
+
+        let mut state = State::titled(&Action::Language.title());
+        state.set_prompt(Prompt::Choose {
+            title: language().to_owned(),
+            options: vec![picker.entries().swap_remove(0)],
+            cursor: 0,
+        });
+        assert_translated("the list", &rows(|frame| state.draw(frame)));
+
+        let mut app = App::new(facts(true));
+        open(&mut app, 3);
+        app.set_notice(&picker.pick(1, "lsu-tui").unwrap().unwrap());
+        assert_translated("the line", &rows(|frame| app.draw(frame)));
     });
 }
 
@@ -294,6 +324,8 @@ fn what_is_known_about_the_install_is_translated_and_its_variables_are_not() {
         plugin_index: None,
         unattended: false,
         debug: false,
+        language: jobs::picker_in(dir.path()),
+        notice: Arc::default(),
     };
     let english = jobs::facts(&env);
     assert_eq!(english.layout, "Portable");

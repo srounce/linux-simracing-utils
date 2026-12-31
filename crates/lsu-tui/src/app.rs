@@ -60,6 +60,8 @@ pub enum Action {
     SelfUpdate {
         check: bool,
     },
+    /// Which language the programs use, which is asked for.
+    Language,
 }
 
 impl Action {
@@ -94,13 +96,14 @@ impl Action {
             Action::Migrate => fixed(tr!("job title" => "Migrate to XDG directories")),
             Action::SelfUpdate { check: true } => fixed(tr!("job title" => "Check for updates")),
             Action::SelfUpdate { check: false } => fixed(tr!("job title" => "Update lsu")),
+            Action::Language => fixed(language()),
         }
     }
 
     fn needs_install(&self) -> bool {
         !matches!(
             self,
-            Action::Install | Action::Migrate | Action::SelfUpdate { .. }
+            Action::Install | Action::Migrate | Action::SelfUpdate { .. } | Action::Language
         )
     }
 
@@ -268,6 +271,12 @@ pub fn not_found() -> &'static str {
     tr!("value" => "not found")
 }
 
+/// The name of the setting that picks the language, and of its question.
+pub fn language() -> &'static str {
+    // The name of the setting whose values are the languages lsu can use.
+    tr!("field" => "Language")
+}
+
 fn tools() -> Vec<(Entry, Action)> {
     let tool = |label: &str, detail: &str, action: Action| (Entry::new(label, detail), action);
     vec![
@@ -326,6 +335,11 @@ fn tools() -> Vec<(Entry, Action)> {
             tr!("menu" => "Update lsu"),
             tr!("Update lsu, lsu-tui and lsu-gui to the latest release."),
             Action::SelfUpdate { check: false },
+        ),
+        tool(
+            tr!("menu" => "Language..."),
+            tr!("Set the language of lsu, lsu-tui and lsu-gui."),
+            Action::Language,
         ),
     ]
 }
@@ -1868,7 +1882,7 @@ mod tests {
         // A small terminal still draws, with the cursor's entry in view.
         press(&mut app, KeyCode::End);
         let rows = screen(&app, 30, 8);
-        assert!(find(&rows, &["▌ Update lsu"]).is_some(), "{rows:#?}");
+        assert!(find(&rows, &["▌ Language..."]).is_some(), "{rows:#?}");
         for (w, h) in [(1, 1), (3, 2), (10, 3), (200, 4)] {
             screen(&app, w, h);
         }

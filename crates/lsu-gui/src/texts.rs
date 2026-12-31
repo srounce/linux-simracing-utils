@@ -98,6 +98,9 @@ pub fn texts() -> Texts {
         check: tr!("button" => "Check").into(),
         update_lsu: tr!("menu" => "Update lsu").into(),
         update_lsu_detail: tr!("Update lsu, lsu-tui and lsu-gui to the latest release.").into(),
+        // Stands over the settings of the programs themselves.
+        interface: tr!("heading" => "Interface").into(),
+        language: language().into(),
 
         // Stands on the Log page where the title of a job would be.
         no_job: tr!("No job has run yet").into(),
@@ -112,6 +115,12 @@ pub fn texts() -> Texts {
         copy_log: tr!("button" => "Copy log").into(),
         show_log: tr!("button" => "Show log").into(),
     }
+}
+
+/// The name of the setting that picks the language.
+pub fn language() -> &'static str {
+    // The name of the setting whose values are the languages lsu can use.
+    tr!("field" => "Language")
 }
 
 /// The button that ends what is running.

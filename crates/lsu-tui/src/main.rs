@@ -170,7 +170,11 @@ impl Tui {
                 });
                 self.app.facts = jobs::facts(&self.env);
                 self.app.apps_changed();
-                if backed_out {
+                let notice = lock(&self.env.notice).take();
+                if let Some(notice) = &notice {
+                    self.app.set_notice(notice);
+                }
+                if backed_out || notice.is_some() {
                     self.app.close_log();
                 } else if changes_plugins {
                     self.app.plugins_changed();
@@ -268,6 +272,8 @@ fn main() -> ExitCode {
         plugin_index: args.plugin_index,
         unattended: flag("UNATTENDED"),
         debug: flag("DEBUG"),
+        language: lsu_core::i18n::picker(),
+        notice: Arc::default(),
     };
 
     let (mut screen, capture) = match term::start() {
@@ -329,6 +335,8 @@ mod tests {
             plugin_index: None,
             unattended: false,
             debug: false,
+            language: jobs::picker_in(dir.path()),
+            notice: Arc::default(),
         };
         let (done, finished) = mpsc::channel();
         let tui = Tui {
@@ -407,6 +415,112 @@ mod tests {
         assert!(!screen(&tui).contains("Stop the running job?"));
         typed(&mut tui, "q");
         assert_ne!(tui.app.screen(), &Screen::Log);
+    }
+
+    fn press(tui: &mut Tui, code: KeyCode) {
+        tui.key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    /// The rows of the menu that is up.
+    fn menu(tui: &Tui) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| tui.app.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let row = |y| (0..80).map(|x| buffer[(x, y)].symbol()).collect();
+        (0..24).map(row).collect()
+    }
+
+    /// Opens the language list from the Tools menu and waits for it.
+    fn ask_language(tui: &mut Tui) -> String {
+        press(tui, KeyCode::Enter);
+        assert_eq!(tui.app.screen(), &Screen::Log);
+        while !lock(&tui.shared.view).asking() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        screen(tui)
+    }
+
+    #[test]
+    fn the_language_is_picked_from_a_list_and_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let conf = dir.path().join("lsu.conf");
+        std::fs::create_dir(dir.path().join("po")).unwrap();
+        let named = "msgctxt \"language name\"\nmsgid \"English\"\nmsgstr \"Deutsch\"\n";
+        std::fs::write(dir.path().join("po/de.po"), named).unwrap();
+        let (mut tui, finished) = tui(&dir);
+
+        typed(&mut tui, "jjj");
+        press(&mut tui, KeyCode::Enter);
+        assert_eq!(tui.app.screen(), &Screen::Tools);
+        let rows = menu(&tui);
+        let at = |label: &str| rows.iter().rposition(|row| row.contains(label));
+        let entry = |row: &String| row.starts_with("    ") && !row.trim().is_empty();
+        let last = rows.iter().rposition(entry).unwrap();
+        assert_eq!(at("  Language..."), Some(last), "{rows:#?}");
+        assert!(at("  Update lsu") < at("  Language..."), "{rows:#?}");
+
+        press(&mut tui, KeyCode::End);
+        let rows = menu(&tui).join("\n");
+        assert!(rows.contains("▌ Language..."), "{rows}");
+        assert!(
+            rows.contains("Set the language of lsu, lsu-tui and lsu-gui."),
+            "{rows}"
+        );
+
+        // The list starts at what is saved, which is nothing yet.
+        let asked = ask_language(&mut tui);
+        let at = |text: &str| {
+            asked
+                .find(text)
+                .unwrap_or_else(|| panic!("{text}: {asked}"))
+        };
+        assert!(at("Language") < at("System default"));
+        assert!(at("System default") < at("English") && at("English") < at("Deutsch"));
+        press(&mut tui, KeyCode::Enter);
+        tui.finished(finished.recv_timeout(Duration::from_secs(10)).unwrap());
+        assert_eq!(tui.app.screen(), &Screen::Tools);
+        assert!(!conf.exists());
+        assert!(!menu(&tui).join("\n").contains("Language set"));
+
+        ask_language(&mut tui);
+        press(&mut tui, KeyCode::Down);
+        press(&mut tui, KeyCode::Down);
+        press(&mut tui, KeyCode::Enter);
+        tui.finished(finished.recv_timeout(Duration::from_secs(10)).unwrap());
+        assert_eq!(std::fs::read_to_string(&conf).unwrap(), "LSU_LANG=de\n");
+        assert_eq!(tui.app.screen(), &Screen::Tools);
+        let rows = menu(&tui).join("\n");
+        let line = "! Language set to Deutsch. The change takes effect when lsu-tui is ";
+        assert!(
+            rows.contains(line) && rows.contains("  restarted. "),
+            "{rows}"
+        );
+
+        // The saved language is under the cursor, and esc leaves it saved.
+        let asked = ask_language(&mut tui);
+        assert!(asked.contains("▌ 3) Deutsch"), "{asked}");
+        press(&mut tui, KeyCode::Esc);
+        tui.finished(finished.recv_timeout(Duration::from_secs(10)).unwrap());
+        assert_eq!(tui.app.screen(), &Screen::Tools);
+        assert_eq!(std::fs::read_to_string(&conf).unwrap(), "LSU_LANG=de\n");
+        assert!(!menu(&tui).join("\n").contains("Language set"));
+    }
+
+    #[test]
+    fn a_language_that_cannot_be_saved_is_an_error_in_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut tui, finished) = tui(&dir);
+        // A directory stands where lsu.conf would be written.
+        std::fs::create_dir(dir.path().join("lsu.conf")).unwrap();
+        typed(&mut tui, "jjj");
+        press(&mut tui, KeyCode::Enter);
+        press(&mut tui, KeyCode::End);
+        ask_language(&mut tui);
+        press(&mut tui, KeyCode::Down);
+        press(&mut tui, KeyCode::Enter);
+        let ended = end(&mut tui, &finished);
+        assert!(ended.contains("Cannot write "), "{ended}");
+        assert_eq!(tui.app.screen(), &Screen::Log);
     }
 
     #[test]

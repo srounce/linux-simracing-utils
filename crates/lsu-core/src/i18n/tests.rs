@@ -629,3 +629,105 @@ fn the_languages_built_in_can_be_read() {
         assert_ne!(*code, "lsu");
     }
 }
+
+#[test]
+fn the_picker_lists_the_default_then_each_language() {
+    let case = Case::new(&[]).file("ww", "");
+    let picker = case.with(|sources| sources.picker());
+    assert_eq!(
+        picker.entries(),
+        ["System default", "English", "ww", "Xxish", "xx_YY"]
+    );
+    assert_eq!(picker.current(), 0);
+    assert_eq!(pseudo::with(|| picker.entries())[0], "«System default»");
+}
+
+#[test]
+fn the_picker_starts_at_the_saved_language() {
+    let current = |saved: &str| {
+        let case = Case::new(&[]).conf(saved);
+        case.with(|sources| sources.picker()).current()
+    };
+    assert_eq!(current("en"), 1);
+    assert_eq!(current("xx"), 2);
+    assert_eq!(current("xx_YY"), 3);
+    // As when the language is loaded, a region falls back to its language.
+    assert_eq!(current("xx_ZZ.UTF-8"), 2);
+    // A code with no language is passed over, which leaves the system's.
+    assert_eq!(current("qq"), 0);
+    assert_eq!(current(""), 0);
+
+    // The environment does not change what is saved.
+    let case = Case::new(&[(LANG_KEY, "xx")]);
+    assert_eq!(case.with(|sources| sources.picker()).current(), 0);
+}
+
+#[test]
+fn picking_saves_the_code_and_the_default_removes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let conf = dir.path().join("config/lsu/lsu.conf");
+    let picker = Sources {
+        env: &|_| None,
+        conf: conf.clone(),
+        embedded: &[("xx", XX)],
+        override_dir: dir.path().join("po"),
+    }
+    .picker();
+
+    // Nothing is written for the entry that is set already.
+    assert_eq!(picker.pick(0, "lsu-tui").unwrap(), None);
+    assert!(!conf.exists());
+
+    // The file and its directory are made.
+    let line = picker.pick(2, "lsu-tui").unwrap().unwrap();
+    assert_eq!(
+        line,
+        "Language set to Xxish. The change takes effect when lsu-tui is restarted."
+    );
+    assert_eq!(fs::read_to_string(&conf).unwrap(), "LSU_LANG=xx\n");
+    assert_eq!(picker.current(), 2);
+    let written = fs::metadata(&conf).unwrap().modified().unwrap();
+    assert_eq!(picker.pick(2, "lsu-tui").unwrap(), None);
+    assert_eq!(fs::metadata(&conf).unwrap().modified().unwrap(), written);
+    // An entry the list does not have.
+    assert_eq!(picker.pick(3, "lsu-tui").unwrap(), None);
+
+    conf_set(&conf, "LSU_WINE_CHANNEL", "release").unwrap();
+    assert!(picker.pick(1, "lsu-gui").unwrap().is_some());
+    assert_eq!(conf_get(&conf, LANG_KEY).as_deref(), Some("en"));
+    let line = pseudo::with(|| picker.pick(0, "lsu-gui")).unwrap().unwrap();
+    assert_eq!(
+        line,
+        "«Language set to «System default». The change takes effect when lsu-gui is restarted.»"
+    );
+    assert_eq!(
+        fs::read_to_string(&conf).unwrap(),
+        "LSU_WINE_CHANNEL=release\n"
+    );
+    assert_eq!(picker.current(), 0);
+
+    // A code that no language has is replaced.
+    conf_set(&conf, LANG_KEY, "qq").unwrap();
+    assert_eq!(picker.pick(0, "lsu-tui").unwrap(), None);
+    assert!(picker.pick(1, "lsu-tui").unwrap().is_some());
+    assert_eq!(conf_get(&conf, LANG_KEY).as_deref(), Some("en"));
+}
+
+#[test]
+fn a_setting_that_cannot_be_saved_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    // A file stands where the directory of lsu.conf would be.
+    fs::write(dir.path().join("config"), "").unwrap();
+    let conf = dir.path().join("config/lsu.conf");
+    let picker = Sources {
+        env: &|_| None,
+        conf: conf.clone(),
+        embedded: &[],
+        override_dir: dir.path().join("po"),
+    }
+    .picker();
+    let err = picker.pick(1, "lsu-tui").unwrap_err().to_string();
+    let start = format!("Cannot write {}: ", conf.display());
+    assert!(err.starts_with(&start), "{err}");
+    assert_eq!(picker.current(), 0);
+}

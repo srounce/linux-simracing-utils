@@ -166,6 +166,7 @@ An install made by the old `install.sh` is a portable install in `~/linux-simrac
 | `LSU_WINECARTE_PRERELEASE=1` | Use the latest Winecarte release, prereleases included, for this run |
 | `LSU_REPO`, `LSU_BRANCH` | Repository and branch of the plugin list and releases. Default `srounce/linux-simracing-utils`, `master` |
 | `LSU_PLUGIN_INDEX` | Same as `--plugin-index`: read the plugin list from a local file |
+| `LSU_LANG` | Language code such as `de` or `en`. Default: the system locale. `lsu-tui` and `lsu-gui` save it from their Tools page |
 
 The `LSU_WINE_*` settings are saved in `lsu.conf` and apply to later runs.
 

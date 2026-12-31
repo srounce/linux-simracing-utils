@@ -121,6 +121,22 @@ msgctxt "language name"
 msgid "English"
 msgstr ""
 
+#. The first entry of the list of languages. It leaves the choice to the locale of the system.
+#: crates/lsu-core/src/i18n/mod.rs
+msgctxt "value"
+msgid "System default"
+msgstr ""
+
+#: crates/lsu-core/src/i18n/mod.rs
+msgid "Cannot write {path}: {err}"
+msgstr ""
+
+#. Shown once a language was picked. {name} is the entry picked and {program} is lsu-tui or lsu-gui.
+#: crates/lsu-core/src/i18n/mod.rs
+msgctxt "status"
+msgid "Language set to {name}. The change takes effect when {program} is restarted."
+msgstr ""
+
 #: crates/lsu-core/src/install.rs
 msgid "\n"
 "Winecarte is injected automatically. winecarte-run is no longer needed in launch options.\n"
@@ -1099,6 +1115,12 @@ msgctxt "value"
 msgid "not found"
 msgstr ""
 
+#. The name of the setting whose values are the languages lsu can use.
+#: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
+msgctxt "field"
+msgid "Language"
+msgstr ""
+
 #. An entry of a menu. One that ends in "..." asks a question first.
 #: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
 msgctxt "menu"
@@ -1197,6 +1219,15 @@ msgstr ""
 
 #: crates/lsu-tui/src/app.rs crates/lsu-gui/src/texts.rs
 msgid "Update lsu, lsu-tui and lsu-gui to the latest release."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgctxt "menu"
+msgid "Language..."
+msgstr ""
+
+#: crates/lsu-tui/src/app.rs
+msgid "Set the language of lsu, lsu-tui and lsu-gui."
 msgstr ""
 
 #: crates/lsu-tui/src/app.rs
@@ -2115,6 +2146,12 @@ msgstr ""
 #: crates/lsu-gui/src/texts.rs
 msgctxt "button"
 msgid "Check"
+msgstr ""
+
+#. Stands over the settings of the programs themselves.
+#: crates/lsu-gui/src/texts.rs
+msgctxt "heading"
+msgid "Interface"
 msgstr ""
 
 #. Stands on the Log page where the title of a job would be.
