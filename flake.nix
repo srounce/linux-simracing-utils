@@ -150,7 +150,6 @@
           clippy
           rustfmt
           rust-analyzer
-          xtr
         ];
       };
 

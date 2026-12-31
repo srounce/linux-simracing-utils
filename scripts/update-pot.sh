@@ -5,8 +5,13 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-if ! command -v xtr >/dev/null; then
-  echo "xtr was not found. Run this inside \`nix develop\`." >&2
+# The flake builds xtr, which takes about a minute the first time.
+if command -v xtr >/dev/null; then
+  xtr=(xtr)
+elif command -v nix >/dev/null; then
+  xtr=(nix run .#xtr --)
+else
+  echo "Neither xtr nor nix was found. Install nix, or xtr with \`cargo install xtr\`." >&2
   exit 1
 fi
 
@@ -14,7 +19,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # Locations carry no line numbers, so the file changes only when a msgid does.
-xtr --keywords tr --omit-header --add-location file --output "$work/messages" \
+"${xtr[@]}" --keywords tr --omit-header --add-location file --output "$work/messages" \
   crates/lsu-core/src/lib.rs \
   crates/lsu/src/main.rs \
   crates/lsu-tui/src/main.rs \
