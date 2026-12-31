@@ -819,6 +819,7 @@ fn show_test_dialog() {
 }
 
 fn main() -> ExitCode {
+    lsu_core::i18n::init();
     let args = Args::parse();
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,

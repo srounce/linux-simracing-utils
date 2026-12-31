@@ -289,6 +289,7 @@ fn flag(name: &str) -> bool {
 }
 
 fn main() -> ExitCode {
+    lsu_core::i18n::init();
     let args = Args::parse();
     let frontend = cli::Cli::new();
     let ui: &dyn Frontend = &frontend;

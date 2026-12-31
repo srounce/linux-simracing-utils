@@ -9,6 +9,7 @@ pub mod cabextract;
 pub mod context;
 pub mod frontend;
 pub mod hidraw;
+pub mod i18n;
 pub mod install;
 pub mod launchers;
 pub mod layout;

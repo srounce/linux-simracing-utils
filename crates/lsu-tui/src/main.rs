@@ -254,6 +254,7 @@ impl Tui {
 }
 
 fn main() -> ExitCode {
+    lsu_core::i18n::init();
     let args = Args::parse();
     theme::init();
     let flag = |name: &str| std::env::var(name).is_ok_and(|v| v == "1");

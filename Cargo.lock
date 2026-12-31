@@ -2756,6 +2756,7 @@ dependencies = [
  "tar",
  "tempfile",
  "toml 0.8.23",
+ "unicode-width",
  "ureq",
  "xz2",
  "zip",

@@ -17,7 +17,7 @@
           pname = "lsu";
           version = (lib.importTOML ./Cargo.toml).workspace.package.version;
 
-          # plugins/ is read by the tests.
+          # plugins/ is read by the tests, and po/ is built into lsu-core.
           src = lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.unions [
@@ -25,6 +25,7 @@
               ./Cargo.lock
               ./crates
               ./plugins
+              (lib.fileset.maybeMissing ./po)
             ];
           };
 
