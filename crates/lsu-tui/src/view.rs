@@ -5,6 +5,7 @@
 use std::collections::VecDeque;
 
 use lsu_core::frontend::{Level, SelectItem, SummaryRow};
+use lsu_core::{text, tr};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::text::{Line, Span};
@@ -12,22 +13,22 @@ use ratatui::widgets::{Cell, Clear, Paragraph, Row, Table};
 use ratatui::Frame;
 use unicode_width::UnicodeWidthChar;
 
-use crate::theme::{self, Role, Status};
+use crate::theme::{self, key, Hint, Role, Status};
 
 /// Older lines are dropped past this, so a long run cannot grow without end.
 const LOG_LIMIT: usize = 10_000;
 
-const CONFIRM_HINTS: [(&str, &str); 6] = [
-    ("pgup/pgdn", "scroll"),
-    ("←/→", "switch"),
-    ("y", "yes"),
-    ("n", "no"),
-    ("enter", "accept"),
-    ("esc", "cancel"),
-];
-
-const STOP_QUESTION: &str = "Stop the running job?";
-const STOP_DETAIL: &str = "Changes already made will not be undone.";
+fn confirm_hints() -> Vec<Hint> {
+    vec![
+        (key::page(), tr!("key hint" => "scroll")),
+        // A key hint says what a key does, in a word or two, beside the key.
+        (key::left_right(), tr!("key hint" => "switch")),
+        (text::yes_letter().to_owned(), tr!("key hint" => "yes")),
+        (text::no_letter().to_owned(), tr!("key hint" => "no")),
+        (key::enter(), tr!("key hint" => "accept")),
+        (key::esc(), tr!("key hint" => "cancel")),
+    ]
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogLine {
@@ -215,11 +216,34 @@ pub(crate) fn window_start(cursor: usize, len: usize, height: usize) -> usize {
     }
 }
 
+/// What a letter answers at a yes or no question. Case is ignored, and y and
+/// n always count beside the letters of the language.
+fn letter_answer(c: char) -> Option<bool> {
+    let is = |letter: &str| {
+        let first = letter.chars().next();
+        first.is_some_and(|first| first.to_lowercase().eq(c.to_lowercase()))
+    };
+    if is("y") {
+        Some(true)
+    } else if is("n") {
+        Some(false)
+    } else if is(text::yes_letter()) {
+        Some(true)
+    } else if is(text::no_letter()) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// A key at a yes or no question: the answer, once it gives one.
 fn confirm_key(choice: &mut bool, code: KeyCode) -> Option<bool> {
+    if let KeyCode::Char(c) = code {
+        if let Some(answer) = letter_answer(c) {
+            return Some(answer);
+        }
+    }
     match code {
-        KeyCode::Char('y' | 'Y') => Some(true),
-        KeyCode::Char('n' | 'N') => Some(false),
         KeyCode::Enter => Some(*choice),
         KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::Char('h' | 'l') => {
             *choice = !*choice;
@@ -452,42 +476,47 @@ impl State {
         answer.map(Outcome::Answer)
     }
 
-    fn hints(&self) -> Vec<(&'static str, &'static str)> {
+    fn hints(&self) -> Vec<Hint> {
         if self.stopping.is_some() {
-            return CONFIRM_HINTS.to_vec();
+            return confirm_hints();
         }
+        let letter = str::to_owned;
         match &self.prompt {
             None => vec![
-                ("pgup/pgdn", "scroll"),
-                ("end", "follow"),
-                ("s", "stop"),
-                ("ctrl+c", "stop and quit"),
+                (key::page(), tr!("key hint" => "scroll")),
+                // Go back to showing new lines of the log as they arrive.
+                (key::end(), tr!("key hint" => "follow")),
+                (letter("s"), tr!("key hint" => "stop")),
+                (key::ctrl('c'), tr!("key hint" => "stop and quit")),
             ],
-            Some(Prompt::Confirm { .. }) => CONFIRM_HINTS.to_vec(),
+            Some(Prompt::Confirm { .. }) => confirm_hints(),
             Some(Prompt::Choose { .. }) => vec![
-                ("pgup/pgdn", "scroll"),
-                ("↑/↓", "move"),
-                ("enter", "accept"),
-                ("esc", "cancel"),
+                (key::page(), tr!("key hint" => "scroll")),
+                (key::up_down(), tr!("key hint" => "move")),
+                (key::enter(), tr!("key hint" => "accept")),
+                (key::esc(), tr!("key hint" => "cancel")),
             ],
             Some(Prompt::Input { .. }) => vec![
-                ("pgup/pgdn", "scroll"),
-                ("ctrl+u", "clear"),
-                ("enter", "accept"),
-                ("esc", "cancel"),
+                (key::page(), tr!("key hint" => "scroll")),
+                // Empty the text typed so far.
+                (key::ctrl('u'), tr!("key hint" => "clear")),
+                (key::enter(), tr!("key hint" => "accept")),
+                (key::esc(), tr!("key hint" => "cancel")),
             ],
             Some(Prompt::Select { .. }) => vec![
-                ("a", "all"),
-                ("n", "none"),
-                ("↑/↓", "move"),
-                ("space", "toggle"),
-                ("enter", "accept"),
-                ("esc", "cancel"),
+                // Select every item of the list.
+                (letter("a"), tr!("key hint" => "all")),
+                // Select no item of the list.
+                (letter("n"), tr!("key hint" => "none")),
+                (key::up_down(), tr!("key hint" => "move")),
+                (key::space(), tr!("key hint" => "toggle")),
+                (key::enter(), tr!("key hint" => "accept")),
+                (key::esc(), tr!("key hint" => "cancel")),
             ],
             Some(Prompt::Finished) => vec![
-                ("pgup/pgdn", "scroll"),
-                ("↑/↓", "scroll"),
-                ("enter/q", "back"),
+                (key::page(), tr!("key hint" => "scroll")),
+                (key::up_down(), tr!("key hint" => "scroll")),
+                (format!("{}/q", key::enter()), tr!("key hint" => "back")),
             ],
         }
     }
@@ -544,7 +573,7 @@ impl State {
     }
 
     fn summary_name_width(&self) -> u16 {
-        let widest = self.summary.iter().map(|row| row.name.chars().count());
+        let widest = self.summary.iter().map(|row| theme::width(&row.name));
         widest.max().unwrap_or(0) as u16
     }
 
@@ -580,7 +609,7 @@ impl State {
         });
         let table = Table::new(rows, [Constraint::Length(name_width), Constraint::Fill(1)])
             .column_spacing(2)
-            .block(theme::panel("Summary"));
+            .block(theme::panel(tr!("heading" => "Summary")));
         frame.render_widget(table, area);
     }
 
@@ -597,22 +626,25 @@ impl State {
             (Some(Prompt::Finished), _) => match self.result {
                 Some(true) => Line::from(vec![
                     Span::styled(theme::TICK, theme::bold(Role::Success)),
-                    Span::styled(" Done.", theme::fg(Role::Success)),
+                    Span::styled(format!(" {}", tr!("Done.")), theme::fg(Role::Success)),
                 ]),
                 Some(false) => Line::from(vec![
                     Span::styled(theme::CROSS, theme::fg(Role::Error)),
-                    Span::styled(" Finished with errors.", theme::fg(Role::Error)),
+                    Span::styled(
+                        format!(" {}", tr!("Finished with errors.")),
+                        theme::fg(Role::Error),
+                    ),
                 ]),
-                None if self.stopped => quiet(theme::status(Status::Off), "Stopped."),
-                None => quiet(theme::status(Status::Off), "Finished."),
+                None if self.stopped => quiet(theme::status(Status::Off), tr!("Stopped.")),
+                None => quiet(theme::status(Status::Off), tr!("Finished.")),
             },
             (Some(_), _) => quiet(
                 Span::styled("?", theme::bold(Role::Hot)),
-                "Waiting for input.",
+                tr!("Waiting for input."),
             ),
             (None, None) => quiet(
                 Span::styled(theme::spinner(), theme::fg(Role::Accent)),
-                "Working...",
+                tr!("Working..."),
             ),
             (None, Some(progress)) => {
                 let (count, ratio) = match (progress.current, progress.total) {
@@ -620,7 +652,8 @@ impl State {
                         format!("{current}/{total}"),
                         Some(current as f64 / total as f64),
                     ),
-                    (Some(current), _) => (format!("step {current}"), None),
+                    // How far a job is when the number of steps is not known.
+                    (Some(current), _) => (tr!("status" => "step {current}", current), None),
                     _ => (String::new(), None),
                 };
                 let bar = if ratio.is_some() {
@@ -685,11 +718,12 @@ impl State {
                     text(&mut lines, detail, Role::Muted);
                 }
                 lines.push(Line::default());
-                let mut buttons = theme::pill("Yes", *yes);
+                let mut buttons = theme::pill(tr!("button" => "Yes"), *yes);
                 buttons.push(Span::raw("   "));
-                buttons.extend(theme::pill("No", !*yes));
+                buttons.extend(theme::pill(tr!("button" => "No"), !*yes));
                 lines.push(Line::from(buttons));
-                "Question"
+                // The title of the dialog that asks a yes or no question.
+                tr!("dialog title" => "Question")
             }
             Prompt::Choose {
                 title,
@@ -710,7 +744,8 @@ impl State {
                         Span::styled(theme::ellipsis(&clean(option), room), picked(i == *cursor)),
                     ]));
                 }
-                "Choose"
+                // The title of the dialog that asks for one of several options.
+                tr!("dialog title" => "Choose")
             }
             Prompt::Input {
                 prompt,
@@ -719,7 +754,9 @@ impl State {
             } => {
                 text(&mut lines, prompt, Role::Text);
                 if !default.is_empty() {
-                    text(&mut lines, &format!("Default: {default}"), Role::Muted);
+                    // The value used when the user types nothing.
+                    let default = tr!("Default: {default}", default);
+                    text(&mut lines, &default, Role::Muted);
                 }
                 lines.push(Line::default());
                 // The end of a long value stays in view.
@@ -733,7 +770,8 @@ impl State {
                     Span::styled("> ", theme::bold(Role::Hot)),
                     Span::styled(shown, theme::fg(Role::Text)),
                 ]));
-                "Input"
+                // The title of the dialog that asks for text to be typed.
+                tr!("dialog title" => "Input")
             }
             Prompt::Select {
                 title,
@@ -744,7 +782,8 @@ impl State {
             } => {
                 text(&mut lines, title, Role::Text);
                 lines.push(Line::default());
-                let label_width = items.iter().map(|i| i.label.chars().count()).max();
+                let labels: Vec<String> = items.iter().map(|i| clean(&i.label)).collect();
+                let label_width = labels.iter().map(|label| theme::width(label)).max();
                 let label_width = label_width.unwrap_or(0);
                 let description = items
                     .get(*cursor)
@@ -756,7 +795,7 @@ impl State {
                 let start = window_start(*cursor, items.len(), height);
                 for (i, item) in items.iter().enumerate().skip(start).take(height) {
                     let checked = selected.get(i) == Some(&true);
-                    let label = format!("{:<label_width$}", clean(&item.label));
+                    let label = text::pad(&labels[i], label_width);
                     let room = inner.saturating_sub(6 + label_width + 2);
                     lines.push(Line::from(vec![
                         theme::cursor(i == *cursor),
@@ -779,7 +818,8 @@ impl State {
                 for row in description {
                     lines.push(Line::styled(row, theme::fg(Role::Muted)));
                 }
-                "Select"
+                // The title of the dialog that asks for any number of items of a list.
+                tr!("dialog title" => "Select")
             }
             Prompt::Finished => return,
         };
@@ -825,7 +865,7 @@ impl State {
             .map(|part| (*part).to_owned())
             .collect();
         let crumbs = if crumbs.is_empty() {
-            vec!["Log".to_owned()]
+            vec![tr!("heading" => "Log").to_owned()]
         } else {
             crumbs
         };
@@ -840,13 +880,17 @@ impl State {
         }
         self.draw_status(frame, status.inner(margin));
 
-        let lead = (self.scroll > 0).then(|| Span::styled("scrolled  ", theme::bold(Role::Warn)));
+        let lead = (self.scroll > 0).then(|| {
+            // Shown while the log is scrolled back and no longer follows new lines.
+            let scrolled = tr!("status" => "scrolled");
+            Span::styled(format!("{scrolled}  "), theme::bold(Role::Warn))
+        });
         theme::footer(frame, footer, lead, &self.hints(), 2);
 
         if let Some(yes) = self.stopping {
             let prompt = Prompt::Confirm {
-                question: STOP_QUESTION.to_owned(),
-                detail: STOP_DETAIL.to_owned(),
+                question: tr!("Stop the running job?").to_owned(),
+                detail: tr!("Changes already made will not be undone.").to_owned(),
                 yes,
             };
             self.draw_prompt(frame, log, &prompt);
@@ -1009,7 +1053,7 @@ mod tests {
         let rows = screen(&mut state, 60, 6);
         assert!(rows[0].contains("lsu-tui ▚") && rows[0].ends_with("┄ SimHub"));
         assert!(!rows.iter().any(|row| row.contains("downloading")));
-        assert!(rows[4].contains("Working..."));
+        assert!(rows[4].contains(tr!("Working...")));
 
         state.set_progress("unpacking", Some(2), None);
         let rows = screen(&mut state, 60, 6);

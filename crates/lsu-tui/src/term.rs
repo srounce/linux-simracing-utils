@@ -10,6 +10,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
+use lsu_core::tr;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::cursor::Show;
 use ratatui::crossterm::execute;
@@ -219,8 +220,9 @@ pub fn draw(screen: &mut Screen, frame: impl FnOnce(&mut ratatui::Frame)) -> io:
 /// terminal would have done.
 pub fn die(signal: libc::c_int, whole_group: bool) -> ! {
     restore();
+    let interrupted = tr!("Interrupted.");
     // The terminal may be gone, and a failed write must not stop the exit.
-    let _ = writeln!(io::stderr(), "Interrupted.");
+    let _ = writeln!(io::stderr(), "{interrupted}");
     // The programs of a running action are in process groups of their own,
     // which a signal from the terminal does not reach.
     if signal != libc::SIGTERM {

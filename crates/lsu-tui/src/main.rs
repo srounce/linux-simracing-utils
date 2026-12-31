@@ -7,6 +7,8 @@ mod handle;
 mod jobs;
 mod term;
 mod theme;
+#[cfg(test)]
+mod translated;
 mod view;
 
 use std::io;
@@ -23,6 +25,7 @@ use anyhow::Result;
 use clap::Parser;
 use lsu_core::frontend::{is_cancel, Level};
 use lsu_core::plugins::Row;
+use lsu_core::tr;
 use ratatui::crossterm::event::{self, Event, KeyEvent, KeyEventKind};
 
 use crate::app::{Action, App, Plugins, Request, Screen};
@@ -79,7 +82,8 @@ struct Tui {
 impl Tui {
     fn start(&mut self, action: Action) {
         if self.app.plugins == Plugins::Loading {
-            self.app.set_notice("The plugin list is still loading.");
+            self.app
+                .set_notice(tr!("The plugin list is still loading."));
             return;
         }
         let (title, changes_plugins) = (action.title(), action.changes_plugins());
@@ -139,16 +143,17 @@ impl Tui {
                         _ => false,
                     };
                 let backed_out = !stopped && matches!(result, Ok(Ok(None)));
+                let said = |level, text: &str| (level, text.to_owned());
                 let (level, text) = match result {
-                    _ if stopped => (Level::Info, "Stopped.".to_owned()),
-                    Ok(Ok(Some(true))) => (Level::Success, "Done.".to_owned()),
+                    _ if stopped => said(Level::Info, tr!("Stopped.")),
+                    Ok(Ok(Some(true))) => said(Level::Success, tr!("Done.")),
                     Ok(Ok(Some(false))) => {
-                        (Level::Warn, "Finished with errors. See above.".to_owned())
+                        said(Level::Warn, tr!("Finished with errors. See above."))
                     }
-                    Ok(Ok(None)) => (Level::Info, "No changes made.".to_owned()),
-                    Ok(Err(err)) if is_cancel(&err) => (Level::Info, "Cancelled.".to_owned()),
+                    Ok(Ok(None)) => said(Level::Info, tr!("No changes made.")),
+                    Ok(Err(err)) if is_cancel(&err) => said(Level::Info, tr!("Cancelled.")),
                     Ok(Err(err)) => (Level::Error, format!("{err:#}")),
-                    Err(_) => (Level::Error, "Job crashed. See above.".to_owned()),
+                    Err(_) => said(Level::Error, tr!("Job crashed. See above.")),
                 };
                 let worked = match level {
                     Level::Success => Some(true),
@@ -268,7 +273,13 @@ fn main() -> ExitCode {
     let (mut screen, capture) = match term::start() {
         Ok(started) => started,
         Err(err) => {
-            eprintln!("lsu-tui requires an interactive terminal: {err}. Use lsu in scripts.");
+            eprintln!(
+                "{}",
+                tr!(
+                    "lsu-tui requires an interactive terminal: {err}. Use lsu in scripts.",
+                    err
+                )
+            );
             return ExitCode::FAILURE;
         }
     };

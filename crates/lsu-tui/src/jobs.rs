@@ -10,9 +10,9 @@ use anyhow::Result;
 use lsu_core::frontend::{Cancelled, Frontend, Level, Question};
 use lsu_core::layout::{self, Kind};
 use lsu_core::plugins::{Plugins, Refresh, Row, Source};
-use lsu_core::{action, apps, hidraw, install, migrate, run, self_update, session};
+use lsu_core::{action, apps, hidraw, install, migrate, run, self_update, session, tr};
 
-use crate::app::{Action, Facts};
+use crate::app::{install_directory, not_found, not_installed, Action, Facts};
 use crate::handle::Quiet;
 use crate::term::lock;
 
@@ -79,6 +79,12 @@ pub fn words(text: &str) -> Vec<String> {
     words
 }
 
+/// The first option of a list that can be backed out of.
+fn cancel_option() -> String {
+    // The option that backs out of a question without doing anything.
+    tr!("option" => "Cancel").to_owned()
+}
+
 /// An answer the user typed, or `None` when they left it empty or cancelled.
 fn typed(ui: &dyn Frontend, prompt: &str) -> Option<String> {
     ui.input(prompt.into(), "")
@@ -104,15 +110,16 @@ fn install(env: &Env, ui: &dyn Frontend) -> Result<Option<bool>> {
 fn add_source(env: &Env, ui: &dyn Frontend) -> Result<Option<bool>> {
     let Some(source) = typed(
         ui,
-        "Plugin source: git URL (optionally with #branch or #tag), URL or path of a .tar.gz, .tar.xz or .zip archive, or path of a directory",
+        tr!("Plugin source: git URL (optionally with #branch or #tag), URL or path of a .tar.gz, .tar.xz or .zip archive, or path of a directory"),
     ) else {
         return Ok(None);
     };
     let folder = source.strip_prefix("file://").unwrap_or(&source);
     let link = if Path::new(folder).is_dir() {
         let asked = ui.confirm(
-            Question::new("Symlink the directory instead of copying?")
-                .detail("Changes to a symlinked directory take effect without an update."),
+            Question::new(tr!("Symlink the directory instead of copying?")).detail(tr!(
+                "Changes to a symlinked directory take effect without an update."
+            )),
             false,
         );
         let Ok(link) = asked else {
@@ -132,11 +139,13 @@ fn add_source(env: &Env, ui: &dyn Frontend) -> Result<Option<bool>> {
 
 fn remove(env: &Env, ui: &dyn Frontend, name: String, label: &str) -> Result<Option<bool>> {
     let options = [
-        "Cancel".to_owned(),
-        "Remove".to_owned(),
-        "Force remove".to_owned(),
+        cancel_option(),
+        // An option is one of the answers listed under a question.
+        tr!("option" => "Remove").to_owned(),
+        // Remove the plugin even if its remove step fails.
+        tr!("option" => "Force remove").to_owned(),
     ];
-    let question = format!("Remove {label}?");
+    let question = tr!("Remove {label}?", label);
     let force = match ui.choose(Question::new(&question), &options, 0) {
         Ok(1) => false,
         Ok(2) => true,
@@ -156,7 +165,7 @@ fn start_wine(env: &Env, ui: &dyn Frontend, args: &[String]) -> Result<Option<bo
     let log = run::spawn_detached(&layout, &args)?;
     ui.message(
         Level::Success,
-        &format!("Started. Output written to {}", log.display()),
+        &tr!("Started. Output written to {log}", log = log.display()),
     );
     Ok(Some(true))
 }
@@ -168,7 +177,11 @@ fn start_app(env: &Env, ui: &dyn Frontend, name: &str) -> Result<Option<bool>> {
     let log = apps::start(&layout, app, &[])?;
     ui.message(
         Level::Success,
-        &format!("Started {}. Output written to {}", app.name, log.display()),
+        &tr!(
+            "Started {name}. Output written to {log}",
+            name = app.name,
+            log = log.display()
+        ),
     );
     Ok(Some(true))
 }
@@ -180,11 +193,13 @@ fn hidraw_job(env: &Env, ui: &dyn Frontend, action: &Action) -> Result<Option<bo
 
     let (change, vid, pid) = match action {
         Action::HidrawAdd => {
-            let Some(vid) = typed(ui, "Vendor ID, 4 hex digits as shown by lsusb, e.g. 1209")
-            else {
+            let Some(vid) = typed(
+                ui,
+                tr!("Vendor ID, 4 hex digits as shown by lsusb, e.g. 1209"),
+            ) else {
                 return Ok(None);
             };
-            let Some(pid) = typed(ui, "Product ID, e.g. ffb0") else {
+            let Some(pid) = typed(ui, tr!("Product ID, e.g. ffb0")) else {
                 return Ok(None);
             };
             (hidraw::Action::Add, vid, pid)
@@ -192,16 +207,16 @@ fn hidraw_job(env: &Env, ui: &dyn Frontend, action: &Action) -> Result<Option<bo
         list_or_remove => {
             let devices = hidraw::list(ctx)?;
             if devices.is_empty() {
-                ui.message(Level::Info, "No hidraw devices.");
+                ui.message(Level::Info, tr!("No hidraw devices."));
                 return Ok(Some(true));
             }
             if *list_or_remove == Action::HidrawList {
                 ui.message(Level::Plain, &devices.join("\n"));
                 return Ok(Some(true));
             }
-            let mut options = vec!["Cancel".to_owned()];
+            let mut options = vec![cancel_option()];
             options.extend(devices.iter().cloned());
-            let picked = ui.choose("Device to remove".into(), &options, 0);
+            let picked = ui.choose(tr!("Device to remove").into(), &options, 0);
             let Some((vid, pid)) = picked
                 .ok()
                 .and_then(|picked| picked.checked_sub(1))
@@ -231,7 +246,7 @@ pub fn build(action: Action, env: Env) -> Job {
             Action::PluginUpdate { name } => plugins(action::Command::Update {
                 plugins: name.into_iter().collect(),
             }),
-            Action::PluginMove { base } => match typed(ui, "Branch or tag to switch to") {
+            Action::PluginMove { base } => match typed(ui, tr!("Branch or tag to switch to")) {
                 Some(reference) => plugins(action::Command::Update {
                     plugins: vec![format!("{base}#{reference}")],
                 }),
@@ -244,7 +259,7 @@ pub fn build(action: Action, env: Env) -> Job {
                 ask_args,
             } => {
                 let args = if ask_args {
-                    let prompt = format!("Arguments for {action}");
+                    let prompt = tr!("Arguments for {action}", action);
                     match ui.input(Question::new(&prompt), "") {
                         Ok(line) => words(&line.unwrap_or_default()),
                         Err(Cancelled) => return Ok(None),
@@ -261,7 +276,7 @@ pub fn build(action: Action, env: Env) -> Job {
             Action::AppStart { name } => start_app(&env, ui, &name),
             Action::WineProgram(args) => start_wine(&env, ui, &args),
             Action::WineCommand => {
-                let line = typed(ui, "Wine command, e.g. notepad or control");
+                let line = typed(ui, tr!("Wine command, e.g. notepad or control"));
                 match line.map(|line| words(&line)) {
                     Some(args) if !args.is_empty() => start_wine(&env, ui, &args),
                     _ => Ok(None),
@@ -270,15 +285,17 @@ pub fn build(action: Action, env: Env) -> Job {
             Action::StopWineserver => {
                 let layout = session::installed(env.target().as_deref())?;
                 let stop = ui.confirm(
-                    "Stop wineserver? All programs running in the Wine prefix will be stopped."
-                        .into(),
+                    tr!(
+                        "Stop wineserver? All programs running in the Wine prefix will be stopped."
+                    )
+                    .into(),
                     false,
                 );
                 if stop != Ok(true) {
                     return Ok(None);
                 }
                 run::stop_wineserver(&layout)?;
-                ui.message(Level::Success, "Stopped wineserver.");
+                ui.message(Level::Success, tr!("Stopped wineserver."));
                 Ok(Some(true))
             }
             Action::HidrawList | Action::HidrawAdd | Action::HidrawRemove => {
@@ -352,34 +369,43 @@ pub fn facts(env: &Env) -> Facts {
     let wine = version_file(&layout.wine_dir().join(".wine-version"));
     let winecarte = version_file(&layout.bin.join(".winecarte-version"));
     let on_path = lsu.is_some() && layout::on_path();
-    let shown = |version: &Option<String>| version.clone().unwrap_or("not installed".to_owned());
+    let shown = |version: &Option<String>| version.clone().unwrap_or(not_installed().to_owned());
+    // How the install is laid out: in the XDG directories, or in one directory.
+    let xdg = tr!("value" => "XDG directories");
 
     let mut details = vec![
         (
-            "Install directory".to_owned(),
+            install_directory().to_owned(),
             if installed {
                 folder.clone()
             } else {
-                format!("{folder} (not installed)")
+                // Said of the install directory when nothing is installed in it yet.
+                tr!("value" => "{dir} (not installed)", dir = folder)
             },
         ),
         (
-            "Layout".to_owned(),
+            // How the install is laid out, which the value beside it says.
+            tr!("field" => "Layout").to_owned(),
             match layout.kind {
-                Kind::Xdg => "XDG directories",
-                Kind::Portable => "Portable, everything in one directory",
+                Kind::Xdg => xdg,
+                Kind::Portable => tr!("value" => "Portable, everything in one directory"),
             }
             .to_owned(),
         ),
-        ("Settings".to_owned(), layout.conf().display().to_string()),
+        (
+            // The path of the settings file.
+            tr!("field" => "Settings").to_owned(),
+            layout.conf().display().to_string(),
+        ),
         ("Wine".to_owned(), shown(&wine)),
         ("Winecarte".to_owned(), shown(&winecarte)),
         (
             "lsu".to_owned(),
             match &lsu {
-                Some(exe) if on_path => format!("{}, on PATH", exe.display()),
-                Some(exe) => format!("{}, not on PATH", exe.display()),
-                None => "not found".to_owned(),
+                // Said of the lsu program. PATH is the environment variable.
+                Some(exe) if on_path => tr!("value" => "{exe}, on PATH", exe = exe.display()),
+                Some(exe) => tr!("value" => "{exe}, not on PATH", exe = exe.display()),
+                None => not_found().to_owned(),
             },
         ),
         ("lsu-tui".to_owned(), env!("CARGO_PKG_VERSION").to_owned()),
@@ -394,8 +420,9 @@ pub fn facts(env: &Env) -> Facts {
         lsu_on_path: on_path,
         folder,
         layout: match layout.kind {
-            Kind::Xdg => "XDG directories",
-            Kind::Portable => "Portable",
+            Kind::Xdg => xdg,
+            // The install is in one directory, not in the XDG directories.
+            Kind::Portable => tr!("value" => "Portable"),
         }
         .to_owned(),
         wine: wine.unwrap_or_default(),

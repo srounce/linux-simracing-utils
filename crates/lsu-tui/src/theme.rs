@@ -11,6 +11,54 @@ use ratatui::widgets::{Block, BorderType, Padding, Paragraph};
 use ratatui::Frame;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+/// A key and what it does, as the footer and the list of keys show them.
+pub type Hint = (String, &'static str);
+
+/// The names of the keys that are not letters. A translation may rename
+/// them, while a letter that is a command stays the same in every language.
+pub mod key {
+    use lsu_core::tr;
+
+    pub fn enter() -> String {
+        // The Enter key, as named in the list of keys at the bottom of the screen.
+        tr!("key" => "enter").to_owned()
+    }
+
+    pub fn esc() -> String {
+        // The Escape key.
+        tr!("key" => "esc").to_owned()
+    }
+
+    pub fn space() -> String {
+        // The space bar.
+        tr!("key" => "space").to_owned()
+    }
+
+    pub fn end() -> String {
+        // The End key.
+        tr!("key" => "end").to_owned()
+    }
+
+    pub fn page() -> String {
+        // The Page Up and Page Down keys, shortened.
+        tr!("key" => "pgup/pgdn").to_owned()
+    }
+
+    /// Ctrl held down with the command letter `letter`.
+    pub fn ctrl(letter: char) -> String {
+        // The Ctrl key held down with a letter, as in ctrl+c.
+        tr!("key" => "ctrl+{letter}", letter)
+    }
+
+    pub fn up_down() -> String {
+        "↑/↓".to_owned()
+    }
+
+    pub fn left_right() -> String {
+        "←/→".to_owned()
+    }
+}
+
 /// How much colour the terminal is given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -489,17 +537,17 @@ pub fn footer(
     frame: &mut Frame,
     area: Rect,
     lead: Option<Span<'static>>,
-    keys: &[(&str, &str)],
+    keys: &[Hint],
     keep: usize,
 ) {
-    let entry = |(key, what): &(&str, &str)| self::width(key) + self::width(what) + 1;
+    let entry = |(key, what): &Hint| self::width(key) + self::width(what) + 1;
     let separator = self::width(SEPARATOR);
     let room = (area.width as usize).saturating_sub(2 * self::width(MARGIN));
     let (optional, kept) = keys.split_at(keys.len().saturating_sub(keep));
     let lead_width = lead.as_ref().map_or(0, |span| self::width(&span.content));
 
     let mut used = lead_width + kept.iter().map(|k| entry(k) + separator).sum::<usize>();
-    let mut shown: Vec<&(&str, &str)> = Vec::new();
+    let mut shown: Vec<&Hint> = Vec::new();
     for key in optional {
         if used + entry(key) + separator > room + separator {
             break;
@@ -515,7 +563,7 @@ pub fn footer(
         if i > 0 {
             spans.push(Span::styled(SEPARATOR, fg(Role::Border)));
         }
-        spans.push(Span::styled((*key).to_owned(), fg(Role::Soft)));
+        spans.push(Span::styled(key.clone(), fg(Role::Soft)));
         spans.push(Span::styled(format!(" {what}"), fg(Role::Faint)));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);

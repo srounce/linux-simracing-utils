@@ -4,13 +4,14 @@
 use std::cell::Cell;
 
 use lsu_core::plugins::{Row, Status as PluginStatus};
+use lsu_core::{text, tr};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
-use crate::theme::{self, Role, Status};
+use crate::theme::{self, key, Hint, Role, Status};
 use crate::view::{centred, clean, window_start, wrap};
 
 /// The sidebar shows from this many columns up, and is this wide.
@@ -65,26 +66,34 @@ impl Action {
     pub fn title(&self) -> String {
         // A full identity is too long for a title bar, its id says enough.
         let id = |name: &str| name.split('@').next().unwrap_or(name).to_owned();
+        let fixed = |title: &str| title.to_owned();
         match self {
-            Action::Install => "Install or update".to_owned(),
-            Action::PluginAdd { name } => format!("Add {name}"),
-            Action::PluginAddSource => "Add plugin from URL or path".to_owned(),
-            Action::PluginUpdate { name: Some(name) } => format!("Update {}", id(name)),
-            Action::PluginUpdate { name: None } => "Update all plugins".to_owned(),
-            Action::PluginMove { base } => format!("Switch {} to another branch or tag", id(base)),
-            Action::PluginRemove { label, .. } => format!("Remove {label}"),
+            // A job title names the job that is running, at the top of its log.
+            Action::Install => fixed(tr!("job title" => "Install or update")),
+            Action::PluginAdd { name } => tr!("job title" => "Add {name}", name),
+            Action::PluginAddSource => fixed(tr!("job title" => "Add plugin from URL or path")),
+            Action::PluginUpdate { name: Some(name) } => {
+                tr!("job title" => "Update {name}", name = id(name))
+            }
+            Action::PluginUpdate { name: None } => fixed(tr!("job title" => "Update all plugins")),
+            Action::PluginMove { base } => {
+                tr!("job title" => "Switch {name} to another branch or tag", name = id(base))
+            }
+            Action::PluginRemove { label, .. } => tr!("job title" => "Remove {name}", name = label),
             Action::PluginDo { name, action, .. } => format!("{}: {action}", id(name)),
-            Action::AppStart { name } => format!("Start {name}"),
-            Action::WineProgram(args) => format!("Start {}", args.join(" ")),
-            Action::WineCommand => "Run Wine command".to_owned(),
-            Action::StopWineserver => "Stop wineserver".to_owned(),
-            Action::HidrawList => "List hidraw devices".to_owned(),
-            Action::HidrawAdd => "Add hidraw device".to_owned(),
-            Action::HidrawRemove => "Remove hidraw device".to_owned(),
-            Action::FixLaunchers => "Repair desktop launchers".to_owned(),
-            Action::Migrate => "Migrate to XDG directories".to_owned(),
-            Action::SelfUpdate { check: true } => "Check for updates".to_owned(),
-            Action::SelfUpdate { check: false } => "Update lsu".to_owned(),
+            Action::AppStart { name } => tr!("job title" => "Start {name}", name),
+            Action::WineProgram(args) => {
+                tr!("job title" => "Start {name}", name = args.join(" "))
+            }
+            Action::WineCommand => fixed(tr!("job title" => "Run Wine command")),
+            Action::StopWineserver => fixed(tr!("job title" => "Stop wineserver")),
+            Action::HidrawList => fixed(tr!("job title" => "List hidraw devices")),
+            Action::HidrawAdd => fixed(tr!("job title" => "Add hidraw device")),
+            Action::HidrawRemove => fixed(tr!("job title" => "Remove hidraw device")),
+            Action::FixLaunchers => fixed(tr!("job title" => "Repair desktop launchers")),
+            Action::Migrate => fixed(tr!("job title" => "Migrate to XDG directories")),
+            Action::SelfUpdate { check: true } => fixed(tr!("job title" => "Check for updates")),
+            Action::SelfUpdate { check: false } => fixed(tr!("job title" => "Update lsu")),
         }
     }
 
@@ -224,67 +233,98 @@ enum PluginItem {
     Remove,
 }
 
-const NO_INSTALL: &str = "Nothing is installed yet. Select Install on the Overview screen.";
-const NO_LSU: &str = "lsu not found next to lsu-tui or on PATH. \
-    Install, plugins and launcher repair require lsu.";
-const NO_APPS: &str = "No apps found. Add programs on the Plugins screen.";
+fn no_install() -> &'static str {
+    tr!("Nothing is installed yet. Select Install on the Overview screen.")
+}
+
+fn no_lsu() -> &'static str {
+    tr!("lsu not found next to lsu-tui or on PATH. Install, plugins and launcher repair require lsu.")
+}
+
+fn no_apps() -> &'static str {
+    tr!("No apps found. Add programs on the Plugins screen.")
+}
+
+fn no_job() -> &'static str {
+    tr!("No job has run yet.")
+}
+
+/// The name of the row that holds the directory lsu is installed in.
+pub fn install_directory() -> &'static str {
+    // A field is the name in front of a value, as in "Install directory  /opt/lsu".
+    tr!("field" => "Install directory")
+}
+
+/// What stands in for the version of a part that is not installed.
+pub fn not_installed() -> &'static str {
+    // A value is what stands beside the name of a field. This one stands
+    // where the version of Wine or Winecarte would be.
+    tr!("value" => "not installed")
+}
+
+/// What stands in for the path of lsu when it is missing.
+pub fn not_found() -> &'static str {
+    // Said of the lsu program, where its path would be.
+    tr!("value" => "not found")
+}
 
 fn tools() -> Vec<(Entry, Action)> {
     let tool = |label: &str, detail: &str, action: Action| (Entry::new(label, detail), action);
     vec![
         tool(
-            "Wine configuration",
-            "Run winecfg in the Wine prefix.",
+            // An entry of a menu. One that ends in "..." asks a question first.
+            tr!("menu" => "Wine configuration"),
+            tr!("Run winecfg in the Wine prefix."),
             Action::WineProgram(vec!["winecfg".to_owned()]),
         ),
         tool(
-            "Registry editor",
-            "Run regedit in the Wine prefix.",
+            tr!("menu" => "Registry editor"),
+            tr!("Run regedit in the Wine prefix."),
             Action::WineProgram(vec!["regedit".to_owned()]),
         ),
         tool(
-            "Run Wine command...",
-            "Run a command with the bundled Wine.",
+            tr!("menu" => "Run Wine command..."),
+            tr!("Run a command with the bundled Wine."),
             Action::WineCommand,
         ),
         tool(
-            "Stop wineserver...",
-            "Stop all programs running in the Wine prefix.",
+            tr!("menu" => "Stop wineserver..."),
+            tr!("Stop all programs running in the Wine prefix."),
             Action::StopWineserver,
         ),
         tool(
-            "List hidraw devices",
-            "List the USB devices that Wine reads through hidraw instead of SDL.",
+            tr!("menu" => "List hidraw devices"),
+            tr!("List the USB devices that Wine reads through hidraw instead of SDL."),
             Action::HidrawList,
         ),
         tool(
-            "Add hidraw device...",
-            "Add a device by vendor and product ID. The change takes effect when wineserver next starts.",
+            tr!("menu" => "Add hidraw device..."),
+            tr!("Add a device by vendor and product ID. The change takes effect when wineserver next starts."),
             Action::HidrawAdd,
         ),
         tool(
-            "Remove hidraw device...",
-            "Remove a device from the hidraw list.",
+            tr!("menu" => "Remove hidraw device..."),
+            tr!("Remove a device from the hidraw list."),
             Action::HidrawRemove,
         ),
         tool(
-            "Repair desktop launchers",
-            "Create missing launchers and update existing ones to use the bundled Wine.",
+            tr!("menu" => "Repair desktop launchers"),
+            tr!("Create missing launchers and update existing ones to use the bundled Wine."),
             Action::FixLaunchers,
         ),
         tool(
-            "Migrate to XDG directories...",
-            "Move a portable install into the XDG directories.",
+            tr!("menu" => "Migrate to XDG directories..."),
+            tr!("Move a portable install into the XDG directories."),
             Action::Migrate,
         ),
         tool(
-            "Check for updates",
-            "Compare the installed version with the latest release.",
+            tr!("menu" => "Check for updates"),
+            tr!("Compare the installed version with the latest release."),
             Action::SelfUpdate { check: true },
         ),
         tool(
-            "Update lsu",
-            "Update lsu, lsu-tui and lsu-gui to the latest release.",
+            tr!("menu" => "Update lsu"),
+            tr!("Update lsu, lsu-tui and lsu-gui to the latest release."),
             Action::SelfUpdate { check: false },
         ),
     ]
@@ -294,7 +334,10 @@ fn plugin_items(row: &Row) -> Vec<(Entry, PluginItem)> {
     let mut items = Vec::new();
     if !row.installed() {
         items.push((
-            Entry::new("Add", "Download the plugin and run the install step."),
+            Entry::new(
+                tr!("menu" => "Add"),
+                tr!("Download the plugin and run the install step."),
+            ),
             PluginItem::Add,
         ));
         return items;
@@ -304,24 +347,24 @@ fn plugin_items(row: &Row) -> Vec<(Entry, PluginItem)> {
     }
     items.push((
         Entry::new(
-            "Update",
-            "Download the plugin again and rerun the install step.",
+            tr!("menu" => "Update"),
+            tr!("Download the plugin again and rerun the install step."),
         ),
         PluginItem::Update,
     ));
     if !row.library() {
         items.push((
             Entry::new(
-                "Switch branch or tag...",
-                "Switch to another branch or tag of the plugin's git repository.",
+                tr!("menu" => "Switch branch or tag..."),
+                tr!("Switch to another branch or tag of the plugin's git repository."),
             ),
             PluginItem::Move,
         ));
     }
     items.push((
         Entry::new(
-            "Remove...",
-            "Run the plugin's remove step, then remove the plugin files.",
+            tr!("menu" => "Remove..."),
+            tr!("Run the plugin's remove step, then remove the plugin files."),
         ),
         PluginItem::Remove,
     ));
@@ -488,10 +531,10 @@ impl App {
     /// The request for `action`, or a notice saying what it is missing.
     fn gate(&mut self, action: Action) -> Option<Request> {
         if action.needs_install() && !self.facts.installed {
-            self.set_notice(NO_INSTALL);
+            self.set_notice(no_install());
             None
         } else if action.needs_lsu() && !self.facts.lsu {
-            self.set_notice(NO_LSU);
+            self.set_notice(no_lsu());
             None
         } else {
             Some(Request::Run(action))
@@ -501,43 +544,46 @@ impl App {
     fn home_entry(&self, item: HomeItem) -> Entry {
         let needs_install = |mut entry: Entry| {
             if !self.facts.installed {
-                entry.off = Some(NO_INSTALL.to_owned());
+                entry.off = Some(no_install().to_owned());
             }
             entry
         };
         match item {
             HomeItem::Install if self.facts.installed => Entry::new(
-                "Install or update",
-                "Update Wine, the Wine prefix and Winecarte, then all installed plugins.",
+                tr!("menu" => "Install or update"),
+                tr!("Update Wine, the Wine prefix and Winecarte, then all installed plugins."),
             ),
             HomeItem::Install => Entry::new(
-                "Install",
-                "Install Wine, the Wine prefix and Winecarte.",
+                tr!("menu" => "Install"),
+                tr!("Install Wine, the Wine prefix and Winecarte."),
             ),
             HomeItem::Plugins => needs_install(Entry::new(
-                "Plugins",
-                "Add, update and remove programs such as SimHub, and run plugin actions.",
+                tr!("menu" => "Plugins"),
+                tr!("Add, update and remove programs such as SimHub, and run plugin actions."),
             )),
             HomeItem::Apps => needs_install(Entry::new(
-                "Apps",
-                "Start programs in the Wine prefix with winehub.",
+                tr!("menu" => "Apps"),
+                tr!("Start programs in the Wine prefix with winehub."),
             )),
             HomeItem::Tools => Entry::new(
-                "Tools",
-                "Wine tools, wineserver, hidraw devices, desktop launchers, migration and lsu updates.",
+                tr!("menu" => "Tools"),
+                tr!("Wine tools, wineserver, hidraw devices, desktop launchers, migration and lsu updates."),
             ),
             HomeItem::Details => Entry::new(
-                "Install details",
-                "Install paths, versions and environment.",
+                tr!("menu" => "Install details"),
+                tr!("Install paths, versions and environment."),
             ),
             HomeItem::Log => {
-                let mut entry = Entry::new("Last log", "Output of the last job.");
+                let mut entry = Entry::new(
+                    tr!("menu" => "Last log"),
+                    tr!("Output of the last job."),
+                );
                 if !self.has_log {
-                    entry.off = Some("No job has run yet.".to_owned());
+                    entry.off = Some(no_job().to_owned());
                 }
                 entry
             }
-            HomeItem::Quit => Entry::new("Quit", ""),
+            HomeItem::Quit => Entry::new(tr!("menu" => "Quit"), ""),
         }
     }
 
@@ -597,11 +643,12 @@ impl App {
             }
             KeyCode::Enter | KeyCode::Char('a') if !row.installed() => PluginItem::Add,
             KeyCode::Char('a') => {
-                self.set_notice(&format!("{} is already installed.", row.id));
+                self.set_notice(&tr!("{id} is already installed.", id = row.id));
                 return None;
             }
             KeyCode::Char('u' | 'r') if !row.installed() => {
-                self.set_notice(&format!("{} is not installed. Press a to add it.", row.id));
+                let notice = tr!("{id} is not installed. Press a to add it.", id = row.id);
+                self.set_notice(&notice);
                 return None;
             }
             KeyCode::Char('u') => PluginItem::Update,
@@ -630,7 +677,7 @@ impl App {
             KeyCode::Esc | KeyCode::Char('q') => return self.back(),
             KeyCode::Char('l') if self.has_log => return Some(Request::OpenLog),
             KeyCode::Char('l') => {
-                self.set_notice("No job has run yet.");
+                self.set_notice(no_job());
                 return None;
             }
             _ => {}
@@ -718,46 +765,63 @@ impl App {
 
     fn crumbs(&self) -> Vec<String> {
         let one = |text: &str| vec![text.to_owned()];
+        let plugins = tr!("heading" => "Plugins");
         match self.screen() {
-            Screen::Home => one("Overview"),
-            Screen::Plugins => one("Plugins"),
+            // A heading names a screen or a part of one. This is the first screen.
+            Screen::Home => one(tr!("heading" => "Overview")),
+            Screen::Plugins => one(plugins),
             Screen::Plugin(row) if row.library() => {
-                vec!["Plugins".to_owned(), format!("{} {}", row.id, row.label)]
+                vec![plugins.to_owned(), format!("{} {}", row.id, row.label)]
             }
-            Screen::Plugin(row) => vec!["Plugins".to_owned(), row.label.clone()],
-            Screen::Apps => one("Apps"),
-            Screen::Tools => one("Tools"),
-            Screen::Details => one("Install details"),
-            Screen::Log => one("Log"),
+            Screen::Plugin(row) => vec![plugins.to_owned(), row.label.clone()],
+            Screen::Apps => one(tr!("heading" => "Apps")),
+            Screen::Tools => one(tr!("heading" => "Tools")),
+            Screen::Details => one(tr!("heading" => "Install details")),
+            Screen::Log => one(tr!("heading" => "Log")),
         }
     }
 
     /// The keys of the screen that is up, each with what it does. The footer
     /// shows as many as fit and `?` shows them all.
-    fn keys(&self) -> Vec<(&'static str, &'static str)> {
+    fn keys(&self) -> Vec<Hint> {
+        let letter = str::to_owned;
+        let moves = (key::up_down(), tr!("key hint" => "move"));
+        // Read the list again.
+        let reload = (letter("g"), tr!("key hint" => "reload"));
         let mut keys = match self.screen() {
-            Screen::Home | Screen::Tools => vec![("↑/↓", "move"), ("enter", "select")],
+            Screen::Home | Screen::Tools => {
+                vec![moves, (key::enter(), tr!("key hint" => "select"))]
+            }
             Screen::Plugins => vec![
-                ("↑/↓", "move"),
-                ("enter", "open"),
-                ("a", "add"),
-                ("s", "add from URL or path"),
-                ("u", "update"),
-                ("U", "update all"),
-                ("r", "remove"),
-                ("g", "reload"),
+                moves,
+                (key::enter(), tr!("key hint" => "open")),
+                (letter("a"), tr!("key hint" => "add")),
+                (letter("s"), tr!("key hint" => "add from URL or path")),
+                (letter("u"), tr!("key hint" => "update")),
+                (letter("U"), tr!("key hint" => "update all")),
+                (letter("r"), tr!("key hint" => "remove")),
+                reload,
             ],
             Screen::Plugin(_) => vec![
-                ("↑/↓", "move"),
-                ("enter", "run"),
-                ("e", "run with arguments"),
+                moves,
+                (key::enter(), tr!("key hint" => "run")),
+                (letter("e"), tr!("key hint" => "run with arguments")),
             ],
-            Screen::Apps => vec![("↑/↓", "move"), ("enter", "start"), ("g", "reload")],
-            Screen::Details => vec![("↑/↓", "scroll")],
+            Screen::Apps => vec![moves, (key::enter(), tr!("key hint" => "start")), reload],
+            Screen::Details => vec![(key::up_down(), tr!("key hint" => "scroll"))],
             Screen::Log => Vec::new(),
         };
-        let back = if self.stack.len() > 1 { "back" } else { "quit" };
-        keys.extend([("q/esc", back), ("l", "last log"), ("?", "keys")]);
+        let back = if self.stack.len() > 1 {
+            tr!("key hint" => "back")
+        } else {
+            tr!("key hint" => "quit")
+        };
+        keys.extend([
+            (format!("q/{}", key::esc()), back),
+            (letter("l"), tr!("key hint" => "last log")),
+            // Show the list of keys.
+            (letter("?"), tr!("key hint" => "keys")),
+        ]);
         keys
     }
 
@@ -839,21 +903,21 @@ impl App {
         let message = match &self.plugins {
             Plugins::Unloaded | Plugins::Loading => Some(vec![
                 Span::styled(format!("{} ", theme::spinner()), theme::fg(Role::Accent)),
-                Span::styled("Loading plugins...", theme::fg(Role::Muted)),
+                Span::styled(tr!("Loading plugins..."), theme::fg(Role::Muted)),
             ]),
             Plugins::Failed(why) => Some(vec![
                 Span::styled("✗ ", theme::fg(Role::Error)),
                 Span::styled(clean(why), theme::fg(Role::Error)),
             ]),
             Plugins::Loaded(rows) if rows.is_empty() => Some(vec![Span::styled(
-                "No plugins found. Press s to add one from a URL or path.",
+                tr!("No plugins found. Press s to add one from a URL or path."),
                 theme::fg(Role::Muted),
             )]),
             Plugins::Loaded(_) => None,
         };
         if let Some(spans) = message {
             let lines = vec![
-                theme::section("Plugins", width),
+                theme::section(tr!("heading" => "Plugins"), width),
                 Line::default(),
                 Line::from(spans),
             ];
@@ -880,9 +944,10 @@ impl App {
                     lines.push((None, Line::default()));
                 }
                 let title = if row.library() {
-                    "Libraries"
+                    // The plugins that other plugins use and that start no program.
+                    tr!("heading" => "Libraries")
                 } else {
-                    "Programs"
+                    tr!("heading" => "Programs")
                 };
                 lines.push((None, theme::section(title, width)));
                 lines.push((None, Line::default()));
@@ -935,18 +1000,24 @@ impl App {
 
     fn draw_details(&self, frame: &mut Frame, area: Rect) {
         let width = area.width as usize;
-        let name_width = self.facts.details.iter().map(|(name, _)| name.len()).max();
-        let name_width = name_width.unwrap_or(0);
+        let names = self
+            .facts
+            .details
+            .iter()
+            .map(|(name, _)| theme::width(name));
+        let name_width = names.max().unwrap_or(0);
         let value_width = width.saturating_sub(name_width + 2).max(1);
-        let mut lines = vec![theme::section("Install details", width), Line::default()];
+        let title = tr!("heading" => "Install details");
+        let mut lines = vec![theme::section(title, width), Line::default()];
         for (name, value) in &self.facts.details {
             for (i, row) in wrap_value(&clean(value), value_width)
                 .into_iter()
                 .enumerate()
             {
                 let name = if i == 0 { name.as_str() } else { "" };
+                let name = text::pad(name, name_width);
                 lines.push(Line::from(vec![
-                    Span::styled(format!("{name:<name_width$}  "), theme::fg(Role::Muted)),
+                    Span::styled(format!("{name}  "), theme::fg(Role::Muted)),
                     Span::styled(row, theme::fg(Role::Text)),
                 ]));
             }
@@ -959,7 +1030,9 @@ impl App {
         let mut shown: Vec<Line> = lines.into_iter().skip(start).take(height).collect();
         if start < most {
             if let Some(last) = shown.last_mut() {
-                *last = Line::styled("↓ more", theme::fg(Role::Faint));
+                // Shown under a list that goes on below the screen.
+                let more = tr!("status" => "more");
+                *last = Line::styled(format!("↓ {more}"), theme::fg(Role::Faint));
             }
         }
         frame.render_widget(Paragraph::new(shown), area);
@@ -967,7 +1040,7 @@ impl App {
 
     fn draw_help(&self, frame: &mut Frame, area: Rect) {
         let mut keys = self.keys();
-        keys.push(("ctrl+c", "quit"));
+        keys.push((key::ctrl('c'), tr!("key hint" => "quit")));
         let key_width = keys.iter().map(|(key, _)| theme::width(key)).max();
         let key_width = key_width.unwrap_or(0);
         let mut lines = vec![Line::default()];
@@ -980,12 +1053,18 @@ impl App {
         }));
         lines.push(Line::default());
         lines.push(Line::styled(
-            "Press any key to close.",
+            tr!("Press any key to close."),
             theme::fg(Role::Faint),
         ));
-        let popup = centred(area, 46, lines.len() as u16 + 3);
+        // Wider than usual when a language needs the room. Four columns are
+        // the border and the padding.
+        let widest = lines.iter().map(Line::width).max().unwrap_or(0);
+        let width = (widest + 4).clamp(46, usize::from(u16::MAX)) as u16;
+        let popup = centred(area, width, lines.len() as u16 + 3);
         frame.render_widget(Clear, popup);
-        frame.render_widget(Paragraph::new(lines).block(theme::dialog("Keys")), popup);
+        // The title of the dialog that lists the keys of a screen.
+        let title = tr!("dialog title" => "Keys");
+        frame.render_widget(Paragraph::new(lines).block(theme::dialog(title)), popup);
         theme::tint_border(frame, popup);
     }
 
@@ -1002,13 +1081,14 @@ impl App {
         };
         let version = |value: &str| -> (String, Role) {
             if value.is_empty() {
-                ("not installed".to_owned(), Role::Faint)
+                (not_installed().to_owned(), Role::Faint)
             } else {
                 (value.to_owned(), Role::Text)
             }
         };
 
-        let mut lines = vec![theme::section("Install", width), Line::default()];
+        let title = tr!("heading" => "Install");
+        let mut lines = vec![theme::section(title, width), Line::default()];
         let folder = theme::short_path(&facts.folder);
         if facts.installed {
             for row in theme::path_rows(&folder, width) {
@@ -1016,12 +1096,14 @@ impl App {
             }
             lines.push(Line::styled(facts.layout.clone(), theme::fg(Role::Muted)));
         } else {
+            // Said of lsu as a whole, where the install directory would be named.
+            let none = tr!("value" => "Not installed");
             lines.push(Line::from(vec![
                 theme::status(Status::Off),
-                Span::styled(" Not installed", theme::fg(Role::Text)),
+                Span::styled(format!(" {none}"), theme::fg(Role::Text)),
             ]));
             if !folder.is_empty() {
-                lines.push(Line::styled("Install directory", theme::fg(Role::Muted)));
+                lines.push(Line::styled(install_directory(), theme::fg(Role::Muted)));
                 for row in theme::path_rows(&folder, width) {
                     lines.push(Line::styled(row, theme::fg(Role::Muted)));
                 }
@@ -1029,7 +1111,7 @@ impl App {
         }
 
         lines.push(Line::default());
-        lines.push(theme::section("Versions", width));
+        lines.push(theme::section(tr!("heading" => "Versions"), width));
         lines.push(Line::default());
         let (wine, wine_role) = version(&facts.wine);
         let (winecarte, winecarte_role) = version(&facts.winecarte);
@@ -1041,9 +1123,10 @@ impl App {
         lines.push(theme::section("lsu", width));
         lines.push(Line::default());
         let (mark, text) = match (facts.lsu, facts.lsu_on_path) {
-            (true, true) => (Status::Good, "found, on PATH"),
-            (true, false) => (Status::Good, "found, not on PATH"),
-            (false, _) => (Status::Failed, "not found"),
+            // Said of the lsu program. PATH is the environment variable.
+            (true, true) => (Status::Good, tr!("value" => "found, on PATH")),
+            (true, false) => (Status::Good, tr!("value" => "found, not on PATH")),
+            (false, _) => (Status::Failed, not_found()),
         };
         lines.push(Line::from(vec![
             theme::status(mark),
@@ -1054,10 +1137,15 @@ impl App {
             let programs = rows.iter().filter(|row| !row.library());
             let installed = programs.clone().filter(|row| row.installed()).count();
             lines.push(Line::default());
-            lines.push(theme::section("Plugins", width));
+            lines.push(theme::section(tr!("heading" => "Plugins"), width));
             lines.push(Line::default());
             lines.push(Line::styled(
-                format!("{installed} of {} installed", programs.count()),
+                // How many of the plugins that install a program are installed.
+                tr!(
+                    "{installed} of {total} installed",
+                    installed,
+                    total = programs.count()
+                ),
                 theme::fg(Role::Text),
             ));
         }
@@ -1085,8 +1173,8 @@ impl App {
                 .map(|(entry, _)| of(entry))
                 .unwrap_or_default(),
             Screen::Apps => match self.app_names().get(self.app) {
-                Some(name) => format!("Start {name} in the Wine prefix with winehub."),
-                None if self.apps.is_some() => NO_APPS.to_owned(),
+                Some(name) => tr!("Start {name} in the Wine prefix with winehub.", name),
+                None if self.apps.is_some() => no_apps().to_owned(),
                 None => String::new(),
             },
             Screen::Details | Screen::Log => String::new(),
@@ -1133,7 +1221,7 @@ impl App {
         let said = match self.screen() {
             Screen::Home => {
                 let entries: Vec<Entry> = HOME.iter().map(|item| self.home_entry(*item)).collect();
-                Self::draw_menu(frame, body, "Menu", &entries, self.home)
+                Self::draw_menu(frame, body, tr!("heading" => "Menu"), &entries, self.home)
             }
             Screen::Plugins => {
                 self.draw_plugins(frame, body);
@@ -1154,12 +1242,12 @@ impl App {
                     .iter()
                     .map(|name| Entry::new(name, ""))
                     .collect();
-                Self::draw_menu(frame, body, "Apps", &entries, self.app);
+                Self::draw_menu(frame, body, tr!("heading" => "Apps"), &entries, self.app);
                 false
             }
             Screen::Tools => {
                 let entries: Vec<Entry> = tools().into_iter().map(|(e, _)| e).collect();
-                Self::draw_menu(frame, body, "Tools", &entries, self.tool)
+                Self::draw_menu(frame, body, tr!("heading" => "Tools"), &entries, self.tool)
             }
             Screen::Details => {
                 // Nothing is said under this screen, so it takes those rows.
@@ -1175,7 +1263,7 @@ impl App {
         let (mark, text, role) = match &self.notice {
             Some(notice) => ("! ", notice.clone(), Role::Warn),
             None if !self.facts.lsu && self.screen() == &Screen::Home => {
-                ("! ", NO_LSU.to_owned(), Role::Warn)
+                ("! ", no_lsu().to_owned(), Role::Warn)
             }
             None if said => ("", String::new(), Role::Muted),
             None => ("", self.detail(), Role::Muted),
