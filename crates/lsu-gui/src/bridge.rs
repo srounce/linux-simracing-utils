@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use lsu_core::frontend::{Cancelled, Frontend, Level, Question, SelectItem, SummaryRow};
 use lsu_core::stop::Stop;
 
+use crate::texts;
+
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -210,8 +212,8 @@ impl<S: Sink> Frontend for Bridge<S> {
                 default: false,
             },
             None => Kind::Confirm {
-                yes: "Yes".to_owned(),
-                no: "No".to_owned(),
+                yes: texts::yes().to_owned(),
+                no: texts::no().to_owned(),
                 default,
             },
         };

@@ -6,6 +6,9 @@ mod bridge;
 mod jobs;
 mod model;
 mod signals;
+mod texts;
+#[cfg(test)]
+mod translated;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -20,6 +23,7 @@ use clap::Parser;
 use lsu_core::frontend::{is_cancel, Level, Question};
 use lsu_core::plugins::Row;
 use lsu_core::stop::Stop;
+use lsu_core::tr;
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::bridge::{Answer, Bridge, Event, Kind, Prompt, Replies, Sink};
@@ -207,11 +211,11 @@ impl App {
                 let options: Vec<SharedString> = options.iter().map(Into::into).collect();
                 ui.set_prompt_options(ModelRc::new(VecModel::from(options)));
                 ui.set_prompt_index(default as i32);
-                (2, "OK".to_owned(), String::new(), true)
+                (2, texts::ok().to_owned(), String::new(), true)
             }
             Kind::Input { default } => {
                 ui.set_prompt_text(default.into());
-                (3, "OK".to_owned(), String::new(), true)
+                (3, texts::ok().to_owned(), String::new(), true)
             }
             Kind::Select { items, selected } => {
                 let rows: Vec<SelectRow> = items
@@ -226,13 +230,10 @@ impl App {
                     .collect();
                 self.select = selected;
                 ui.set_prompt_items(ModelRc::new(VecModel::from(rows)));
-                (4, "OK".to_owned(), String::new(), true)
+                (4, texts::ok().to_owned(), String::new(), true)
             }
         };
-        let cancel = match self.local {
-            Some(Local::Stop { .. }) => "Keep running",
-            _ => "Cancel",
-        };
+        let cancel = texts::cancel(matches!(self.local, Some(Local::Stop { .. })));
         ui.set_prompt_title(prompt.text.into());
         ui.set_prompt_detail(prompt.detail.into());
         ui.set_prompt_warn(prompt.warn);
@@ -257,6 +258,7 @@ impl App {
                 self.asked = None;
                 self.job.stop(&self.replies, quit);
                 ui.set_stopping(self.job.stopping());
+                show_status(ui);
             }
             // The job's question was put aside for this one, and is still open.
             Some(Local::Stop { .. }) => {
@@ -287,15 +289,7 @@ impl App {
             }
         }
         self.local = Some(Local::Stop { quit });
-        let prompt = if quit {
-            let question = Question::new("Stop the running job and quit?");
-            Prompt::decide(question, "Stop and quit")
-        } else {
-            let title = format!("Stop \"{}\"?", ui.get_job_title());
-            let question = Question::new(&title).detail("Changes already made will not be undone.");
-            Prompt::decide(question, "Stop")
-        };
-        self.prompt(ui, prompt, "");
+        self.prompt(ui, stop_prompt(quit, &ui.get_job_title()), "");
     }
 
     /// False when the window must stay for the job that is running.
@@ -325,14 +319,8 @@ impl App {
             })
             .collect();
         ui.set_details(ModelRc::new(VecModel::from(details)));
-        ui.set_notice(
-            if facts.lsu {
-                ""
-            } else {
-                "lsu not found next to lsu-gui or on PATH. Install, plugins and launcher repair require lsu."
-            }
-            .into(),
-        );
+        ui.set_notice(texts::notice(facts.lsu).into());
+        show_status(ui);
     }
 
     /// Asks what `action` still needs to know, over the page its button is
@@ -362,6 +350,7 @@ impl App {
         ui.set_progress_known(false);
         ui.set_job_title(action.title().into());
         ui.set_job_state(1);
+        show_status(ui);
         ui.set_busy(true);
         ui.set_follow(true);
         ui.set_page(ACTIVITY_PAGE);
@@ -488,6 +477,28 @@ impl App {
     }
 }
 
+/// The question whether to stop the job called `title`, and with `quit` to
+/// close the window too.
+fn stop_prompt(quit: bool, title: &str) -> Prompt {
+    if quit {
+        let question = Question::new(tr!("Stop the running job and quit?"));
+        Prompt::decide(question, tr!("button" => "Stop and quit"))
+    } else {
+        // Asks whether to stop the job whose title is in the quotes.
+        let text = tr!("Stop \"{title}\"?", title);
+        let question = Question::new(&text).detail(tr!("Changes already made will not be undone."));
+        Prompt::decide(question, texts::stop())
+    }
+}
+
+/// Words how the job stands, after anything that wording is made from changed.
+fn show_status(ui: &AppWindow) {
+    let (state, stopping) = (ui.get_job_state(), ui.get_stopping());
+    ui.set_job_result(texts::job_result(state, stopping).into());
+    let status = texts::status(state, stopping, &ui.get_job_title(), ui.get_has_lsu());
+    ui.set_status(status.into());
+}
+
 /// How a job ended, as what the window shows for it.
 struct Finish {
     state: i32,
@@ -501,17 +512,19 @@ impl Finish {
     /// reports as it does a cancelled question.
     fn of(result: thread::Result<Outcome>, stopped: bool) -> Self {
         let (state, level, text) = match &result {
-            Ok(Ok(Some(true))) => (2, Level::Success, "Done.".to_owned()),
+            Ok(Ok(Some(true))) => (2, Level::Success, tr!("Done.").to_owned()),
             Ok(Ok(Some(false))) => (
                 3,
                 Level::Warn,
-                "Finished with errors. See above.".to_owned(),
+                tr!("Finished with errors. See above.").to_owned(),
             ),
-            Ok(Ok(None)) => (5, Level::Info, "No changes made.".to_owned()),
-            Ok(Err(err)) if is_cancel(err) && stopped => (7, Level::Info, "Stopped.".to_owned()),
-            Ok(Err(err)) if is_cancel(err) => (6, Level::Info, "Cancelled.".to_owned()),
+            Ok(Ok(None)) => (5, Level::Info, tr!("No changes made.").to_owned()),
+            Ok(Err(err)) if is_cancel(err) && stopped => {
+                (7, Level::Info, tr!("Stopped.").to_owned())
+            }
+            Ok(Err(err)) if is_cancel(err) => (6, Level::Info, tr!("Cancelled.").to_owned()),
             Ok(Err(err)) => (4, Level::Error, format!("{err:#}")),
-            Err(_) => (4, Level::Error, "Job crashed. See above.".to_owned()),
+            Err(_) => (4, Level::Error, tr!("Job crashed. See above.").to_owned()),
         };
         Self {
             state,
@@ -729,6 +742,7 @@ fn run(args: Args) -> Result<(), slint::PlatformError> {
     };
 
     let ui = AppWindow::new()?;
+    ui.global::<Tr>().set_t(texts::texts());
     connect(&ui);
     let log_timer = slint::Timer::default();
     log_timer.start(
@@ -824,7 +838,13 @@ fn main() -> ExitCode {
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("lsu-gui: cannot open a window: {err}. Use lsu or lsu-tui in a terminal.");
+            eprintln!(
+                "{}",
+                tr!(
+                    "lsu-gui: cannot open a window: {err}. Use lsu or lsu-tui in a terminal.",
+                    err
+                )
+            );
             ExitCode::FAILURE
         }
     }

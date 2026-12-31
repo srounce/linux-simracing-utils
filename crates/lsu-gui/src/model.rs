@@ -3,6 +3,7 @@
 
 use lsu_core::frontend::Level;
 use lsu_core::plugins::{Row, Status};
+use lsu_core::tr;
 
 /// How a plugin's state is coloured. The numbers are the ones app.slint uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +55,7 @@ pub fn shown(rows: &[Row]) -> Vec<Shown> {
         tone: tone(&row.status),
     };
 
-    let mut list = vec![heading("Programs")];
+    let mut list = vec![heading(tr!("heading" => "Programs"))];
     list.extend(
         rows.iter()
             .enumerate()
@@ -62,7 +63,8 @@ pub fn shown(rows: &[Row]) -> Vec<Shown> {
             .map(line),
     );
     if rows.iter().any(|r| r.library()) {
-        list.push(heading("Libraries"));
+        // The plugins that other plugins use and that start no program.
+        list.push(heading(tr!("heading" => "Libraries")));
         list.extend(
             rows.iter()
                 .enumerate()

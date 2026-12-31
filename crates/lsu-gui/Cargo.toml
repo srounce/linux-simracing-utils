@@ -24,4 +24,5 @@ slint = { version = "1.19", default-features = false, features = [
 slint-build = "1.19"
 
 [dev-dependencies]
+lsu-core = { path = "../lsu-core", features = ["pseudo"] }
 tempfile = "3"

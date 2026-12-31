@@ -36,6 +36,85 @@ export struct SelectRow {
     checked: bool,
 }
 
+// Every text the window shows that does not come with the data. Rust fills
+// it from the catalogue, see texts.rs.
+export struct Texts {
+    nav-overview: string,
+    nav-plugins: string,
+    nav-apps: string,
+    nav-tools: string,
+    nav-log: string,
+    installed: string,
+    not-installed: string,
+    installed-hint: string,
+    not-installed-hint: string,
+    install-directory: string,
+    layout: string,
+    update: string,
+    install: string,
+    install-details: string,
+    add-source: string,
+    update-all: string,
+    reload: string,
+    nothing-installed: string,
+    loading-plugins: string,
+    no-plugin-selected: string,
+    add: string,
+    switch: string,
+    remove-ask: string,
+    actions: string,
+    run: string,
+    with-arguments: string,
+    apps-hint: string,
+    no-apps: string,
+    start: string,
+    winecfg: string,
+    winecfg-detail: string,
+    open: string,
+    regedit: string,
+    regedit-detail: string,
+    wine-command: string,
+    wine-command-detail: string,
+    run-ask: string,
+    stop-wineserver: string,
+    stop-wineserver-detail: string,
+    stop-ask: string,
+    hidraw-devices: string,
+    hidraw-list: string,
+    hidraw-list-detail: string,
+    show: string,
+    hidraw-add: string,
+    hidraw-add-detail: string,
+    add-ask: string,
+    hidraw-remove: string,
+    hidraw-remove-detail: string,
+    maintenance: string,
+    fix-launchers: string,
+    fix-launchers-detail: string,
+    repair: string,
+    migrate: string,
+    migrate-detail: string,
+    migrate-ask: string,
+    check-updates: string,
+    check-updates-detail: string,
+    check: string,
+    update-lsu: string,
+    update-lsu-detail: string,
+    no-job: string,
+    stop: string,
+    working: string,
+    copy: string,
+    select-all: string,
+    summary: string,
+    auto-scroll: string,
+    copy-log: string,
+    show-log: string,
+}
+
+export global Tr {
+    in property <Texts> t;
+}
+
 global Tones {
     out property <brush> muted: Palette.foreground.transparentize(45%);
     out property <brush> good: #6ccb5f;
@@ -103,7 +182,7 @@ component NavItem inherits Rectangle {
 component Task inherits HorizontalLayout {
     in property <string> title;
     in property <string> detail;
-    in property <string> button: "Run";
+    in property <string> button;
     in property <bool> enabled: true;
     callback run();
 
@@ -278,6 +357,9 @@ export component AppWindow inherits Window {
     in property <int> job-state;
     // The running job was told to stop and has not returned yet.
     in property <bool> stopping;
+    // How the job stands in words, and the line at the foot of the window.
+    in property <string> job-result;
+    in property <string> status;
     in property <string> progress-text;
     in property <float> progress;
     in property <bool> progress-known;
@@ -388,15 +470,6 @@ export component AppWindow inherits Window {
 
     property <PluginRow> current: root.selected >= 0 && root.selected < root.plugins.length ? root.plugins[root.selected] : { };
     property <bool> ready: root.installed && !root.busy;
-    property <string> job-result: root.stopping ? "Stopping..."
-        : root.job-state == 1 ? "Running"
-        : root.job-state == 2 ? "Done"
-        : root.job-state == 3 ? "Finished with errors"
-        : root.job-state == 4 ? "Failed"
-        : root.job-state == 5 ? "No changes made"
-        : root.job-state == 6 ? "Cancelled"
-        : root.job-state == 7 ? "Stopped"
-        : "";
     property <brush> job-colour: root.job-state == 2 ? Tones.good
         : root.job-state == 3 ? Tones.attention
         : root.job-state == 4 ? Tones.problem
@@ -424,7 +497,7 @@ export component AppWindow inherits Window {
                     padding: 8px;
                     spacing: 4px;
                     NavItem {
-                        text: "Overview";
+                        text: Tr.t.nav-overview;
                         current: root.page == 0;
                         clicked => {
                             root.page = 0;
@@ -432,7 +505,7 @@ export component AppWindow inherits Window {
                     }
 
                     NavItem {
-                        text: "Plugins";
+                        text: Tr.t.nav-plugins;
                         current: root.page == 1;
                         clicked => {
                             root.page = 1;
@@ -440,7 +513,7 @@ export component AppWindow inherits Window {
                     }
 
                     NavItem {
-                        text: "Apps";
+                        text: Tr.t.nav-apps;
                         current: root.page == 2;
                         clicked => {
                             root.reload-apps();
@@ -449,7 +522,7 @@ export component AppWindow inherits Window {
                     }
 
                     NavItem {
-                        text: "Tools";
+                        text: Tr.t.nav-tools;
                         current: root.page == 3;
                         clicked => {
                             root.page = 3;
@@ -457,7 +530,7 @@ export component AppWindow inherits Window {
                     }
 
                     NavItem {
-                        text: "Log";
+                        text: Tr.t.nav-log;
                         current: root.page == 4;
                         clicked => {
                             root.page = 4;
@@ -476,13 +549,13 @@ export component AppWindow inherits Window {
                     alignment: start;
                     spacing: 16px;
                     Text {
-                        text: root.installed ? "Installed" : "Not installed";
+                        text: root.installed ? Tr.t.installed : Tr.t.not-installed;
                         font-size: 22px;
                         font-weight: 600;
                     }
 
                     Text {
-                        text: root.installed ? "Wine, the Wine prefix and Winecarte are installed. Add programs on the Plugins page." : "Install Wine, the Wine prefix and Winecarte, then add programs on the Plugins page.";
+                        text: root.installed ? Tr.t.installed-hint : Tr.t.not-installed-hint;
                         color: Tones.muted;
                         wrap: word-wrap;
                     }
@@ -490,12 +563,12 @@ export component AppWindow inherits Window {
                     VerticalLayout {
                         spacing: 8px;
                         Field {
-                            name: "Install directory";
+                            name: Tr.t.install-directory;
                             value: root.folder;
                         }
 
                         Field {
-                            name: "Layout";
+                            name: Tr.t.layout;
                             value: root.layout-kind;
                         }
 
@@ -513,7 +586,7 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         alignment: start;
                         Button {
-                            text: root.installed ? "Update" : "Install";
+                            text: root.installed ? Tr.t.update : Tr.t.install;
                             primary: true;
                             enabled: !root.busy && root.has-lsu;
                             min-width: 140px;
@@ -524,7 +597,7 @@ export component AppWindow inherits Window {
                     }
 
                     GroupBox {
-                        title: "Install details";
+                        title: Tr.t.install-details;
                         VerticalLayout {
                             spacing: 6px;
                             for fact in root.details: Field {
@@ -546,7 +619,7 @@ export component AppWindow inherits Window {
                             spacing: 8px;
                             alignment: start;
                             Button {
-                                text: "Add from URL or path...";
+                                text: Tr.t.add-source;
                                 enabled: root.ready && root.has-lsu;
                                 clicked => {
                                     root.plugin-add-source();
@@ -554,7 +627,7 @@ export component AppWindow inherits Window {
                             }
 
                             Button {
-                                text: "Update all";
+                                text: Tr.t.update-all;
                                 enabled: root.ready && root.has-lsu;
                                 clicked => {
                                     root.plugin-update(-1);
@@ -562,7 +635,7 @@ export component AppWindow inherits Window {
                             }
 
                             Button {
-                                text: "Reload";
+                                text: Tr.t.reload;
                                 enabled: root.ready;
                                 clicked => {
                                     root.reload-plugins();
@@ -571,7 +644,7 @@ export component AppWindow inherits Window {
                         }
 
                         if !root.installed: Text {
-                            text: "Nothing is installed yet. Click Install on the Overview page.";
+                            text: Tr.t.nothing-installed;
                             color: Tones.muted;
                             vertical-stretch: 1;
                             vertical-alignment: top;
@@ -590,7 +663,7 @@ export component AppWindow inherits Window {
                             }
 
                             Text {
-                                text: "Loading plugins...";
+                                text: Tr.t.loading-plugins;
                                 color: Tones.muted;
                                 vertical-alignment: top;
                             }
@@ -666,7 +739,7 @@ export component AppWindow inherits Window {
                         background: Palette.alternate-background;
                         border-radius: 6px;
                         if root.selected < 0: Text {
-                            text: "No plugin selected";
+                            text: Tr.t.no-plugin-selected;
                             color: Tones.muted;
                             wrap: word-wrap;
                             width: parent.width - 32px;
@@ -694,7 +767,7 @@ export component AppWindow inherits Window {
                             }
 
                             if !root.current.installed: Button {
-                                text: "Add";
+                                text: Tr.t.add;
                                 primary: true;
                                 enabled: root.ready && root.has-lsu;
                                 clicked => {
@@ -702,28 +775,28 @@ export component AppWindow inherits Window {
                                 }
                             }
                             if root.current.installed: Button {
-                                text: "Update";
+                                text: Tr.t.update;
                                 enabled: root.ready && root.has-lsu;
                                 clicked => {
                                     root.plugin-update(root.selected);
                                 }
                             }
                             if root.current.installed && !root.current.library: Button {
-                                text: "Switch branch or tag...";
+                                text: Tr.t.switch;
                                 enabled: root.ready && root.has-lsu;
                                 clicked => {
                                     root.plugin-move(root.selected);
                                 }
                             }
                             if root.current.installed: Button {
-                                text: "Remove...";
+                                text: Tr.t.remove-ask;
                                 enabled: root.ready && root.has-lsu;
                                 clicked => {
                                     root.plugin-remove(root.selected);
                                 }
                             }
                             if root.current.actions.length > 0: Text {
-                                text: "Actions";
+                                text: Tr.t.actions;
                                 color: Tones.muted;
                                 font-weight: 600;
                             }
@@ -744,7 +817,7 @@ export component AppWindow inherits Window {
                                     spacing: 8px;
                                     alignment: start;
                                     Button {
-                                        text: "Run";
+                                        text: Tr.t.run;
                                         enabled: root.ready && root.has-lsu;
                                         clicked => {
                                             root.plugin-do(root.selected, action.name, false);
@@ -752,7 +825,7 @@ export component AppWindow inherits Window {
                                     }
 
                                     Button {
-                                        text: "With arguments...";
+                                        text: Tr.t.with-arguments;
                                         enabled: root.ready && root.has-lsu;
                                         clicked => {
                                             root.plugin-do(root.selected, action.name, true);
@@ -771,7 +844,7 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 12px;
                         Text {
-                            text: "Programs in the Wine prefix, started with winehub.";
+                            text: Tr.t.apps-hint;
                             color: Tones.muted;
                             wrap: word-wrap;
                             horizontal-stretch: 1;
@@ -779,7 +852,7 @@ export component AppWindow inherits Window {
                         }
 
                         Button {
-                            text: "Reload";
+                            text: Tr.t.reload;
                             enabled: root.ready;
                             clicked => {
                                 root.reload-apps();
@@ -788,13 +861,13 @@ export component AppWindow inherits Window {
                     }
 
                     if !root.installed: Text {
-                        text: "Nothing is installed yet. Click Install on the Overview page.";
+                        text: Tr.t.nothing-installed;
                         color: Tones.muted;
                         vertical-stretch: 1;
                         vertical-alignment: top;
                     }
                     if root.installed && root.apps.length == 0: Text {
-                        text: "No apps found. Add programs on the Plugins page.";
+                        text: Tr.t.no-apps;
                         color: Tones.muted;
                         vertical-stretch: 1;
                         vertical-alignment: top;
@@ -821,7 +894,7 @@ export component AppWindow inherits Window {
                                 VerticalLayout {
                                     alignment: center;
                                     Button {
-                                        text: "Start";
+                                        text: Tr.t.start;
                                         enabled: root.ready && root.has-lsu;
                                         min-width: 120px;
                                         clicked => {
@@ -845,9 +918,9 @@ export component AppWindow inherits Window {
                             VerticalLayout {
                                 spacing: 12px;
                                 Task {
-                                    title: "Wine configuration";
-                                    detail: "Run winecfg in the Wine prefix.";
-                                    button: "Open";
+                                    title: Tr.t.winecfg;
+                                    detail: Tr.t.winecfg-detail;
+                                    button: Tr.t.open;
                                     enabled: root.ready;
                                     run => {
                                         root.tool("winecfg");
@@ -855,9 +928,9 @@ export component AppWindow inherits Window {
                                 }
 
                                 Task {
-                                    title: "Registry editor";
-                                    detail: "Run regedit in the Wine prefix.";
-                                    button: "Open";
+                                    title: Tr.t.regedit;
+                                    detail: Tr.t.regedit-detail;
+                                    button: Tr.t.open;
                                     enabled: root.ready;
                                     run => {
                                         root.tool("regedit");
@@ -865,9 +938,9 @@ export component AppWindow inherits Window {
                                 }
 
                                 Task {
-                                    title: "Run Wine command";
-                                    detail: "Run a command with the bundled Wine.";
-                                    button: "Run...";
+                                    title: Tr.t.wine-command;
+                                    detail: Tr.t.wine-command-detail;
+                                    button: Tr.t.run-ask;
                                     enabled: root.ready;
                                     run => {
                                         root.tool("wine-command");
@@ -875,9 +948,9 @@ export component AppWindow inherits Window {
                                 }
 
                                 Task {
-                                    title: "Stop wineserver";
-                                    detail: "Stop all programs running in the Wine prefix.";
-                                    button: "Stop...";
+                                    title: Tr.t.stop-wineserver;
+                                    detail: Tr.t.stop-wineserver-detail;
+                                    button: Tr.t.stop-ask;
                                     enabled: root.ready;
                                     run => {
                                         root.tool("stop-wineserver");
@@ -887,13 +960,13 @@ export component AppWindow inherits Window {
                         }
 
                         GroupBox {
-                            title: "Hidraw devices";
+                            title: Tr.t.hidraw-devices;
                             VerticalLayout {
                                 spacing: 12px;
                                 Task {
-                                    title: "List devices";
-                                    detail: "List the USB devices that Wine reads through hidraw instead of SDL.";
-                                    button: "Show";
+                                    title: Tr.t.hidraw-list;
+                                    detail: Tr.t.hidraw-list-detail;
+                                    button: Tr.t.show;
                                     enabled: root.ready;
                                     run => {
                                         root.tool("hidraw-list");
@@ -901,9 +974,9 @@ export component AppWindow inherits Window {
                                 }
 
                                 Task {
-                                    title: "Add device";
-                                    detail: "Add a device by vendor and product ID. The change takes effect when wineserver next starts.";
-                                    button: "Add...";
+                                    title: Tr.t.hidraw-add;
+                                    detail: Tr.t.hidraw-add-detail;
+                                    button: Tr.t.add-ask;
                                     enabled: root.ready;
                                     run => {
                                         root.tool("hidraw-add");
@@ -911,9 +984,9 @@ export component AppWindow inherits Window {
                                 }
 
                                 Task {
-                                    title: "Remove device";
-                                    detail: "Remove a device from the hidraw list.";
-                                    button: "Remove...";
+                                    title: Tr.t.hidraw-remove;
+                                    detail: Tr.t.hidraw-remove-detail;
+                                    button: Tr.t.remove-ask;
                                     enabled: root.ready;
                                     run => {
                                         root.tool("hidraw-remove");
@@ -923,13 +996,13 @@ export component AppWindow inherits Window {
                         }
 
                         GroupBox {
-                            title: "Maintenance";
+                            title: Tr.t.maintenance;
                             VerticalLayout {
                                 spacing: 12px;
                                 Task {
-                                    title: "Repair desktop launchers";
-                                    detail: "Create missing launchers and update existing ones to use the bundled Wine.";
-                                    button: "Repair";
+                                    title: Tr.t.fix-launchers;
+                                    detail: Tr.t.fix-launchers-detail;
+                                    button: Tr.t.repair;
                                     enabled: root.ready && root.has-lsu;
                                     run => {
                                         root.tool("fix-launchers");
@@ -937,9 +1010,9 @@ export component AppWindow inherits Window {
                                 }
 
                                 Task {
-                                    title: "Migrate to XDG directories";
-                                    detail: "Move a portable install into the XDG directories.";
-                                    button: "Migrate...";
+                                    title: Tr.t.migrate;
+                                    detail: Tr.t.migrate-detail;
+                                    button: Tr.t.migrate-ask;
                                     enabled: root.ready && root.has-lsu;
                                     run => {
                                         root.tool("migrate");
@@ -947,9 +1020,9 @@ export component AppWindow inherits Window {
                                 }
 
                                 Task {
-                                    title: "Check for updates";
-                                    detail: "Compare the installed version with the latest release.";
-                                    button: "Check";
+                                    title: Tr.t.check-updates;
+                                    detail: Tr.t.check-updates-detail;
+                                    button: Tr.t.check;
                                     enabled: !root.busy;
                                     run => {
                                         root.tool("self-update-check");
@@ -957,9 +1030,9 @@ export component AppWindow inherits Window {
                                 }
 
                                 Task {
-                                    title: "Update lsu";
-                                    detail: "Update lsu, lsu-tui and lsu-gui to the latest release.";
-                                    button: "Update";
+                                    title: Tr.t.update-lsu;
+                                    detail: Tr.t.update-lsu-detail;
+                                    button: Tr.t.update;
                                     enabled: !root.busy;
                                     run => {
                                         root.tool("self-update");
@@ -977,7 +1050,7 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 12px;
                         Text {
-                            text: root.job-state == 0 ? "No job has run yet" : root.job-title;
+                            text: root.job-state == 0 ? Tr.t.no-job : root.job-title;
                             font-size: 18px;
                             font-weight: 600;
                             overflow: elide;
@@ -992,7 +1065,7 @@ export component AppWindow inherits Window {
                         }
 
                         if root.busy: Button {
-                            text: "Stop";
+                            text: Tr.t.stop;
                             enabled: !root.stopping;
                             clicked => {
                                 root.stop();
@@ -1003,7 +1076,7 @@ export component AppWindow inherits Window {
                     if root.busy: HorizontalLayout {
                         spacing: 12px;
                         Text {
-                            text: root.progress-text == "" ? "Working..." : root.progress-text;
+                            text: root.progress-text == "" ? Tr.t.working : root.progress-text;
                             color: Tones.muted;
                             overflow: elide;
                             width: 45%;
@@ -1038,7 +1111,7 @@ export component AppWindow inherits Window {
                                 height: log-view.content-height;
                                 Menu {
                                     MenuItem {
-                                        title: "Copy";
+                                        title: Tr.t.copy;
                                         enabled: log-lines.has-selection;
                                         activated => {
                                             log-lines.copy();
@@ -1046,7 +1119,7 @@ export component AppWindow inherits Window {
                                     }
 
                                     MenuItem {
-                                        title: "Select all";
+                                        title: Tr.t.select-all;
                                         activated => {
                                             log-lines.select-all();
                                         }
@@ -1067,7 +1140,7 @@ export component AppWindow inherits Window {
                     }
 
                     if root.summary.length > 0: GroupBox {
-                        title: "Summary";
+                        title: Tr.t.summary;
                         vertical-stretch: 0;
                         VerticalLayout {
                             spacing: 4px;
@@ -1092,12 +1165,12 @@ export component AppWindow inherits Window {
                         alignment: start;
                         spacing: 12px;
                         CheckBox {
-                            text: "Auto-scroll";
+                            text: Tr.t.auto-scroll;
                             checked <=> root.follow;
                         }
 
                         Button {
-                            text: "Copy log";
+                            text: Tr.t.copy-log;
                             enabled: root.log-text != "";
                             clicked => {
                                 clipboard.select-all();
@@ -1136,7 +1209,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 Text {
-                    text: root.job-state == 0 ? (root.has-lsu ? "Ready" : "lsu not found") : root.job-title + ": " + root.job-result;
+                    text: root.status;
                     color: root.job-state == 0 ? Tones.muted : root.job-colour;
                     overflow: elide;
                     horizontal-stretch: 1;
@@ -1146,7 +1219,7 @@ export component AppWindow inherits Window {
                 if root.job-state != 0 && root.page != 4: VerticalLayout {
                     alignment: center;
                     Button {
-                        text: "Show log";
+                        text: Tr.t.show-log;
                         clicked => {
                             root.page = 4;
                         }

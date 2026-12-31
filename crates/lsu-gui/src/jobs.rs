@@ -11,9 +11,10 @@ use anyhow::Result;
 use lsu_core::frontend::{Frontend, Level, Question};
 use lsu_core::layout::{self, Kind};
 use lsu_core::plugins::{NeedsForce, Plugins, Refresh, Row, Source};
-use lsu_core::{action, apps, hidraw, install, migrate, run, self_update, session};
+use lsu_core::{action, apps, hidraw, install, migrate, run, self_update, session, tr};
 
 use crate::bridge::{self, lock, Answer, Ask, Prompt, Quiet};
+use crate::texts;
 
 /// What a button starts. A field that is `None` or false is asked for before
 /// the job starts, see `question`.
@@ -74,28 +75,36 @@ impl Action {
     pub fn title(&self) -> String {
         // A full identity is too long for a heading, its id says enough.
         let id = |name: &str| name.split('@').next().unwrap_or(name).to_owned();
+        let fixed = |title: &str| title.to_owned();
         match self {
-            Action::Install => "Install or update".to_owned(),
-            Action::PluginAdd { name } => format!("Add {}", id(name)),
-            Action::PluginAddSource { .. } => "Add plugin from URL or path".to_owned(),
-            Action::PluginUpdate { name: Some(name) } => format!("Update {}", id(name)),
-            Action::PluginUpdate { name: None } => "Update all plugins".to_owned(),
-            Action::PluginMove { base, .. } => {
-                format!("Switch {} to another branch or tag", id(base))
+            // A job title names the job that is running, at the top of its log.
+            Action::Install => fixed(tr!("job title" => "Install or update")),
+            Action::PluginAdd { name } => tr!("job title" => "Add {name}", name = id(name)),
+            Action::PluginAddSource { .. } => {
+                fixed(tr!("job title" => "Add plugin from URL or path"))
             }
-            Action::PluginRemove { label, .. } => format!("Remove {label}"),
+            Action::PluginUpdate { name: Some(name) } => {
+                tr!("job title" => "Update {name}", name = id(name))
+            }
+            Action::PluginUpdate { name: None } => fixed(tr!("job title" => "Update all plugins")),
+            Action::PluginMove { base, .. } => {
+                tr!("job title" => "Switch {name} to another branch or tag", name = id(base))
+            }
+            Action::PluginRemove { label, .. } => tr!("job title" => "Remove {name}", name = label),
             Action::PluginDo { name, action, .. } => format!("{}: {action}", id(name)),
-            Action::AppStart { name } => format!("Start {name}"),
-            Action::WineProgram(args) => format!("Start {}", args.join(" ")),
-            Action::WineCommand => "Run Wine command".to_owned(),
-            Action::StopWineserver { .. } => "Stop wineserver".to_owned(),
-            Action::HidrawList => "List hidraw devices".to_owned(),
-            Action::HidrawAdd { .. } => "Add hidraw device".to_owned(),
-            Action::HidrawRemove => "Remove hidraw device".to_owned(),
-            Action::FixLaunchers => "Repair desktop launchers".to_owned(),
-            Action::Migrate => "Migrate to XDG directories".to_owned(),
-            Action::SelfUpdate { check: true } => "Check for updates".to_owned(),
-            Action::SelfUpdate { check: false } => "Update lsu".to_owned(),
+            Action::AppStart { name } => tr!("job title" => "Start {name}", name),
+            Action::WineProgram(args) => {
+                tr!("job title" => "Start {name}", name = args.join(" "))
+            }
+            Action::WineCommand => fixed(tr!("job title" => "Run Wine command")),
+            Action::StopWineserver { .. } => fixed(tr!("job title" => "Stop wineserver")),
+            Action::HidrawList => fixed(tr!("job title" => "List hidraw devices")),
+            Action::HidrawAdd { .. } => fixed(tr!("job title" => "Add hidraw device")),
+            Action::HidrawRemove => fixed(tr!("job title" => "Remove hidraw device")),
+            Action::FixLaunchers => fixed(tr!("job title" => "Repair desktop launchers")),
+            Action::Migrate => fixed(tr!("job title" => "Migrate to XDG directories")),
+            Action::SelfUpdate { check: true } => fixed(tr!("job title" => "Check for updates")),
+            Action::SelfUpdate { check: false } => fixed(tr!("job title" => "Update lsu")),
         }
     }
 
@@ -197,47 +206,59 @@ pub fn question(action: &Action) -> Option<Prompt> {
     };
     Some(match action {
         Action::PluginAddSource { source: None, .. } => input(
-            "Plugin source",
-            "Git URL (optionally with #branch or #tag), URL or path of a .tar.gz, .tar.xz or .zip archive, or path of a directory.",
+            // Asks where to get a plugin from. The answer is typed under it.
+            tr!("Plugin source"),
+            tr!("Git URL (optionally with #branch or #tag), URL or path of a .tar.gz, .tar.xz or .zip archive, or path of a directory."),
             "",
         ),
         Action::PluginAddSource { link: None, .. } => Prompt::new(
-            Question::new("Symlink the directory instead of copying?")
-                .detail("Changes to a symlinked directory take effect without an update."),
+            Question::new(tr!("Symlink the directory instead of copying?")).detail(tr!(
+                "Changes to a symlinked directory take effect without an update."
+            )),
             bridge::Kind::Confirm {
-                yes: "Symlink".to_owned(),
-                no: "Copy".to_owned(),
+                // Answers the question whether to symlink a directory or to copy it.
+                yes: tr!("button" => "Symlink").to_owned(),
+                // Copies the directory of a plugin. The other answer symlinks it.
+                no: tr!("button" => "Copy").to_owned(),
                 default: false,
             },
         ),
         Action::PluginMove {
             reference: None, ..
-        } => input("Branch or tag to switch to", "", ""),
+        } => input(tr!("Branch or tag to switch to"), "", ""),
         Action::PluginRemove {
             label,
             confirmed: false,
             ..
         } => Prompt::decide(
-            Question::new(&format!("Remove {label}?")).detail(
-                "The plugin files and unused dependencies will be removed.",
-            ),
-            "Remove",
+            Question::new(&tr!("Remove {label}?", label)).detail(tr!(
+                "The plugin files and unused dependencies will be removed."
+            )),
+            tr!("button" => "Remove"),
         ),
         Action::PluginDo {
             action, args: None, ..
-        } => input(&format!("Arguments for {action}"), "", ""),
-        Action::WineCommand => input("Wine command", "e.g. notepad or control", ""),
-        Action::StopWineserver { confirmed: false } => Prompt::decide(
-            Question::new("Stop wineserver?")
-                .detail("All programs running in the Wine prefix will be stopped."),
-            "Stop",
-        ),
-        Action::HidrawAdd { vid: None, .. } => input(
-            "Vendor ID",
-            "4 hex digits as shown by lsusb, e.g. 1209",
+        } => input(&tr!("Arguments for {action}", action), "", ""),
+        Action::WineCommand => input(
+            tr!("Wine command"),
+            tr!("e.g. notepad or control"),
             "",
         ),
-        Action::HidrawAdd { pid: None, .. } => input("Product ID", "e.g. ffb0", ""),
+        Action::StopWineserver { confirmed: false } => Prompt::decide(
+            Question::new(tr!("Stop wineserver?")).detail(tr!(
+                "All programs running in the Wine prefix will be stopped."
+            )),
+            texts::stop(),
+        ),
+        Action::HidrawAdd { vid: None, .. } => input(
+            // The vendor ID of a USB device, which the user is asked to type.
+            tr!("Vendor ID"),
+            tr!("4 hex digits as shown by lsusb, e.g. 1209"),
+            "",
+        ),
+        Action::HidrawAdd { pid: None, .. } => {
+            input(tr!("Product ID"), tr!("e.g. ffb0"), "")
+        }
         _ => return None,
     })
 }
@@ -332,9 +353,9 @@ fn install(env: &Env, ui: &dyn Frontend) -> Outcome {
 
 /// Removes with `run`, which is told whether to force it. Forcing is offered
 /// only once a remove has failed for want of it.
-fn remove(ui: &impl Ask, label: &str, run: impl Fn(bool) -> Result<bool>) -> Outcome {
-    // The core's warning that other plugins need this one.
-    ui.agree_as("Remove all");
+pub fn remove(ui: &impl Ask, label: &str, run: impl Fn(bool) -> Result<bool>) -> Outcome {
+    // Goes ahead when the plugin to remove is needed by other plugins, which are removed too.
+    ui.agree_as(tr!("button" => "Remove all"));
     let err = match run(false) {
         Ok(removed) => return Ok(Some(removed)),
         Err(err) => err,
@@ -352,9 +373,12 @@ fn remove(ui: &impl Ask, label: &str, run: impl Fn(bool) -> Result<bool>) -> Out
         .collect();
     let text = causes.join(": ");
     ui.message(Level::Error, &text);
-    let question = format!("Remove {label} anyway?");
-    let detail = format!("{}\nInstalled files require manual removal.", needs.why);
-    if ui.decide(Question::new(&question).warning(&detail), "Remove anyway") {
+    // Asked after the remove step of a plugin failed.
+    let question = tr!("Remove {label} anyway?", label);
+    let manual = tr!("Installed files require manual removal.");
+    let detail = format!("{}\n{manual}", needs.why);
+    let anyway = tr!("button" => "Remove anyway");
+    if ui.decide(Question::new(&question).warning(&detail), anyway) {
         run(true).map(Some)
     } else {
         // A stop answers the question too, and is not a failed remove.
@@ -369,7 +393,7 @@ fn start_wine(env: &Env, ui: &dyn Frontend, args: &[String]) -> Outcome {
     let log = run::spawn_detached(&layout, &args)?;
     ui.message(
         Level::Success,
-        &format!("Started. Output written to {}", log.display()),
+        &tr!("Started. Output written to {log}", log = log.display()),
     );
     Ok(Some(true))
 }
@@ -381,7 +405,11 @@ fn start_app(env: &Env, ui: &dyn Frontend, name: &str) -> Outcome {
     let log = apps::start(&layout, app, &[])?;
     ui.message(
         Level::Success,
-        &format!("Started {}. Output written to {}", app.name, log.display()),
+        &tr!(
+            "Started {name}. Output written to {log}",
+            name = app.name,
+            log = log.display()
+        ),
     );
     Ok(Some(true))
 }
@@ -400,7 +428,7 @@ fn hidraw_job(env: &Env, ui: &impl Ask, action: Action) -> Outcome {
         list_or_remove => {
             let devices = hidraw::list(ctx)?;
             if devices.is_empty() {
-                ui.message(Level::Info, "No hidraw devices.");
+                ui.message(Level::Info, tr!("No hidraw devices."));
                 return Ok(Some(true));
             }
             if list_or_remove == Action::HidrawList {
@@ -408,7 +436,7 @@ fn hidraw_job(env: &Env, ui: &impl Ask, action: Action) -> Outcome {
                 return Ok(Some(true));
             }
             let Some((vid, pid)) = ui
-                .pick("Device to remove", &devices)
+                .pick(tr!("Device to remove"), &devices)
                 .and_then(|i| devices.get(i))
                 .and_then(|device| device.split_once(':'))
             else {
@@ -476,7 +504,7 @@ pub fn run_action(action: Action, env: &Env, ui: &impl Ask) -> Outcome {
         Action::StopWineserver { confirmed: true } => {
             let layout = session::installed(env.target().as_deref())?;
             run::stop_wineserver(&layout)?;
-            ui.message(Level::Success, "Stopped wineserver.");
+            ui.message(Level::Success, tr!("Stopped wineserver."));
             Ok(Some(true))
         }
         Action::HidrawList | Action::HidrawAdd { .. } | Action::HidrawRemove => {
@@ -560,20 +588,30 @@ pub fn facts(env: &Env) -> Facts {
     let Ok((layout, _)) = layout::resolve(env.target().as_deref()) else {
         return Facts {
             lsu: lsu.is_some(),
-            folder: "cannot be read".to_owned(),
+            // Stands where the install directory would be when it cannot be worked out.
+            folder: tr!("value" => "cannot be read").to_owned(),
             ..Facts::default()
         };
     };
-    let missing = || "not installed".to_owned();
+    // A value is what stands beside the name of a field. This one stands
+    // where the version of Wine or Winecarte would be.
+    let missing = || tr!("value" => "not installed").to_owned();
 
+    let on_path = lsu.is_some() && layout::on_path();
     let mut details = vec![
-        ("Settings".to_owned(), layout.conf().display().to_string()),
+        (
+            // The path of the settings file.
+            tr!("field" => "Settings").to_owned(),
+            layout.conf().display().to_string(),
+        ),
         (
             "lsu".to_owned(),
             match &lsu {
-                Some(exe) if layout::on_path() => format!("{}, on PATH", exe.display()),
-                Some(exe) => format!("{}, not on PATH", exe.display()),
-                None => "not found".to_owned(),
+                // Said of the lsu program. PATH is the environment variable.
+                Some(exe) if on_path => tr!("value" => "{exe}, on PATH", exe = exe.display()),
+                Some(exe) => tr!("value" => "{exe}, not on PATH", exe = exe.display()),
+                // Said of the lsu program, where its path would be.
+                None => tr!("value" => "not found").to_owned(),
             },
         ),
         ("lsu-gui".to_owned(), env!("CARGO_PKG_VERSION").to_owned()),
@@ -587,8 +625,9 @@ pub fn facts(env: &Env) -> Facts {
         lsu: lsu.is_some(),
         folder: layout.target.display().to_string(),
         layout: match layout.kind {
-            Kind::Xdg => "XDG directories",
-            Kind::Portable => "Portable, everything in one directory",
+            // How the install is laid out: in the XDG directories, or in one directory.
+            Kind::Xdg => tr!("value" => "XDG directories"),
+            Kind::Portable => tr!("value" => "Portable, everything in one directory"),
         }
         .to_owned(),
         wine: version_file(&layout.wine_dir().join(".wine-version")).unwrap_or_else(missing),
